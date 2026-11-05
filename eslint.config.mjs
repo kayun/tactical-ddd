@@ -11,6 +11,9 @@ export default [
       '**/vite.config.*.timestamp*',
       '**/src/generators/**/files',
       '**/vitest.config.*.timestamp*',
+      // Workflow scripts run inside the Claude Code / Antigravity workflow runtime
+      // (globals `agent`, `args`, `phase`, top-level `return`); not project code.
+      '.claude/workflows/**',
     ],
   },
   {

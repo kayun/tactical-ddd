@@ -99,3 +99,15 @@ Rules:
 - If graphify-out/wiki/index.md exists, use it for broad navigation instead of raw source browsing.
 - Read graphify-out/GRAPH_REPORT.md only for broad architecture review or when query/path/explain do not surface enough context.
 - After modifying code, run `graphify update .` to keep the graph current (AST-only, no API cost).
+
+## Development pipeline (td-\*)
+
+Project rules for agents live in `.claude/skills/td-conventions/SKILL.md`; every `td-*` agent reads it first. Accepted decisions are `packages/nx/adr/TD-*.md` (the architecture the library produces and the kernel) and, for this repository's own toolchain, `docs/adr/*.md`; the ADR map (`.claude/skills/td-conventions/references/adr-map.md`) is updated in the same change as any new record.
+
+Commands:
+
+- `/td-feature "<task>" [--commit] [--security] [--resume <slug>]` — runs the `td-feature-pipeline` workflow (`.claude/workflows/td-feature-pipeline.js`): plan → implement → gate → code/arch/security review → one fix round → report. Autonomous, no checkpoints; commits only with `--commit`, never pushes.
+- `/td-milestone <milestone> [--plan <path>] [--dry-run] [--no-commit] [--from <taskId>]` — decomposes a milestone of the given plan file into tasks, runs `td-feature-pipeline` per task, verifies end to end, commits once per task at the end (no trailers, no mention of an AI). Resumable across sessions.
+- `/td-gate`, `/td-review [target]`, `/td-arch-review [target]`, `/td-security-review [target]`, `/td-adr "<decision>"` — the same agents by hand.
+
+Agents (`.claude/agents/`): `td-planner`, `td-implementer`, `td-gate`, `td-code-reviewer`, `td-architect-reviewer`, `td-security-reviewer`, `td-verifier`. Reviewers write only their reports. Pipeline state lives in `tmp/td-pipeline/<slug>/` and `tmp/td-milestone/<M>/` (git-ignored). Product plans live in `tmp/plans/` (git-ignored, never committed); the pipeline reads them from there.
