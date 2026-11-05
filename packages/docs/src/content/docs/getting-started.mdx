@@ -1,0 +1,123 @@
+---
+title: Getting Started
+description: Bootstrap a Tactical DDD workspace in Nx with @tactical-ddd/nx, scaffold bounded domains, and wire up the Inversify composition root.
+---
+
+import { Steps } from '@astrojs/starlight/components';
+
+This guide walks you through bootstrapping a Tactical DDD architecture in an Nx workspace, scaffolding your first bounded domain, and wiring up the application composition root.
+
+## Prerequisites
+
+- **Node.js** `>= 22`
+- **Nx** `^22.0.0 || ^23.0.0`
+
+## Step-by-Step Setup
+
+<Steps>
+
+1. **Install the Nx generator plugin (dev-time)**
+
+   Install `@tactical-ddd/nx` as a development dependency in your Nx workspace root:
+
+   ```bash
+   npm install -D @tactical-ddd/nx
+   ```
+
+2. **Bootstrap the workspace (`init`)**
+
+   Run the `init` generator once to configure generator defaults in `nx.json`, populate `@nx/enforce-module-boundaries` in your root ESLint configuration, scaffold the Shared Kernel (`libs/shared/{contracts,utils,infrastructure}`), and install the runtime packages for your chosen UI framework (`react`, `react-native`, `vue`, or `none`):
+
+   ```bash
+   # React workspace
+   npx nx g @tactical-ddd/nx:init \
+     --prefix=@my-org \
+     --linter=eslint \
+     --unitTestRunner=jest \
+     --preset=react
+
+   # Or Vue 3 workspace
+   npx nx g @tactical-ddd/nx:init \
+     --prefix=@my-org \
+     --linter=eslint \
+     --unitTestRunner=vitest \
+     --preset=vue
+   ```
+
+3. **Scaffold a bounded business domain (`domain`)**
+
+   Generate a bounded domain (for example, `orders`) with `contracts`, `core`, and `features` libraries:
+
+   ```bash
+   npx nx g @tactical-ddd/nx:domain orders \
+     --directory=libs/orders \
+     --layers=contracts,core,features
+   ```
+
+   This generates:
+   - `libs/orders/contracts` (`scope:domain`, `type:contracts`, `domain:orders`) — holds `OrdersFacade` and its `ServiceIdentifier<OrdersFacade>` DI token (`OrdersFacade.$`).
+   - `libs/orders/core` (`scope:domain`, `type:core`, `domain:orders`) — holds pure business logic (`domain/`, `application/`, `infrastructure/`) and exports only `ordersCoreModule` and `startOrders` from its barrel (TD-0002, TD-0017).
+   - `libs/orders/features` (`scope:domain`, `type:features`, `domain:orders`) — exports `ordersFeaturesModule` and the `useOrdersFacade()` hook/composable.
+
+4. **Generate the application Composition Root (`composition-root`)**
+
+   Every application owns a single Inversify `Container` created inside `apps/<app>/src/composition-root.ts` (TD-0017). Generate it for your application project:
+
+   ```bash
+   npx nx g @tactical-ddd/nx:composition-root web-app --preset=react
+   ```
+
+   `initAppContainer()` creates the `Container`, loads every domain's `<name>CoreModule` and `<name>FeaturesModule`, runs `start<Name>(container)` hooks, and returns `{ container, dispose }`.
+
+5. **Mount the container in your application entry point**
+
+   In React (`DIProvider` from `@tactical-ddd/react`):
+
+   ```tsx
+   // apps/web-app/src/main.tsx
+   import { StrictMode } from 'react';
+   import { createRoot } from 'react-dom/client';
+   import { DIProvider } from '@tactical-ddd/react';
+   import { initAppContainer } from './composition-root';
+   import { App } from './app/App';
+
+   const { container } = initAppContainer();
+
+   createRoot(document.getElementById('root')!).render(
+     <StrictMode>
+       <DIProvider container={container}>
+         <App />
+       </DIProvider>
+     </StrictMode>,
+   );
+   ```
+
+   In Vue 3 (`diPlugin` from `@tactical-ddd/vue`):
+
+   ```ts
+   // apps/web-app/src/main.ts
+   import { createApp } from 'vue';
+   import { diPlugin } from '@tactical-ddd/vue';
+   import { initAppContainer } from './composition-root';
+   import App from './App.vue';
+
+   const { container } = initAppContainer();
+
+   createApp(App).use(diPlugin, { container }).mount('#app');
+   ```
+
+6. **Sync Architecture Decision Records for developers and AI agents (`agents-context-sync`)**
+
+   Copy the official `TD-0001`..`TD-0017` records into `docs/adr/td/` and wire your workspace architecture guide (`AGENTS.md` / `CLAUDE.md`):
+
+   ```bash
+   npx nx g @tactical-ddd/nx:agents-context-sync --prefix=@my-org
+   ```
+
+   In CI, run with `--check` to fail on architectural documentation drift:
+
+   ```bash
+   npx nx g @tactical-ddd/nx:agents-context-sync --check
+   ```
+
+</Steps>

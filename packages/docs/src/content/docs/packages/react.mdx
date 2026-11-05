@@ -1,0 +1,95 @@
+---
+title: '@tactical-ddd/react'
+description: Platform-neutral React hooks, DI container bindings, and provider composition helpers for Tactical DDD applications.
+---
+
+`@tactical-ddd/react` is the React runtime binding for the `@tactical-ddd` ecosystem. It depends only on `react`, `@tactical-ddd/core`, and `inversify` (types), so it works identically in React DOM and React Native applications.
+
+## Installation
+
+```bash
+npm install @tactical-ddd/react @tactical-ddd/core react inversify
+```
+
+## Exported Utilities & Hooks
+
+| Symbol                                      | Purpose                                                                                                                                                            |
+| ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `DIProvider`                                | Provides the application's single Inversify `Container` to the React component tree (TD-0017).                                                                     |
+| `useInjection(token)`                       | Resolves a `ServiceIdentifier<T>` token from the nearest `DIProvider` without repeating generic type arguments (TD-0017).                                          |
+| `useWatch(source)`                          | Subscribes to a facade's `Watch<T>` (`Subscribable<Loadable<T>>`) via `useSyncExternalStore`, collapsing "not subscribed yet" into `LoadStatus.Loading` (TD-0008). |
+| `useObserved(source)`                       | Subscribes to any `Subscribable<T>` stream and returns `T \| undefined`.                                                                                           |
+| `createComposeProviders` & `createProvider` | Flattens nested React context providers into a declarative, ordered array.                                                                                         |
+
+---
+
+## 1. `DIProvider` and `useInjection` (TD-0017)
+
+Mount `DIProvider` once at the top of your application with the container returned by `initAppContainer()`:
+
+```tsx
+import { DIProvider, useInjection } from '@tactical-ddd/react';
+import { OrdersFacade } from '@my-org/orders-contracts';
+
+// Generated inside libs/orders/features/src/lib/hooks/use-orders-facade.ts:
+export const useOrdersFacade = (): OrdersFacade => useInjection(OrdersFacade.$);
+```
+
+---
+
+## 2. `useWatch` — Consuming Domain Watches (TD-0008)
+
+`useWatch` consumes a `Watch<T>` from a domain facade and always returns a `Loadable<T>` (`Loading`, `Ready`, or `Failed`):
+
+```tsx
+import { useMemo } from 'react';
+import { LoadStatus } from '@tactical-ddd/core';
+import { useWatch } from '@tactical-ddd/react';
+import { useOrdersFacade } from '@my-org/orders-features';
+
+export const OrdersScreen = () => {
+  const facade = useOrdersFacade();
+  const ordersWatch = useMemo(() => facade.observeAll(), [facade]);
+  const state = useWatch(ordersWatch);
+
+  switch (state.status) {
+    case LoadStatus.Loading:
+      return <p>Loading orders…</p>;
+    case LoadStatus.Ready:
+      return (
+        <ul>
+          {state.value.map((order) => (
+            <li key={order.id}>{order.id}</li>
+          ))}
+        </ul>
+      );
+    case LoadStatus.Failed:
+      return <p>Failed to load orders: {String(state.reason)}</p>;
+  }
+};
+```
+
+---
+
+## 3. `useObserved` — Consuming Generic Streams
+
+For streams that are not `Loadable<T>` watches, `useObserved<T>(source)` returns `T | undefined` (`undefined` until the stream emits its first value).
+
+---
+
+## 4. `createComposeProviders` & `createProvider`
+
+Flattens provider pyramids into a linear list ordered from outermost to innermost:
+
+```tsx
+import {
+  DIProvider,
+  createComposeProviders,
+  createProvider,
+} from '@tactical-ddd/react';
+
+const AppProviders = createComposeProviders([
+  createProvider(DIProvider, { container }),
+  createProvider(ThemeProvider, { theme: 'dark' }),
+]);
+```

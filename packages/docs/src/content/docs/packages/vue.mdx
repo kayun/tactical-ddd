@@ -1,0 +1,71 @@
+---
+title: '@tactical-ddd/vue'
+description: Vue 3 composables and Inversify DI plugin for Tactical Domain-Driven Design applications.
+---
+
+`@tactical-ddd/vue` is the Vue 3 (`>= 3.3`) runtime binding for `@tactical-ddd`. It bridges domain `Subscribable` and `Watch` streams into Vue's reactivity system (`shallowRef`, `computed`, and `onScopeDispose`) and provides the application's Inversify `Container` via a Vue plugin.
+
+## Installation
+
+```bash
+npm install @tactical-ddd/vue @tactical-ddd/core vue inversify
+```
+
+## Exported Composables & Plugin
+
+| Symbol                      | Purpose                                                                                                                                                                       |
+| --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `diPlugin` & `DI_CONTAINER` | Vue plugin (`app.use(diPlugin, { container })`) providing the application's Inversify `Container` (TD-0017).                                                                  |
+| `useInjection(token)`       | Resolves a `ServiceIdentifier<T>` token inside `setup` (TD-0017).                                                                                                             |
+| `useWatch(source)`          | Reactive composable (`ComputedRef<Loadable<T>>`) subscribing to a `MaybeRefOrGetter<Watch<T>>` and collapsing initial unsubscribed state into `LoadStatus.Loading` (TD-0008). |
+| `useObserved(source)`       | Subscribes to a `MaybeRefOrGetter<Subscribable<T>>` inside the active effect scope and returns `Readonly<ShallowRef<T \| undefined>>`.                                        |
+
+---
+
+## 1. `diPlugin` and `useInjection` (TD-0017)
+
+Install `diPlugin` once on your Vue application instance:
+
+```ts
+import { createApp } from 'vue';
+import { diPlugin, useInjection } from '@tactical-ddd/vue';
+import { OrdersFacade } from '@my-org/orders-contracts';
+
+// Generated inside libs/orders/features/src/lib/composables/use-orders-facade.ts:
+export const useOrdersFacade = (): OrdersFacade => useInjection(OrdersFacade.$);
+```
+
+---
+
+## 2. `useWatch` — Reactive Domain Watches (TD-0008)
+
+Pass a getter `() => facade.observeAll()` or a `Watch<T>` directly. When reactive arguments inside the getter change, `useWatch` automatically unsubscribes from the previous stream, resets to `LoadStatus.Loading`, and subscribes to the new stream:
+
+```vue
+<script setup lang="ts">
+import { LoadStatus } from '@tactical-ddd/core';
+import { useWatch } from '@tactical-ddd/vue';
+import { useOrdersFacade } from '@my-org/orders-features';
+
+const facade = useOrdersFacade();
+const orders = useWatch(() => facade.observeAll());
+</script>
+
+<template>
+  <p v-if="orders.status === LoadStatus.Loading">Loading orders…</p>
+  <ul v-else-if="orders.status === LoadStatus.Ready">
+    <li v-for="order in orders.value" :key="order.id">{{ order.id }}</li>
+  </ul>
+  <p v-else>Failed to load orders: {{ orders.reason }}</p>
+</template>
+```
+
+---
+
+## 3. `useObserved` — Generic Reactive Streams
+
+```ts
+const value = useObserved(() => streamSource);
+```
+
+Binds subscription teardown to Vue's active effect scope (`onScopeDispose`).

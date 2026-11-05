@@ -1,0 +1,108 @@
+---
+title: Why Tactical DDD vs Feature-Sliced Design (FSD)
+description: How vertical Bounded Contexts with compiler- and ESLint-enforced boundaries solve the scaling bottlenecks of horizontal UI-driven Feature-Sliced Design.
+---
+
+import { FileTree } from '@astrojs/starlight/components';
+
+**Feature-Sliced Design (FSD)** is a popular frontend methodology that organizes code into horizontal technical layers (`app → pages → widgets → features → entities → shared`). While FSD brings order to small and medium single-page apps, teams building complex, domain-rich products repeatedly hit structural bottlenecks as the codebase grows.
+
+`@tactical-ddd` takes the opposite approach: **vertical decomposition by business Bounded Context first**, backed by Clean Architecture inside each domain and enforced by Nx module boundaries and Inversify DI.
+
+---
+
+## Folder Structure Comparison
+
+### Feature-Sliced Design (Horizontal UI Layers)
+
+In FSD, the top-level folders are **UI/technical layers**. A single business domain like `orders` is shattered across `pages`, `widgets`, `features`, and `entities`:
+
+<FileTree>
+  - src/ - app/ - pages/ - orders-page/ - widgets/ - order-checkout-widget/ -
+  features/ - place-order/ - model/ - ui/ - cancel-order/ - model/ - ui/ -
+  entities/ - order/ - api/ - model/ - ui/ - user/ - payment/ - shared/ - api/ -
+  lib/ - ui/
+</FileTree>
+
+### Tactical DDD (Vertical Bounded Domains)
+
+In `@tactical-ddd`, top-level directories under `libs/` are **business domains** (`orders`, `payments`, `beneficiaries`) plus the business-agnostic `shared` kernel. Each domain owns its `contracts`, pure `core`, and framework `features`:
+
+<FileTree>
+  - apps/ - web-app/ - src/ - composition-root.ts - main.tsx - libs/ - shared/ -
+  contracts/ - utils/ - infrastructure/ - orders/ - contracts/ -
+  src/lib/interfaces/orders-facade.interface.ts - core/ - src/ - index.ts - lib/
+  - orders-core.module.ts - domain/ - application/ - infrastructure/ - features/
+  - src/ - index.ts - lib/ - orders-features.module.ts -
+  hooks/use-orders-facade.ts - payments/ - contracts/ - core/ - features/
+</FileTree>
+
+---
+
+## Architectural Dependency Graphs
+
+### Where FSD Breaks Down at Scale
+
+In FSD, any slice in `features/` or `widgets/` can import from **any** slice in `entities/`. Over time:
+
+1. **`entities/` becomes a coupled global state magnet:** Because `features/place-order` and `features/process-payment` cannot talk directly without moving logic up into `widgets/` or `pages/`, teams dump shared business state and API calls into `entities/order` and `entities/payment`.
+2. **Business invariants scatter across UI slices:** Validation rules for an `Order` end up split between `entities/order/model`, `features/place-order/model`, `features/cancel-order/model`, and `widgets/order-checkout-widget`.
+3. **Framework lock-in inside domain models:** Stores, hooks, and UI components live side by side in `entities/` and `features/`, making it impossible to run or test business rules outside the UI framework.
+
+```
+FSD: Horizontal Layer Coupling
+┌───────────────────────────────────────────────────────────┐
+│                pages / widgets (Orchestration)            │
+└──────┬──────────────────────┬──────────────────────┬──────┘
+       ▼                      ▼                      ▼
+┌──────────────┐      ┌──────────────┐      ┌──────────────┐
+│  features/   │      │  features/   │      │  features/   │
+│ place-order  │      │ cancel-order │      │ pay-invoice  │
+└──┬────────┬──┘      └───────┬──────┘      └──┬────────┬──┘
+   │        └────────────┐    │    ┌───────────┘        │
+   ▼                     ▼    ▼    ▼                    ▼
+┌────────────────────┐ ┌────────────────────┐ ┌────────────┐
+│   entities/user    │ │   entities/order   │ │  entities/ │
+│ (API + Store + UI) │ │ (API + Store + UI) │ │  payment   │
+└────────────────────┘ └────────────────────┘ └────────────┘
+  ▲ Every feature reaches directly into every entity's store & API
+```
+
+### How Tactical DDD Enforces True Isolation
+
+In `@tactical-ddd`, domains are isolated vertical silos. Cross-domain collaboration happens **exclusively** through `type:contracts` (`<Name>Facade` or domain events on `EventBus`, TD-0003). Neither `orders/core` nor `orders/features` can ever import `payments/core` or `payments/features`:
+
+```
+Tactical DDD: Vertical Bounded Contexts + Published Language
+┌───────────────────────────┐         ┌───────────────────────────┐
+│   domain:orders           │         │   domain:payments         │
+│                           │         │                           │
+│  ┌─────────────────────┐  │         │  ┌─────────────────────┐  │
+│  │  orders/features    │  │         │  │  payments/features  │  │
+│  └──────────┬──────────┘  │         │  └──────────┬──────────┘  │
+│             ▼             │         │             ▼             │
+│  ┌─────────────────────┐  │         │  ┌─────────────────────┐  │
+│  │  orders/contracts   │  │         │  │ payments/contracts  │  │
+│  │   (OrdersFacade)    │  │         │  │  (PaymentsFacade)   │  │
+│  └──────────▲──────────┘  │         │  └──────────▲──────────┘  │
+│             │             │         │             │             │
+│  ┌──────────┴──────────┐  │         │  ┌──────────┴──────────┐  │
+│  │    orders/core      │──┼─────────┼─▶│   payments/core     │  │
+│  │ (Aggregate/UseCase) │  │ Allowed │  │ (Aggregate/UseCase) │  │
+│  └─────────────────────┘  │ ONLY to │  └─────────────────────┘  │
+└───────────────────────────┘ contracts! ─────────────────────────┘
+```
+
+---
+
+## Side-by-Side Comparison
+
+| Dimension                          | Feature-Sliced Design (FSD)                                                                                          | `@tactical-ddd`                                                                                                 |
+| ---------------------------------- | -------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| **Primary decomposition axis**     | Horizontal UI/technical layers (`pages`, `widgets`, `features`, `entities`).                                         | Vertical business Bounded Contexts (`libs/<domain>/{contracts,core,features}`).                                 |
+| **Where business invariants live** | Split across `entities/*/model`, `features/*/model`, and `widgets/*/model`.                                          | Concentrated in `libs/<domain>/core` (`Entity`, `AggregateRoot`, `ValueObject`, `UseCase`, TD-0011).            |
+| **Cross-domain communication**     | Any feature/widget imports any `entities/*` slice; feature-to-feature requires lifting logic into `widgets`/`pages`. | Strictly via `libs/<other>/contracts` (`<Other>Facade` or `EventBus` domain events, TD-0003).                   |
+| **Public API of a domain**         | Every slice exports models, selectors, UI components, and API thunks.                                                | Single `<Name>Facade` (`queries`, `watches`, `commands`, TD-0002, TD-0008, TD-0010).                            |
+| **Framework independence**         | Business state is coupled to React/Vue/Redux/Effector inside `entities` and `features`.                              | `libs/<domain>/core` is 100% framework-agnostic TypeScript; React/Vue live only in `features`.                  |
+| **Dependency Injection & Wiring**  | Ad-hoc direct imports between slices or global singletons.                                                           | Explicit Inversify `ContainerModule` per domain, wired once in `apps/<app>/src/composition-root.ts` (TD-0017).  |
+| **Boundary enforcement**           | `steiger` or path-based conventions within a single `src/` tree.                                                     | Separate Nx libraries with `@nx/enforce-module-boundaries` tags + intra-core `no-restricted-imports` (TD-0006). |

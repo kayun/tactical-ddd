@@ -1,0 +1,108 @@
+---
+title: Почему Tactical DDD вместо Feature-Sliced Design (FSD)
+description: Как вертикальные ограниченные контексты (Bounded Contexts) с жёсткими границами компилятора и ESLint решают проблемы масштабирования горизонтального UI-подхода Feature-Sliced Design.
+---
+
+import { FileTree } from '@astrojs/starlight/components';
+
+**Feature-Sliced Design (FSD)** — популярная фронтенд-методология, разделяющая код на горизонтальные технические слои (`app → pages → widgets → features → entities → shared`). FSD хорошо структурирует небольшие и средние приложения, однако по мере роста сложной предметной области команды неизбежно сталкиваются со структурными ограничениями этого подхода.
+
+`@tactical-ddd` строит архитектуру иначе: **сначала вертикальная декомпозиция по бизнес-доменам (Bounded Contexts)**, внутри каждого домена — Чистая Архитектура, а границы жёстко контролируются тегами Nx и DI-контейнером Inversify.
+
+---
+
+## Сравнение файловой структуры
+
+### Feature-Sliced Design (Горизонтальные UI-слои)
+
+В FSD верхний уровень папок — это **технические/UI-слои**. Один бизнес-домен (например, заказы `orders`) оказывается размазан между `pages`, `widgets`, `features` и `entities`:
+
+<FileTree>
+  - src/ - app/ - pages/ - orders-page/ - widgets/ - order-checkout-widget/ -
+  features/ - place-order/ - model/ - ui/ - cancel-order/ - model/ - ui/ -
+  entities/ - order/ - api/ - model/ - ui/ - user/ - payment/ - shared/ - api/ -
+  lib/ - ui/
+</FileTree>
+
+### Tactical DDD (Вертикальные бизнес-домены)
+
+В `@tactical-ddd` верхний уровень внутри `libs/` — это **бизнес-домены** (`orders`, `payments`, `beneficiaries`) и бизнес-агностичное ядро `shared`. Каждый домен полностью владеет своими `contracts`, чистым `core` и фреймворк-слоем `features`:
+
+<FileTree>
+  - apps/ - web-app/ - src/ - composition-root.ts - main.tsx - libs/ - shared/ -
+  contracts/ - utils/ - infrastructure/ - orders/ - contracts/ -
+  src/lib/interfaces/orders-facade.interface.ts - core/ - src/ - index.ts - lib/
+  - orders-core.module.ts - domain/ - application/ - infrastructure/ - features/
+  - src/ - index.ts - lib/ - orders-features.module.ts -
+  hooks/use-orders-facade.ts - payments/ - contracts/ - core/ - features/
+</FileTree>
+
+---
+
+## Схемы архитектурных зависимостей
+
+### Где FSD даёт сбой при масштабировании
+
+В FSD любой слайс из `features/` или `widgets/` может импортировать **любой** слайс из `entities/`. Со временем это приводит к трём проблемам:
+
+1. **`entities/` превращается в глобальную свалку связанного состояния:** Поскольку `features/place-order` и `features/process-payment` не могут общаться напрямую без подъёма бизнес-логики в `widgets/` или `pages/`, разработчики переносят общее состояние и запросы в `entities/order` и `entities/payment`.
+2. **Бизнес-инварианты размываются по UI-слайсам:** Правила валидации и переходов состояния `Order` оказываются разделены между `entities/order/model`, `features/place-order/model`, `features/cancel-order/model` и `widgets/order-checkout-widget`.
+3. **Привязка бизнес-логики к UI-фреймворку:** Сторы, хуки и компоненты лежат рядом в `entities/` и `features/`, из-за чего бизнес-правила невозможно переиспользовать или тестировать отдельно от UI.
+
+```
+FSD: Связность через горизонтальный слой entities
+┌───────────────────────────────────────────────────────────┐
+│                pages / widgets (Оркестрация)              │
+└──────┬──────────────────────┬──────────────────────┬──────┘
+       ▼                      ▼                      ▼
+┌──────────────┐      ┌──────────────┐      ┌──────────────┐
+│  features/   │      │  features/   │      │  features/   │
+│ place-order  │      │ cancel-order │      │ pay-invoice  │
+└──┬────────┬──┘      └───────┬──────┘      └──┬────────┬──┘
+   │        └────────────┐    │    ┌───────────┘        │
+   ▼                     ▼    ▼    ▼                    ▼
+┌────────────────────┐ ┌────────────────────┐ ┌────────────┐
+│   entities/user    │ │   entities/order   │ │  entities/ │
+│ (API + Store + UI) │ │ (API + Store + UI) │ │  payment   │
+└────────────────────┘ └────────────────────┘ └────────────┘
+  ▲ Каждая фича напрямую читает и меняет сторы и API любых сущностей
+```
+
+### Как Tactical DDD обеспечивает настоящую изоляцию
+
+В `@tactical-ddd` домены представляют собой изолированные вертикали. Междоменное взаимодействие разрешено **исключительно** через `type:contracts` (`<Name>Facade` или доменные события в `EventBus`, TD-0003). Ни `orders/core`, ни `orders/features` физически не могут импортировать `payments/core` или `payments/features`:
+
+```
+Tactical DDD: Вертикальные контексты + Опубликованный язык (Contracts)
+┌───────────────────────────┐         ┌───────────────────────────┐
+│   domain:orders           │         │   domain:payments         │
+│                           │         │                           │
+│  ┌─────────────────────┐  │         │  ┌─────────────────────┐  │
+│  │  orders/features    │  │         │  │  payments/features  │  │
+│  └──────────┬──────────┘  │         │  └──────────┬──────────┘  │
+│             ▼             │         │             ▼             │
+│  ┌─────────────────────┐  │         │  ┌─────────────────────┐  │
+│  │  orders/contracts   │  │         │  │ payments/contracts  │  │
+│  │   (OrdersFacade)    │  │         │  │  (PaymentsFacade)   │  │
+│  └──────────▲──────────┘  │         │  └──────────▲──────────┘  │
+│             │             │         │             │             │
+│  ┌──────────┴──────────┐  │         │  ┌──────────┴──────────┐  │
+│  │    orders/core      │──┼─────────┼─▶│   payments/core     │  │
+│  │ (Aggregate/UseCase) │  │ Импорт  │  │ (Aggregate/UseCase) │  │
+│  └─────────────────────┘  │ ТОЛЬКО  │  └─────────────────────┘  │
+└───────────────────────────┘ contracts! ─────────────────────────┘
+```
+
+---
+
+## Сравнительная таблица
+
+| Критерий                        | Feature-Sliced Design (FSD)                                                                                      | `@tactical-ddd`                                                                                                              |
+| ------------------------------- | ---------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| **Главная ось декомпозиции**    | Горизонтальные UI/технические слои (`pages`, `widgets`, `features`, `entities`).                                 | Вертикальные бизнес-домены (`libs/<domain>/{contracts,core,features}`).                                                      |
+| **Где живут бизнес-инварианты** | Размазаны между `entities/*/model`, `features/*/model` и `widgets/*/model`.                                      | Сосредоточены в `libs/<domain>/core` (`Entity`, `AggregateRoot`, `ValueObject`, `UseCase`, TD-0011).                         |
+| **Междоменное общение**         | Любая фича/виджет импортирует любой `entities/*`; для связи фич логику приходится поднимать в `widgets`/`pages`. | Строго через `libs/<other>/contracts` (`<Other>Facade` или доменные события `EventBus`, TD-0003).                            |
+| **Публичный API домена**        | Каждый слайс экспортирует сторы, селекторы, UI-компоненты и API-вызовы.                                          | Единый `<Name>Facade` (`queries`, `watches`, `commands`, TD-0002, TD-0008, TD-0010).                                         |
+| **Независимость от фреймворка** | Бизнес-состояние тесно переплетено с React/Vue/Redux/Effector внутри `entities` и `features`.                    | `libs/<domain>/core` — 100% чистый TypeScript без привязки к UI; React/Vue живут только в `features`.                        |
+| **Внедрение зависимостей (DI)** | Прямые импорты между слайсами или глобальные синглтоны.                                                          | Явный `ContainerModule` Inversify в каждом домене, собираемый в `apps/<app>/src/composition-root.ts` (TD-0017).              |
+| **Контроль границ**             | `steiger` или соглашения о путях внутри единого `src/`.                                                          | Отдельные библиотеки Nx с проверкой тегов `@nx/enforce-module-boundaries` + `no-restricted-imports` внутри `core` (TD-0006). |

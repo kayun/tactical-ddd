@@ -1,0 +1,71 @@
+---
+title: '@tactical-ddd/vue'
+description: Vue 3 композаблы и плагин DI-контейнера Inversify для приложений на базе Tactical Domain-Driven Design.
+---
+
+`@tactical-ddd/vue` — это runtime-интеграция Vue 3 (`>= 3.3`) для `@tactical-ddd`. Пакет связывает потоки `Subscribable` и `Watch` с системой реактивности Vue (`shallowRef`, `computed`, `onScopeDispose`) и предоставляет `Container` из Inversify через плагин Vue.
+
+## Установка
+
+```bash
+npm install @tactical-ddd/vue @tactical-ddd/core vue inversify
+```
+
+## Экспортируемые композаблы и плагин
+
+| Символ                      | Назначение                                                                                                                                                          |
+| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `diPlugin` и `DI_CONTAINER` | Плагин Vue (`app.use(diPlugin, { container })`), предоставляющий `Container` Inversify всему приложению (TD-0017).                                                  |
+| `useInjection(token)`       | Разрешает токен `ServiceIdentifier<T>` внутри `setup` (TD-0017).                                                                                                    |
+| `useWatch(source)`          | Реактивный композабл (`ComputedRef<Loadable<T>>`), подписывающийся на `MaybeRefOrGetter<Watch<T>>` и сводящий начальное состояние к `LoadStatus.Loading` (TD-0008). |
+| `useObserved(source)`       | Подписывается на `MaybeRefOrGetter<Subscribable<T>>` в текущем effect scope и возвращает `Readonly<ShallowRef<T \| undefined>>`.                                    |
+
+---
+
+## 1. `diPlugin` и `useInjection` (TD-0017)
+
+Установите `diPlugin` при создании экземпляра приложения Vue:
+
+```ts
+import { createApp } from 'vue';
+import { diPlugin, useInjection } from '@tactical-ddd/vue';
+import { OrdersFacade } from '@my-org/orders-contracts';
+
+// Генерируется в libs/orders/features/src/lib/composables/use-orders-facade.ts:
+export const useOrdersFacade = (): OrdersFacade => useInjection(OrdersFacade.$);
+```
+
+---
+
+## 2. `useWatch` — Реактивные подписки на `Watch` фасада (TD-0008)
+
+Передайте геттер `() => facade.observeAll()` или сам поток `Watch<T>`. При изменении реактивных параметров внутри геттера `useWatch` синхронно отписывается от старого потока, возвращает `LoadStatus.Loading` и подписывается на новый поток:
+
+```vue
+<script setup lang="ts">
+import { LoadStatus } from '@tactical-ddd/core';
+import { useWatch } from '@tactical-ddd/vue';
+import { useOrdersFacade } from '@my-org/orders-features';
+
+const facade = useOrdersFacade();
+const orders = useWatch(() => facade.observeAll());
+</script>
+
+<template>
+  <p v-if="orders.status === LoadStatus.Loading">Загрузка заказов…</p>
+  <ul v-else-if="orders.status === LoadStatus.Ready">
+    <li v-for="order in orders.value" :key="order.id">{{ order.id }}</li>
+  </ul>
+  <p v-else>Ошибка загрузки: {{ orders.reason }}</p>
+</template>
+```
+
+---
+
+## 3. `useObserved` — Подписка на произвольные потоки
+
+```ts
+const value = useObserved(() => streamSource);
+```
+
+Автоматически освобождает подписку при завершении активного `effectScope` (`onScopeDispose`).

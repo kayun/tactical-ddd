@@ -1,0 +1,98 @@
+---
+title: '@tactical-ddd/nx'
+description: Dev-time генераторы Nx для создания ограниченных доменов, библиотек Shared Kernel, правил границ ESLint, Composition Root на Inversify и синхронизации ADR.
+---
+
+`@tactical-ddd/nx` — это **dev-time** плагин для Nx, который генерирует структуру и проверяет соблюдение правил Тактического DDD внутри вашего монорепозитория (TD-0007). Пакет никогда не попадает в продакшен-бандл приложения.
+
+## Установка
+
+```bash
+npm install -D @tactical-ddd/nx
+```
+
+## Доступные генераторы
+
+| Генератор             | Команда                                            | Назначение                                                                                                                                                                                              |
+| --------------------- | -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `init`                | `nx g @tactical-ddd/nx:init`                       | Полная инициализация рабочего пространства: настройки по умолчанию в `nx.json`, правила `@nx/enforce-module-boundaries`, Shared Kernel и пресет UI-фреймворка (`react`, `react-native`, `vue`, `none`). |
+| `shared-kernel`       | `nx g @tactical-ddd/nx:shared-kernel`              | Создаёт `libs/shared/{contracts,utils,infrastructure}` с базовыми контрактами `HttpClient` и `Store`.                                                                                                   |
+| `domain`              | `nx g @tactical-ddd/nx:domain <name>`              | Создаёт ограниченный бизнес-домен (`contracts`, `core`, `ui`, `features`), его модули Inversify `ContainerModule` и междоменную изоляцию в ESLint.                                                      |
+| `composition-root`    | `nx g @tactical-ddd/nx:composition-root <project>` | Создаёт `apps/<project>/src/composition-root.ts` (`initAppContainer()`) с единственным экземпляром Inversify `Container` (TD-0017).                                                                     |
+| `agents-context-sync` | `nx g @tactical-ddd/nx:agents-context-sync`        | Синхронизирует архитектурные записи `TD-0001`..`TD-0017` в `docs/adr/td` и обновляет `AGENTS.md` / `CLAUDE.md`.                                                                                         |
+
+---
+
+## 1. `init` — Инициализация рабочего пространства
+
+```bash
+npx nx g @tactical-ddd/nx:init \
+  --prefix=@my-org \
+  --linter=eslint \
+  --unitTestRunner=jest \
+  --preset=react
+```
+
+### Опции
+
+| Опция             | Тип                                                           | По умолчанию  | Описание                                                                                        |
+| ----------------- | ------------------------------------------------------------- | ------------- | ----------------------------------------------------------------------------------------------- |
+| `prefix`          | `string`                                                      | —             | Префикс организации для импортов (например, `@my-org`).                                         |
+| `sharedDirectory` | `string`                                                      | `libs/shared` | Папка для библиотек Shared Kernel.                                                              |
+| `linter`          | `'eslint' \| 'none'`                                          | —             | Линтер для генерируемых библиотек.                                                              |
+| `unitTestRunner`  | `'jest' \| 'vitest' \| 'none'`                                | —             | Тестовый раннер (для пресета `vue` автоматически выбирается `vitest` или `none`).               |
+| `bundler`         | `'none' \| 'swc' \| 'tsc' \| 'rollup' \| 'vite' \| 'esbuild'` | `'none'`      | Сборщик библиотек.                                                                              |
+| `preset`          | `'none' \| 'react' \| 'react-native' \| 'vue'`                | `'none'`      | Устанавливает плагины фреймворка и runtime-пакет `@tactical-ddd/react` или `@tactical-ddd/vue`. |
+
+---
+
+## 2. `shared-kernel` — Shared Kernel (`libs/shared/*`)
+
+```bash
+npx nx g @tactical-ddd/nx:shared-kernel --directory=libs/shared
+```
+
+Создаёт три бизнес-агностичные библиотеки (TD-0005):
+
+- `libs/shared/contracts` (`scope:shared`, `type:contracts`) — включает интерфейсы `HttpClient` (`HttpClient.$`) и `Store` (`Store.$`), типизированные как `ServiceIdentifier<T>` (TD-0001, TD-0017).
+- `libs/shared/utils` (`scope:shared`, `type:utils`) — чистые функции-утилиты.
+- `libs/shared/infrastructure` (`scope:shared`, `type:infrastructure`) — реализации инфраструктурных адаптеров.
+
+---
+
+## 3. `domain` — Ограниченный бизнес-домен (`libs/<name>/*`)
+
+```bash
+npx nx g @tactical-ddd/nx:domain orders \
+  --directory=libs/orders \
+  --layers=contracts,core,features \
+  --preset=react
+```
+
+Создаёт выбранные слои внутри `libs/<name>/`:
+
+- **`contracts`:** `<Name>Facade` и токен `<Name>Facade.$` (`Symbol.for(...) as ServiceIdentifier<<Name>Facade>`).
+- **`core`:** `domain/`, `application/use-cases/`, `application/ports/`, `application/<name>.facade.ts`, `infrastructure/` и `<name>-core.module.ts`. Индекс (`core/src/index.ts`) экспортирует только `<name>CoreModule` и `start<Name>` (TD-0002, TD-0017), а правило ESLint `no-restricted-imports` защищает направление зависимостей `domain` ← `application` ← `infrastructure` (TD-0004, TD-0006).
+- **`features`:** Экспортирует `<name>FeaturesModule` и хук/композабл `use<Name>Facade()`, разрешающий `<Name>Facade.$` через `useInjection` (TD-0017).
+
+---
+
+## 4. `composition-root` — Точка сборки контейнера приложения
+
+```bash
+npx nx g @tactical-ddd/nx:composition-root web-app --preset=react
+```
+
+Создаёт `apps/<project>/src/composition-root.ts` с функцией `initAppContainer()`, которая инициализирует единственный `Container` приложения, загружает `<name>CoreModule` и `<name>FeaturesModule` всех доменов, вызывает хуки `start<Name>(container)` и возвращает `{ container, dispose }` (TD-0017). Не перезаписывает уже существующий файл.
+
+---
+
+## 5. `agents-context-sync` — Синхронизация ADR и контекста агентов
+
+```bash
+# Синхронизировать записи в docs/adr/td и обновить AGENTS.md / CLAUDE.md
+npx nx g @tactical-ddd/nx:agents-context-sync --prefix=@my-org
+
+# Проверить отсутствие расхождений в CI
+npx nx g @tactical-ddd/nx:agents-context-sync --check
+```

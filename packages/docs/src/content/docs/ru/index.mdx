@@ -1,0 +1,33 @@
+---
+title: '@tactical-ddd'
+description: Тактический Domain-Driven Design и Чистая Архитектура для TypeScript, React и Vue в Nx-монорепозиториях.
+template: splash
+hero:
+  tagline: Изолированные ограниченные контексты (Bounded Contexts), слои Чистой Архитектуры и реактивные доменные фасады с проверкой на уровне компилятора и ESLint для TypeScript, React и Vue в Nx.
+  actions:
+    - text: Быстрый старт
+      link: ./getting-started/
+      icon: right-arrow
+    - text: Почему Tactical DDD вместо FSD
+      link: ./concepts/why-tactical-ddd-vs-fsd/
+      variant: minimal
+---
+
+import { Card, CardGrid } from '@astrojs/starlight/components';
+
+## Архитектура, масштабируемая по бизнес-доменам, а не по UI-слоям
+
+<CardGrid stagger>
+  <Card title="Вертикальные бизнес-домены" icon="puzzle">
+    Изолируйте каждую предметную область (`orders`, `payments`, `beneficiaries`) на библиотеки `contracts`, `core` и `features`. Домены общаются исключительно через публичные `contracts`, никогда не импортируя чужую реализацию.
+  </Card>
+  <Card title="Строгое разделение Dev-Time и Run-Time" icon="setting">
+    `@tactical-ddd/nx` генерирует библиотеки, правила границ ESLint и модули Inversify `ContainerModule` во время разработки. `@tactical-ddd/core`, `@tactical-ddd/react` и `@tactical-ddd/vue` предоставляют чистые легковесные runtime-примитивы.
+  </Card>
+  <Card title="Фасад — единственная публичная точка входа" icon="approve-check">
+    Каждый домен публикует единый контракт `<Name>Facade`, разделяющий методы на `Query<T>`, `Watch<T>` (`Loadable<T>`) и `Command<TOutcome>`. UI-компоненты никогда не вызывают репозитории, HTTP-клиенты или use-case напрямую.
+  </Card>
+  <Card title="Зафиксированные архитектурные решения (ADR)" icon="open-book">
+    Включает 17 формальных спецификаций `TD-0001`..`TD-0017`, синхронизируемых прямо в ваш репозиторий (`AGENTS.md` / `CLAUDE.md`), чтобы и разработчики, и AI-агенты соблюдали единые инварианты.
+  </Card>
+</CardGrid>

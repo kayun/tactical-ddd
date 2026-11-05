@@ -1,0 +1,33 @@
+---
+title: '@tactical-ddd'
+description: Tactical Domain-Driven Design & Clean Architecture for TypeScript, React, and Vue in Nx monorepos.
+template: splash
+hero:
+  tagline: Compiler- and linter-enforced Bounded Contexts, Clean Architecture layers, and reactive Domain Facades for TypeScript, React, and Vue inside Nx monorepos.
+  actions:
+    - text: Get Started
+      link: ./getting-started/
+      icon: right-arrow
+    - text: Why Tactical DDD vs FSD
+      link: ./concepts/why-tactical-ddd-vs-fsd/
+      variant: minimal
+---
+
+import { Card, CardGrid } from '@astrojs/starlight/components';
+
+## Architecture that scales by business domain, not UI slice
+
+<CardGrid stagger>
+  <Card title="Vertical Bounded Domains" icon="puzzle">
+    Isolate each business capability (`orders`, `payments`, `beneficiaries`) into `contracts`, `core`, and `features` libraries. Domains communicate strictly through published `contracts` — never by reaching into another domain's internals.
+  </Card>
+  <Card title="Strict Dev-Time vs Run-Time Split" icon="setting">
+    `@tactical-ddd/nx` scaffolds libraries, ESLint boundary rules, and Inversify `ContainerModule` wiring at dev-time. `@tactical-ddd/core`, `@tactical-ddd/react`, and `@tactical-ddd/vue` ship lightweight, zero-Node runtime primitives.
+  </Card>
+  <Card title="Facade-Only Public Surface" icon="approve-check">
+    Every domain exposes a single `<Name>Facade` contract split into `Query<T>`, `Watch<T>` (`Loadable<T>`), and `Command<TOutcome>`. Screens never call repositories, HTTP clients, or use cases directly.
+  </Card>
+  <Card title="Architecture Decision Records (ADRs)" icon="open-book">
+    Backed by 17 formal `TD-0001`..`TD-0017` records synced directly into your workspace (`AGENTS.md` / `CLAUDE.md`) so both developers and AI coding agents follow the exact same rules.
+  </Card>
+</CardGrid>

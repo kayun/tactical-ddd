@@ -1,0 +1,115 @@
+---
+title: Architecture Decision Records (TD-0001..TD-0017)
+description: Complete catalog of @tactical-ddd Architecture Decision Records (TD-0001 through TD-0017) with decisions, consequences for code, and violation signals.
+---
+
+Every workspace scaffolded by `@tactical-ddd/nx` is governed by 17 formal **Architecture Decision Records** (`TD-0001` through `TD-0017`). Running `npx nx g @tactical-ddd/nx:agents-context-sync` copies these records into `docs/adr/td/` in your workspace and links them into `AGENTS.md` / `CLAUDE.md`.
+
+## Summary Table
+
+| ID                                                                                           | Decision                                                                 | Read it before…                                                              |
+| -------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ | ---------------------------------------------------------------------------- |
+| [TD-0001](#td-0001--contracts-contain-types-only-plus-di-tokens-and-string-enums)            | Contracts contain types only, plus DI tokens and string enums            | adding anything to a `contracts` library                                     |
+| [TD-0002](#td-0002--a-domains-only-public-surface-is-its-facade)                             | A domain's only public surface is its facade                             | exporting something new from `core`, or consuming another domain             |
+| [TD-0003](#td-0003--cross-domain-communication-goes-through-contracts-never-via-shared-code) | Cross-domain communication goes through contracts, never via shared code | two domains needing the same data, or reaching for a `shared/*` module       |
+| [TD-0004](#td-0004--inside-core-dependencies-point-inward)                                   | Inside `core`, dependencies point inward                                 | adding a port, an adapter, or a use case                                     |
+| [TD-0005](#td-0005--the-shared-kernel-stays-business-agnostic-and-split-in-three)            | The shared kernel stays business-agnostic and split in three             | putting anything in `libs/shared/*`, or configuring an adapter               |
+| [TD-0006](#td-0006--boundaries-are-enforced-at-lint-time-by-two-complementary-rules)         | Boundaries are enforced at lint time, by two complementary rules         | editing `tags`, or disabling a boundary rule                                 |
+| [TD-0007](#td-0007--generators-own-scaffolding-dev-time-never-leaks-into-run-time)           | Generators own scaffolding; dev-time never leaks into run-time           | creating a library or domain, or patching a generated file                   |
+| [TD-0008](#td-0008--value-and-freshness-are-one-state-reads-split-by-nature)                 | Value and freshness are one state; reads split by nature                 | adding a read method to a facade, or rendering loaded data                   |
+| [TD-0009](#td-0009--notifications-go-to-the-bus-state-goes-to-a-watch)                       | Notifications go to the bus, state goes to a watch                       | adding a domain event, or a second way to learn the same thing               |
+| [TD-0010](#td-0010--commands-return-no-data--nothing-or-how-they-went)                       | Commands return no data — nothing, or how they went                      | giving a write a return type, or reading a command's result                  |
+| [TD-0011](#td-0011--each-domain-concept-maps-to-one-kernel-primitive)                        | Each domain concept maps to one kernel primitive                         | adding a class to `domain`, or deciding entity vs value object               |
+| [TD-0012](#td-0012--a-repository-is-identity-not-storage)                                    | A repository is identity, not storage                                    | naming a new port, or adding a method to a repository                        |
+| [TD-0013](#td-0013--an-aggregate-is-the-unit-of-change)                                      | An aggregate is the unit of change                                       | modelling a change that spans objects, or adding a repository                |
+| [TD-0014](#td-0014--the-bus-carries-facts-only-and-never-fails-loudly)                       | The bus carries facts, and never fails loudly                            | publishing an event, subscribing to one, or replacing the bus                |
+| [TD-0015](#td-0015--announcing-is-not-part-of-the-write)                                     | Announcing is not part of the write                                      | publishing after a save, handling an event, or making a fact durable         |
+| [TD-0016](#td-0016--one-resolver-per-endpoint-and-no-cache-inside-it)                        | One resolver per endpoint, and no cache inside it                        | calling a server from `core`, or caching what it returned                    |
+| [TD-0017](#td-0017--inversify-is-the-container-and-the-application-is-its-composition-root)  | inversify is the container, and the application is its composition root  | binding a class, exporting from `core`/`features`, or creating a `Container` |
+
+---
+
+### TD-0001 — Contracts contain types only, plus DI tokens and string enums
+
+- **Consequences:** `contracts` libraries export only TypeScript types, interfaces, string `enum`s, and `Symbol.for` DI tokens cast to `ServiceIdentifier<T>` via `import type { ServiceIdentifier } from 'inversify'`. Generated with `unitTestRunner: 'none'`.
+- **Violation signals:** Functions, classes, Zod schemas, or runtime value imports inside `libs/*/contracts`.
+
+### TD-0002 — A domain's only public surface is its facade
+
+- **Consequences:** All external access to a domain goes through `<Name>Facade` declared in `libs/<domain>/contracts`. `libs/<domain>/core/src/index.ts` exports only `<name>CoreModule` and `start<Name>` (narrowed by TD-0017).
+- **Violation signals:** Exporting repositories, use cases, ports, or `Core<Name>Facade` from `core/src/index.ts`.
+
+### TD-0003 — Cross-domain communication goes through contracts, never via shared code
+
+- **Consequences:** Domain A collaborates with Domain B only by injecting `<DomainB>Facade.$` or subscribing to domain events declared in `libs/<domain-b>/contracts`.
+- **Violation signals:** Putting domain-specific types into `libs/shared/*` to share them between two domains, or importing another domain's `core`.
+
+### TD-0004 — Inside `core`, dependencies point inward
+
+- **Consequences:** `core/src/lib` is divided into `domain/`, `application/`, and `infrastructure/`. Dependencies point strictly inward: `infrastructure/` → `application/` → `domain/`.
+- **Violation signals:** `domain/` importing from `application/` or `infrastructure/`, or `application/` importing a concrete adapter from `infrastructure/`.
+
+### TD-0005 — The shared kernel stays business-agnostic and split in three
+
+- **Consequences:** `libs/shared/{contracts,utils,infrastructure}` contains only generic technical capabilities (`HttpClient`, `Store`, pure helpers) with linear dependency direction (`infrastructure` → `utils` → `contracts`).
+- **Violation signals:** Business terms (`Order`, `User`, `Payment`) appearing inside `libs/shared/*`.
+
+### TD-0006 — Boundaries are enforced at lint time, by two complementary rules
+
+- **Consequences:** Inter-library imports are checked by `@nx/enforce-module-boundaries` (`scope:*`, `type:*`, `domain:*` tags) in root ESLint config; intra-`core` folder imports are checked by `no-restricted-imports` in `libs/<domain>/core/eslint.config.*`.
+- **Violation signals:** Editing `project.json` tags to bypass lint errors or adding `eslint-disable` comments.
+
+### TD-0007 — Generators own scaffolding; dev-time never leaks into run-time
+
+- **Consequences:** Libraries and domains are scaffolded via `@tactical-ddd/nx` generators. Runtime packages (`@tactical-ddd/core`, `@tactical-ddd/react`, `@tactical-ddd/vue`) never import `@nx/devkit`, `typescript`, `fs`, or `path`.
+- **Violation signals:** Hand-creating domain libraries without tags or importing dev-time packages in runtime code.
+
+### TD-0008 — Value and freshness are one state; reads split by nature
+
+- **Consequences:** Facade reads are either one-shot `Query<T>` (`Promise<T>`) or reactive `Watch<T>` (`Subscribable<Loadable<T>>`). `Loadable<T>` combines `Loading`, `Ready` (with `stale: boolean`), and `Failed` (with optional prior `value`).
+- **Violation signals:** Separate `isLoading` / `data` / `error` streams on a facade that can fall out of sync.
+
+### TD-0009 — Notifications go to the bus, state goes to a watch
+
+- **Consequences:** Current domain state is exposed as a `Watch<T>` on the facade; transient facts (`OrderPlacedEvent`) are published to `EventBus`.
+- **Violation signals:** Reconstructing current state in UI by accumulating `EventBus` events, or polling a `Watch` to trigger toast notifications.
+
+### TD-0010 — Commands return no data — nothing, or how they went
+
+- **Consequences:** Facade commands (`Command<TOutcome>`) return `Promise<void>` or `Promise<Outcome>` (`{ readonly ok: boolean }` with primitive fields only). Updated domain data is observed through watches or queries.
+- **Violation signals:** A command returning an `Entity`, DTO object, or list of records.
+
+### TD-0011 — Each domain concept maps to one kernel primitive
+
+- **Consequences:** Domain models extend `Entity<TId>`, `AggregateRoot<TId, TEvent>`, `ValueObject` (built via `static create(...)`), or `DomainError` (`super(name, message)`), and application operations implement `UseCase<TArgs, TResult>` from `@tactical-ddd/core`.
+- **Violation signals:** Ad-hoc base classes per domain or plain mutable classes representing value objects.
+
+### TD-0012 — A repository is identity, not storage
+
+- **Consequences:** Collection persistence keyed by entity identity uses `Repository<TEntity, TId>` (`findById`, `save`, `remove(id)`); keyed non-entity persistence uses `KeyValueStore<TValue, TKey>` (`get`, `set`, `remove(key)`).
+- **Violation signals:** Putting `getCurrentSession()` on a `Repository` or `findById()` on a `KeyValueStore`.
+
+### TD-0013 — An aggregate is the unit of change
+
+- **Consequences:** Only `AggregateRoot` subclasses have a `Repository`. Child `Entity` and `ValueObject` instances are loaded and saved exclusively through their owning `AggregateRoot`.
+- **Violation signals:** Creating a repository for a child entity or mutating child entities outside aggregate methods.
+
+### TD-0014 — The bus carries facts, and never fails loudly
+
+- **Consequences:** `DomainEvent<TType, TPayload>` names a past-tense fact (e.g. `'OrderPaid'`). `DomainEventBus({ transport, onError })` catches handler and transport errors and reports them via `onError` without aborting other subscribers.
+- **Violation signals:** Imperative command names on `EventBus` (`CreateInvoiceCommand`) or relying on `publish()` to throw when a subscriber fails.
+
+### TD-0015 — Announcing is not part of the write
+
+- **Consequences:** Aggregates record events in memory via `this.recordEvent(event)`. The `UseCase` awaits `repository.save(aggregate)` first and calls `bus.publishAll(aggregate.pullEvents())` synchronously as its last statement.
+- **Violation signals:** Publishing events inside an aggregate method, inside a repository, or before `save()` resolves.
+
+### TD-0016 — One resolver per endpoint, and no cache inside it
+
+- **Consequences:** Each remote endpoint is wrapped by a dedicated `HttpResolver<TInput, TOutput, TResponse>` subclass (`resolve(input)` + optional `map(response, input)`). Caching and state live in stores/actors above the resolver.
+- **Violation signals:** Multi-endpoint "god service" classes or in-memory TTL caches hidden inside a resolver.
+
+### TD-0017 — inversify is the container, and the application is its composition root
+
+- **Consequences:** Inversify (`^8`) is the DI container. `core` classes use `@injectable()` and `@inject(Token.$)` on every constructor parameter and are bound in `.inSingletonScope()` inside `<name>CoreModule`. `apps/<app>/src/composition-root.ts` (`initAppContainer()`) is the sole place calling `new Container()`. React uses `DIProvider` + `useInjection`; Vue uses `diPlugin` + `useInjection`.
+- **Violation signals:** `new Container()` outside `composition-root.ts`, `import 'reflect-metadata'`, value imports of `inversify` in `contracts`, or exporting `Core<Name>Facade` from `core/src/index.ts`.

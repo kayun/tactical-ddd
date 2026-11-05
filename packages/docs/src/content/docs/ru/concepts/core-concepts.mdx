@@ -1,0 +1,110 @@
+---
+title: Ключевые концепции
+description: Архитектурный фундамент @tactical-ddd — разделение Dev-Time и Run-Time, Shared Kernel, ограниченные домены, направление зависимостей внутрь, фасады и Composition Root.
+---
+
+`@tactical-ddd` объединяет **Тактический Domain-Driven Design (DDD)** и **Чистую Архитектуру** с проверкой границ модулей в Nx, чтобы архитектурные правила контролировались компилятором и линтером, а не вручную на код-ревью.
+
+## 1. Строгое разделение Dev-Time и Run-Time (TD-0007)
+
+Экосистема разделена на два изолированных контура:
+
+- **Dev-time (`@tactical-ddd/nx`):** Генераторы Nx, AST-трансформации и инструменты скаффолдинга рабочего пространства. Зависит от `@nx/devkit` и инструментов Node/TypeScript. Никогда не попадает в клиентский бандл.
+- **Run-time (`@tactical-ddd/core`, `@tactical-ddd/react`, `@tactical-ddd/vue`):** Чистые легковесные runtime-примитивы и адаптеры фреймворков. Ни один из этих пакетов никогда не импортирует `@nx/devkit`, `typescript`, `fs` или `path`.
+
+## 2. Shared Kernel (`libs/shared/*`, TD-0005)
+
+Каждое рабочее пространство начинается с бизнес-агностичного **Shared Kernel**, разделённого на три библиотеки:
+
+| Библиотека                   | Теги Nx                               | Назначение                                                                                                                      | Разрешённые импорты                |
+| ---------------------------- | ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------- |
+| `libs/shared/contracts`      | `scope:shared`, `type:contracts`      | Транспортно-независимые интерфейсы (`HttpClient`, `Store`), DTO, строковые `enum` и DI-токены `ServiceIdentifier<T>` (TD-0001). | Нет                                |
+| `libs/shared/utils`          | `scope:shared`, `type:utils`          | Чистые функции-утилиты без побочных эффектов и состояния.                                                                       | `shared/contracts`                 |
+| `libs/shared/infrastructure` | `scope:shared`, `type:infrastructure` | Технические адаптеры (HTTP-клиент Axios/Fetch, хранилище IndexedDB/localStorage, логгеры, транспорт для `EventBus`).            | `shared/contracts`, `shared/utils` |
+
+Shared Kernel никогда не импортирует код из бизнес-доменов (`scope:domain`).
+
+## 3. Ограниченные бизнес-домены (`libs/<domain>/*`, TD-0001..TD-0004)
+
+Каждая бизнес-область (например, `orders`, `payments`, `beneficiaries`) оформляется как вертикальный срез в `libs/<domain>/`:
+
+- **`libs/<domain>/contracts`** (`scope:domain`, `type:contracts`, `domain:<name>`) — **Опубликованный язык (Published Language)** домена. Содержит только типы, интерфейсы, строковые `enum` и DI-токены `Symbol.for`, приведённые к `ServiceIdentifier<T>` через `import type { ServiceIdentifier } from 'inversify'` (TD-0001, TD-0017).
+- **`libs/<domain>/core`** (`scope:domain`, `type:core`, `domain:<name>`) — Чистая, независимая от UI-фреймворков бизнес-логика, разделённая на три внутренних слоя с зависимостями, направленными строго внутрь (TD-0004):
+  - `domain/` — `Entity`, `AggregateRoot`, `ValueObject`, `DomainError` (не зависит от `application/` и `infrastructure/`).
+  - `application/` — классы `UseCase`, интерфейсы портов (`*RepositoryPort`, `*ResolverPort`) и `Core<Name>Facade` (зависит только от `domain/`).
+  - `infrastructure/` — конкретные реализации портов (`Http*Resolver`, `Sqlite*Repository`), реализующие интерфейсы из `application/`.
+- **`libs/<domain>/features`** (`scope:domain`, `type:features`, `domain:<name>`) — Привязка к UI-фреймворку (`use<Name>Facade()`, `<name>FeaturesModule`, экраны и виджеты). Взаимодействует с доменом исключительно через `<Name>Facade` из `contracts`.
+
+```
+┌───────────────────────────────────────────────────────────────────┐
+│                   libs/<domain>/features                          │
+│         (React-хуки / Vue-композаблы / UI-экраны)                 │
+└─────────────────────────────────┬─────────────────────────────────┘
+                                  │ зависит только от
+                                  ▼
+┌───────────────────────────────────────────────────────────────────┐
+│                   libs/<domain>/contracts                         │
+│     (<Name>Facade, Доменные события, DTO, ServiceIdentifier<T>)   │
+└─────────────────────────────────▲─────────────────────────────────┘
+                                  │ реализует
+┌─────────────────────────────────┴─────────────────────────────────┐
+│                     libs/<domain>/core                            │
+│  ┌──────────────────────┐    ┌───────────────┐    ┌────────────┐  │
+│  │   infrastructure/    │───▶│ application/  │───▶│  domain/   │  │
+│  │ (Repos / Resolvers)  │    │  (Use Cases)  │    │ (Entities) │  │
+│  └──────────────────────┘    └───────────────┘    └────────────┘  │
+└───────────────────────────────────────────────────────────────────┘
+```
+
+## 4. Фасад — единственная публичная поверхность (TD-0002, TD-0008, TD-0010)
+
+Единственным публичным операционным интерфейсом домена является `Facade<TSpec>`, объявленный в `libs/<domain>/contracts`. Каждый метод фасада относится к одной из трёх категорий, проверяемых системой типов:
+
+- **`queries` (`Query<T>`):** Однократные асинхронные чтения, возвращающие `Promise<T>`.
+- **`watches` (`Watch<T>`):** Реактивные потоки (`Subscribable<Loadable<T>>`), объединяющие данные и их свежесть (`Loading`, `Ready`, `Failed` с сохранением устаревшего значения `stale`, TD-0008).
+- **`commands` (`Command<TOutcome>`):** Изменяющие состояние операции, возвращающие `Promise<void>` или `Promise<Outcome>` (`{ ok: boolean }` с примитивными полями деталей, но никогда — доменные сущности, TD-0010).
+
+```ts
+// libs/orders/contracts/src/lib/interfaces/orders-facade.interface.ts
+import type { Command, Facade, Query, Watch } from '@tactical-ddd/core';
+import type { ServiceIdentifier } from 'inversify';
+
+export interface OrderSummaryDto {
+  readonly id: string;
+  readonly totalCents: number;
+}
+
+export type PlaceOrderOutcome =
+  | { readonly ok: true; readonly orderId: string }
+  | { readonly ok: false; readonly code: 'OUT_OF_STOCK' | 'LIMIT_EXCEEDED' };
+
+export type OrdersFacade = Facade<{
+  queries: {
+    getById: Query<OrderSummaryDto | null, [id: string]>;
+  };
+  watches: {
+    observeAll: Watch<readonly OrderSummaryDto[]>;
+  };
+  commands: {
+    placeOrder: Command<PlaceOrderOutcome, [sku: string, quantity: number]>;
+  };
+}>;
+
+export const OrdersFacade = {
+  $: Symbol.for('OrdersFacade') as ServiceIdentifier<OrdersFacade>,
+};
+```
+
+## 5. Сначала сохрани, затем оповести (`EventBus`, TD-0009, TD-0014, TD-0015)
+
+Агрегаты записывают доменные события через `this.recordEvent(event)` при изменениях. `UseCase` сначала сохраняет агрегат через `Repository` (`await repository.save(aggregate)`), а затем последним выражением синхронно публикует накопленные события через `bus.publishAll(aggregate.pullEvents())`:
+
+- Состояние передаётся через `Watch<T>`.
+- События-уведомления и междоменные реакции передаются через `EventBus`.
+- Подписчики из других доменов зависят только от контрактов событий в `contracts`, никогда не импортируя чужой `core`.
+
+## 6. Модули Inversify и Composition Root (TD-0017)
+
+- Публичный индекс `core/src/index.ts` каждого домена экспортирует **только** `<name>CoreModule` (`ContainerModule` из Inversify, связывающий порты, use-case и `<Name>Facade.$` в `.inSingletonScope()`) и функцию запуска `start<Name>(container)`.
+- Публичный индекс `features/src/index.ts` экспортирует `<name>FeaturesModule` и `use<Name>Facade()`.
+- `apps/<app>/src/composition-root.ts` (`initAppContainer()`) — **единственный** файл в монорепозитории, который создаёт `new Container()`, загружает модули доменов, вызывает `start<Name>(container)` и возвращает `{ container, dispose }`.

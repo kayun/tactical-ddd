@@ -1,0 +1,110 @@
+---
+title: Core Concepts
+description: The architectural pillars of @tactical-ddd — Dev-Time vs Run-Time separation, the Shared Kernel, Bounded Domains, inward dependencies, Facades, and the Composition Root.
+---
+
+`@tactical-ddd` combines **Tactical Domain-Driven Design** and **Clean Architecture** with Nx's module-boundary enforcement so that architectural rules are checked at compile time and lint time rather than in code review comments.
+
+## 1. Strict Dev-Time vs Run-Time Split (TD-0007)
+
+The ecosystem is divided into two strictly separated worlds:
+
+- **Dev-time (`@tactical-ddd/nx`):** Nx generators, AST manipulators, and workspace scaffolding tools. Depends on `@nx/devkit` and Node/TypeScript tooling. Never bundled into your production application.
+- **Run-time (`@tactical-ddd/core`, `@tactical-ddd/react`, `@tactical-ddd/vue`):** Pure, lightweight runtime primitives and framework bindings shipped with your application. None of these packages ever import `@nx/devkit`, `typescript`, `fs`, or `path`.
+
+## 2. The Shared Kernel (`libs/shared/*`, TD-0005)
+
+Every workspace begins with a business-agnostic **Shared Kernel** split into three libraries:
+
+| Library                      | Nx Tags                               | Responsibility                                                                                                                     | Allowed Imports                    |
+| ---------------------------- | ------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------- |
+| `libs/shared/contracts`      | `scope:shared`, `type:contracts`      | Transport-agnostic interfaces (`HttpClient`, `Store`), DTO shapes, string `enum`s, and `ServiceIdentifier<T>` DI tokens (TD-0001). | None                               |
+| `libs/shared/utils`          | `scope:shared`, `type:utils`          | Pure, stateless helper functions with zero side effects.                                                                           | `shared/contracts`                 |
+| `libs/shared/infrastructure` | `scope:shared`, `type:infrastructure` | Concrete technical adapters (Axios/Fetch HTTP client, IndexedDB/localStorage store, loggers, `EventBus` adapters).                 | `shared/contracts`, `shared/utils` |
+
+The Shared Kernel never imports anything from any business domain (`scope:domain`).
+
+## 3. Bounded Business Domains (`libs/<domain>/*`, TD-0001..TD-0004)
+
+Each business capability (e.g., `orders`, `payments`, `beneficiaries`) lives in its own vertical slice under `libs/<domain>/`:
+
+- **`libs/<domain>/contracts`** (`scope:domain`, `type:contracts`, `domain:<name>`) — The domain's **published language**. Contains only TypeScript types, interfaces, string `enum`s, and `Symbol.for` DI tokens typed as `ServiceIdentifier<T>` via `import type { ServiceIdentifier } from 'inversify'` (TD-0001, TD-0017).
+- **`libs/<domain>/core`** (`scope:domain`, `type:core`, `domain:<name>`) — Pure, framework-agnostic business logic split internally into three subfolders with inward-pointing dependencies (TD-0004):
+  - `domain/` — `Entity`, `AggregateRoot`, `ValueObject`, `DomainError` (depends on nothing in `application/` or `infrastructure/`).
+  - `application/` — `UseCase` classes, port interfaces (`*RepositoryPort`, `*ResolverPort`), and `Core<Name>Facade` (depends only on `domain/`).
+  - `infrastructure/` — Concrete port implementations (`Http*Resolver`, `Sqlite*Repository`) implementing `application/` ports.
+- **`libs/<domain>/features`** (`scope:domain`, `type:features`, `domain:<name>`) — Framework-specific presentation and state glue (`use<Name>Facade()`, `<name>FeaturesModule`, components/screens). Consumes the domain exclusively through `<Name>Facade` from `contracts`.
+
+```
+┌───────────────────────────────────────────────────────────────────┐
+│                   libs/<domain>/features                          │
+│         (React hooks / Vue composables / UI screens)              │
+└─────────────────────────────────┬─────────────────────────────────┘
+                                  │ depends only on
+                                  ▼
+┌───────────────────────────────────────────────────────────────────┐
+│                   libs/<domain>/contracts                         │
+│     (<Name>Facade, Domain Events, DTOs, ServiceIdentifier<T>)     │
+└─────────────────────────────────▲─────────────────────────────────┘
+                                  │ implements
+┌─────────────────────────────────┴─────────────────────────────────┐
+│                     libs/<domain>/core                            │
+│  ┌──────────────────────┐    ┌───────────────┐    ┌────────────┐  │
+│  │   infrastructure/    │───▶│ application/  │───▶│  domain/   │  │
+│  │ (Repos / Resolvers)  │    │  (Use Cases)  │    │ (Entities) │  │
+│  └──────────────────────┘    └───────────────┘    └────────────┘  │
+└───────────────────────────────────────────────────────────────────┘
+```
+
+## 4. Facade: The Single Public Surface (TD-0002, TD-0008, TD-0010)
+
+A domain's only public operational interface is its `Facade<TSpec>`, declared in `libs/<domain>/contracts`. Every method on a facade belongs to one of three categories enforced at the type level:
+
+- **`queries` (`Query<T>`):** One-shot asynchronous reads returning `Promise<T>`.
+- **`watches` (`Watch<T>`):** Reactive streams (`Subscribable<Loadable<T>>`) uniting data and freshness (`Loading`, `Ready`, `Failed` with optional stale value, TD-0008).
+- **`commands` (`Command<TOutcome>`):** State-mutating writes returning `Promise<void>` or `Promise<Outcome>` (`{ ok: boolean }` plus primitive details, never domain entities, TD-0010).
+
+```ts
+// libs/orders/contracts/src/lib/interfaces/orders-facade.interface.ts
+import type { Command, Facade, Query, Watch } from '@tactical-ddd/core';
+import type { ServiceIdentifier } from 'inversify';
+
+export interface OrderSummaryDto {
+  readonly id: string;
+  readonly totalCents: number;
+}
+
+export type PlaceOrderOutcome =
+  | { readonly ok: true; readonly orderId: string }
+  | { readonly ok: false; readonly code: 'OUT_OF_STOCK' | 'LIMIT_EXCEEDED' };
+
+export type OrdersFacade = Facade<{
+  queries: {
+    getById: Query<OrderSummaryDto | null, [id: string]>;
+  };
+  watches: {
+    observeAll: Watch<readonly OrderSummaryDto[]>;
+  };
+  commands: {
+    placeOrder: Command<PlaceOrderOutcome, [sku: string, quantity: number]>;
+  };
+}>;
+
+export const OrdersFacade = {
+  $: Symbol.for('OrdersFacade') as ServiceIdentifier<OrdersFacade>,
+};
+```
+
+## 5. Store First, Announce Second (`EventBus`, TD-0009, TD-0014, TD-0015)
+
+Aggregates record domain events via `this.recordEvent(event)` during mutations. A `UseCase` persists the aggregate via its `Repository` first (`await repository.save(aggregate)`) and synchronously publishes the recorded events via `bus.publishAll(aggregate.pullEvents())` as its final step:
+
+- State changes flow through a `Watch<T>`.
+- Transient facts (notifications, cross-domain reactions) flow through `EventBus`.
+- Cross-domain listeners subscribe to events defined in `contracts` — never importing another domain's `core`.
+
+## 6. Inversify Modules and the Composition Root (TD-0017)
+
+- Each domain's `core/src/index.ts` exports **only** `<name>CoreModule` (an Inversify `ContainerModule` binding ports, use cases, and `<Name>Facade.$` in `.inSingletonScope()`) and `start<Name>(container)`.
+- Each domain's `features/src/index.ts` exports `<name>FeaturesModule` and `use<Name>Facade()`.
+- `apps/<app>/src/composition-root.ts` (`initAppContainer()`) is the **only** file in the workspace that calls `new Container()`, loads the domain modules, invokes `start<Name>(container)`, and returns `{ container, dispose }`.

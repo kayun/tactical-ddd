@@ -1,0 +1,123 @@
+---
+title: Быстрый старт
+description: Инициализация рабочего пространства Tactical DDD в Nx с помощью @tactical-ddd/nx, генерация бизнес-доменов и настройка Composition Root на базе Inversify.
+---
+
+import { Steps } from '@astrojs/starlight/components';
+
+Это руководство покажет, как развернуть архитектуру Tactical DDD в Nx-монорепозитории, сгенерировать первый изолированный бизнес-домен и связать зависимости в точке сборки приложения (Composition Root).
+
+## Требования
+
+- **Node.js** `>= 22`
+- **Nx** `^22.0.0 || ^23.0.0`
+
+## Пошаговая настройка
+
+<Steps>
+
+1. **Установите плагин генераторов Nx (dev-time)**
+
+   Установите `@tactical-ddd/nx` как dev-зависимость в корень вашего Nx-монорепозитория:
+
+   ```bash
+   npm install -D @tactical-ddd/nx
+   ```
+
+2. **Инициализируйте рабочее пространство (`init`)**
+
+   Запустите генератор `init` один раз, чтобы сохранить настройки по умолчанию в `nx.json`, настроить правила `@nx/enforce-module-boundaries` в корневом конфиге ESLint, создать Shared Kernel (`libs/shared/{contracts,utils,infrastructure}`) и установить runtime-пакеты для выбранного UI-фреймворка (`react`, `react-native`, `vue` или `none`):
+
+   ```bash
+   # Рабочее пространство React
+   npx nx g @tactical-ddd/nx:init \
+     --prefix=@my-org \
+     --linter=eslint \
+     --unitTestRunner=jest \
+     --preset=react
+
+   # Или рабочее пространство Vue 3
+   npx nx g @tactical-ddd/nx:init \
+     --prefix=@my-org \
+     --linter=eslint \
+     --unitTestRunner=vitest \
+     --preset=vue
+   ```
+
+3. **Сгенерируйте бизнес-домен (`domain`)**
+
+   Создайте ограниченный домен (например, `orders`) со слоями `contracts`, `core` и `features`:
+
+   ```bash
+   npx nx g @tactical-ddd/nx:domain orders \
+     --directory=libs/orders \
+     --layers=contracts,core,features
+   ```
+
+   Генератор создаст три библиотеки:
+   - `libs/orders/contracts` (`scope:domain`, `type:contracts`, `domain:orders`) — содержит тип `OrdersFacade` и типизированный DI-токен `ServiceIdentifier<OrdersFacade>` (`OrdersFacade.$`).
+   - `libs/orders/core` (`scope:domain`, `type:core`, `domain:orders`) — содержит чистую бизнес-логику (`domain/`, `application/`, `infrastructure/`) и экспортирует из публичного индекса только `ordersCoreModule` и `startOrders` (TD-0002, TD-0017).
+   - `libs/orders/features` (`scope:domain`, `type:features`, `domain:orders`) — экспортирует `ordersFeaturesModule` и хук/композабл `useOrdersFacade()`.
+
+4. **Сгенерируйте точку сборки приложения (`composition-root`)**
+
+   Каждое приложение владеет ровно одним экземпляром `Container` из Inversify, создаваемым в `apps/<app>/src/composition-root.ts` (TD-0017). Сгенерируйте его для вашего приложения:
+
+   ```bash
+   npx nx g @tactical-ddd/nx:composition-root web-app --preset=react
+   ```
+
+   Функция `initAppContainer()` создаёт `Container`, загружает `<name>CoreModule` и `<name>FeaturesModule` каждого домена, вызывает хуки запуска `start<Name>(container)` и возвращает `{ container, dispose }`.
+
+5. **Подключите контейнер во входной точке приложения**
+
+   Для React (`DIProvider` из `@tactical-ddd/react`):
+
+   ```tsx
+   // apps/web-app/src/main.tsx
+   import { StrictMode } from 'react';
+   import { createRoot } from 'react-dom/client';
+   import { DIProvider } from '@tactical-ddd/react';
+   import { initAppContainer } from './composition-root';
+   import { App } from './app/App';
+
+   const { container } = initAppContainer();
+
+   createRoot(document.getElementById('root')!).render(
+     <StrictMode>
+       <DIProvider container={container}>
+         <App />
+       </DIProvider>
+     </StrictMode>,
+   );
+   ```
+
+   Для Vue 3 (`diPlugin` из `@tactical-ddd/vue`):
+
+   ```ts
+   // apps/web-app/src/main.ts
+   import { createApp } from 'vue';
+   import { diPlugin } from '@tactical-ddd/vue';
+   import { initAppContainer } from './composition-root';
+   import App from './App.vue';
+
+   const { container } = initAppContainer();
+
+   createApp(App).use(diPlugin, { container }).mount('#app');
+   ```
+
+6. **Синхронизируйте архитектурные записи ADR для команды и AI-агентов (`agents-context-sync`)**
+
+   Скопируйте официальные записи `TD-0001`..`TD-0017` в `docs/adr/td/` и обновите архитектурный гайд (`AGENTS.md` / `CLAUDE.md`):
+
+   ```bash
+   npx nx g @tactical-ddd/nx:agents-context-sync --prefix=@my-org
+   ```
+
+   В CI запускайте с флагом `--check`, чтобы предотвратить рассинхронизацию правил:
+
+   ```bash
+   npx nx g @tactical-ddd/nx:agents-context-sync --check
+   ```
+
+</Steps>

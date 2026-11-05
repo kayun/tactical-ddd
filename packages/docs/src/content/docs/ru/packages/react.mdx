@@ -1,0 +1,95 @@
+---
+title: '@tactical-ddd/react'
+description: Платформенно-независимые React-хуки, интеграция с DI-контейнером Inversify и композиция провайдеров для приложений на Tactical DDD.
+---
+
+`@tactical-ddd/react` — это связующий runtime-пакет React для экосистемы `@tactical-ddd`. Он зависит только от `react`, `@tactical-ddd/core` и типов `inversify`, поэтому одинаково работает в веб-приложениях (React DOM) и мобильных приложениях (React Native).
+
+## Установка
+
+```bash
+npm install @tactical-ddd/react @tactical-ddd/core react inversify
+```
+
+## Экспортируемые хуки и утилиты
+
+| Символ                                      | Назначение                                                                                                                                                                |
+| ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `DIProvider`                                | Передаёт единственный экземпляр `Container` из Inversify в дерево компонентов React (TD-0017).                                                                            |
+| `useInjection(token)`                       | Разрешает токен `ServiceIdentifier<T>` из ближайшего `DIProvider` без дублирования generic-аргументов типа (TD-0017).                                                     |
+| `useWatch(source)`                          | Подписывается на `Watch<T>` (`Subscribable<Loadable<T>>`) фасада через `useSyncExternalStore`, объединяя состояние «до первой подписки» с `LoadStatus.Loading` (TD-0008). |
+| `useObserved(source)`                       | Подписывается на произвольный поток `Subscribable<T>` и возвращает `T \| undefined`.                                                                                      |
+| `createComposeProviders` и `createProvider` | Убирает вложенную «пирамиду провайдеров», собирая их в плоский упорядоченный список.                                                                                      |
+
+---
+
+## 1. `DIProvider` и `useInjection` (TD-0017)
+
+Смонтируйте `DIProvider` на верхнем уровне приложения с контейнером, полученным из `initAppContainer()`:
+
+```tsx
+import { DIProvider, useInjection } from '@tactical-ddd/react';
+import { OrdersFacade } from '@my-org/orders-contracts';
+
+// Генерируется в libs/orders/features/src/lib/hooks/use-orders-facade.ts:
+export const useOrdersFacade = (): OrdersFacade => useInjection(OrdersFacade.$);
+```
+
+---
+
+## 2. `useWatch` — Подписка на `Watch` фасада (TD-0008)
+
+`useWatch` принимает `Watch<T>` доменного фасада и всегда возвращает `Loadable<T>` (`Loading`, `Ready` или `Failed`):
+
+```tsx
+import { useMemo } from 'react';
+import { LoadStatus } from '@tactical-ddd/core';
+import { useWatch } from '@tactical-ddd/react';
+import { useOrdersFacade } from '@my-org/orders-features';
+
+export const OrdersScreen = () => {
+  const facade = useOrdersFacade();
+  const ordersWatch = useMemo(() => facade.observeAll(), [facade]);
+  const state = useWatch(ordersWatch);
+
+  switch (state.status) {
+    case LoadStatus.Loading:
+      return <p>Загрузка заказов…</p>;
+    case LoadStatus.Ready:
+      return (
+        <ul>
+          {state.value.map((order) => (
+            <li key={order.id}>{order.id}</li>
+          ))}
+        </ul>
+      );
+    case LoadStatus.Failed:
+      return <p>Ошибка загрузки: {String(state.reason)}</p>;
+  }
+};
+```
+
+---
+
+## 3. `useObserved` — Подписка на произвольные потоки
+
+Для потоков, не использующих обёртку `Loadable<T>`, хук `useObserved<T>(source)` возвращает `T | undefined` (`undefined` до прихода первого значения).
+
+---
+
+## 4. `createComposeProviders` и `createProvider`
+
+Заменяет глубокую вложенность провайдеров плоским списком от внешнего к внутреннему:
+
+```tsx
+import {
+  DIProvider,
+  createComposeProviders,
+  createProvider,
+} from '@tactical-ddd/react';
+
+const AppProviders = createComposeProviders([
+  createProvider(DIProvider, { container }),
+  createProvider(ThemeProvider, { theme: 'dark' }),
+]);
+```

@@ -1,0 +1,98 @@
+---
+title: '@tactical-ddd/nx'
+description: Dev-time Nx generators for scaffolding Bounded Contexts, Shared Kernel libraries, ESLint module boundaries, Inversify composition roots, and Architecture Decision Records.
+---
+
+`@tactical-ddd/nx` is the **dev-time** Nx plugin that scaffolds and enforces Tactical Domain-Driven Design inside your Nx monorepo (TD-0007). It never ships in your runtime bundle.
+
+## Installation
+
+```bash
+npm install -D @tactical-ddd/nx
+```
+
+## Available Generators
+
+| Generator             | Command                                            | Purpose                                                                                                                                                                                      |
+| --------------------- | -------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `init`                | `nx g @tactical-ddd/nx:init`                       | One-shot workspace bootstrap: generator defaults in `nx.json`, `@nx/enforce-module-boundaries` rules, Shared Kernel, and optional framework preset (`react`, `react-native`, `vue`, `none`). |
+| `shared-kernel`       | `nx g @tactical-ddd/nx:shared-kernel`              | Scaffolds `libs/shared/{contracts,utils,infrastructure}` with `HttpClient` and `Store` contracts.                                                                                            |
+| `domain`              | `nx g @tactical-ddd/nx:domain <name>`              | Scaffolds a bounded business domain (`contracts`, `core`, `ui`, `features`), its Inversify `ContainerModule`s, and cross-domain ESLint isolation.                                            |
+| `composition-root`    | `nx g @tactical-ddd/nx:composition-root <project>` | Writes `apps/<project>/src/composition-root.ts` (`initAppContainer()`) creating the single Inversify `Container` (TD-0017).                                                                  |
+| `agents-context-sync` | `nx g @tactical-ddd/nx:agents-context-sync`        | Syncs the `TD-0001`..`TD-0017` Architecture Decision Records into `docs/adr/td` and wires `AGENTS.md` / `CLAUDE.md`.                                                                         |
+
+---
+
+## 1. `init` — Workspace Bootstrap
+
+```bash
+npx nx g @tactical-ddd/nx:init \
+  --prefix=@my-org \
+  --linter=eslint \
+  --unitTestRunner=jest \
+  --preset=react
+```
+
+### Options
+
+| Option            | Type                                                          | Default       | Description                                                                                    |
+| ----------------- | ------------------------------------------------------------- | ------------- | ---------------------------------------------------------------------------------------------- |
+| `prefix`          | `string`                                                      | —             | Organization scope prefix (e.g., `@my-org`).                                                   |
+| `sharedDirectory` | `string`                                                      | `libs/shared` | Directory for the Shared Kernel libraries.                                                     |
+| `linter`          | `'eslint' \| 'none'`                                          | —             | Linter used across generated libraries.                                                        |
+| `unitTestRunner`  | `'jest' \| 'vitest' \| 'none'`                                | —             | Unit test runner (`vue` preset coerces to `vitest` or `none`).                                 |
+| `bundler`         | `'none' \| 'swc' \| 'tsc' \| 'rollup' \| 'vite' \| 'esbuild'` | `'none'`      | Library bundler.                                                                               |
+| `preset`          | `'none' \| 'react' \| 'react-native' \| 'vue'`                | `'none'`      | Installs matching framework tooling and `@tactical-ddd/react` or `@tactical-ddd/vue` bindings. |
+
+---
+
+## 2. `shared-kernel` — Shared Kernel (`libs/shared/*`)
+
+```bash
+npx nx g @tactical-ddd/nx:shared-kernel --directory=libs/shared
+```
+
+Creates three business-agnostic libraries (TD-0005):
+
+- `libs/shared/contracts` (`scope:shared`, `type:contracts`) — seeded with `HttpClient` (`HttpClient.$`) and `Store` (`Store.$`) typed as `ServiceIdentifier<T>` (TD-0001, TD-0017).
+- `libs/shared/utils` (`scope:shared`, `type:utils`) — pure helper functions.
+- `libs/shared/infrastructure` (`scope:shared`, `type:infrastructure`) — concrete technical adapters.
+
+---
+
+## 3. `domain` — Bounded Business Domain (`libs/<name>/*`)
+
+```bash
+npx nx g @tactical-ddd/nx:domain orders \
+  --directory=libs/orders \
+  --layers=contracts,core,features \
+  --preset=react
+```
+
+Generates the selected layers under `libs/<name>/`:
+
+- **`contracts`:** `<Name>Facade` and `<Name>Facade.$` (`Symbol.for(...) as ServiceIdentifier<<Name>Facade>`).
+- **`core`:** `domain/`, `application/use-cases/`, `application/ports/`, `application/<name>.facade.ts`, `infrastructure/`, and `<name>-core.module.ts`. The barrel (`core/src/index.ts`) exports only `<name>CoreModule` and `start<Name>` (TD-0002, TD-0017), and ESLint `no-restricted-imports` enforces `domain` ← `application` ← `infrastructure` (TD-0004, TD-0006).
+- **`features`:** Exports `<name>FeaturesModule` and `use<Name>Facade()` hook/composable resolving `<Name>Facade.$` via `useInjection` (TD-0017).
+
+---
+
+## 4. `composition-root` — Application Container Wiring
+
+```bash
+npx nx g @tactical-ddd/nx:composition-root web-app --preset=react
+```
+
+Generates `apps/<project>/src/composition-root.ts` with `initAppContainer()`, which creates the application's single Inversify `Container`, loads every domain's `<name>CoreModule` and `<name>FeaturesModule`, runs `start<Name>(container)` hooks, and returns `{ container, dispose }` (TD-0017). Never overwrites an existing `composition-root.ts`.
+
+---
+
+## 5. `agents-context-sync` — Sync ADR Records & Agent Guide
+
+```bash
+# Sync records into docs/adr/td and update AGENTS.md / CLAUDE.md
+npx nx g @tactical-ddd/nx:agents-context-sync --prefix=@my-org
+
+# Verify in CI that records have not drifted
+npx nx g @tactical-ddd/nx:agents-context-sync --check
+```

@@ -1,0 +1,118 @@
+---
+title: '@tactical-ddd/core'
+description: Framework-agnostic runtime primitives for Tactical Domain-Driven Design — Entity, AggregateRoot, ValueObject, DomainError, UseCase, Facade, Loadable, Repository, EventBus, and HttpResolver.
+---
+
+`@tactical-ddd/core` is the **framework-agnostic runtime kernel** of the ecosystem. It has zero external runtime dependencies and runs in any JavaScript environment (browser, Node.js, React Native, Web Workers).
+
+## Installation
+
+```bash
+npm install @tactical-ddd/core
+```
+
+## Primitives Overview (TD-0008..TD-0016)
+
+| Primitive                                                                | Record                    | Purpose                                                                                                                                     |
+| ------------------------------------------------------------------------ | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Entity<TId>`                                                            | TD-0011                   | Domain object with identity equality (`entity.equals(other)` compares `id`).                                                                |
+| `AggregateRoot<TId, TEvent>`                                             | TD-0011, TD-0013          | Consistency boundary that records `DomainEvent`s via `this.recordEvent(event)` and drains them via `pullEvents()`.                          |
+| `ValueObject`                                                            | TD-0011                   | Immutable value compared by structural deep equality of its attributes and built via `static create(...)`.                                  |
+| `DomainError`                                                            | TD-0011                   | Base class for domain invariant violations with an explicit error name (`super('InvalidAmountError', message)`).                            |
+| `UseCase<TArgs, TResult>`                                                | TD-0011                   | Single application operation contract with `execute(...args: TArgs): TResult`.                                                              |
+| `Facade<TSpec>` (`Query`, `Watch`, `Command`, `Outcome`)                 | TD-0002, TD-0008, TD-0010 | Compile-time verified public boundary of a domain (`queries`, `watches`, `commands`).                                                       |
+| `Loadable<T>` & `LoadStatus`                                             | TD-0008                   | Discriminated union combining value and freshness (`Loading`, `Ready`, `Failed`) with helpers `loading()`, `ready()`, `failed()`.           |
+| `Subscribable<T>` & `Unsubscribe`                                        | TD-0008                   | Minimal TC39 Observable-compatible stream contract (`subscribe(observer)`).                                                                 |
+| `Repository<TEntity, TId>` & `KeyValueStore<TValue, TKey>`               | TD-0012                   | Identity-based aggregate persistence (`findById`, `save`, `remove(id)`) vs keyed value persistence (`get`, `set`, `remove(key)`).           |
+| `EventBus`, `DomainEventBus`, `DomainEvent`, `EventTransport`            | TD-0009, TD-0014, TD-0015 | Synchronous in-process and transport-backed fact publication (`publish`, `publishAll`, `on`, `new DomainEventBus({ transport, onError })`). |
+| `Resolver<TInput, TOutput>` & `HttpResolver<TInput, TOutput, TResponse>` | TD-0016                   | Single-endpoint server gateway with `resolve(input)` and optional `map()` transform, without internal caching.                              |
+
+---
+
+## Domain Modeling Example
+
+```ts
+import {
+  AggregateRoot,
+  DomainError,
+  type DomainEvent,
+  ValueObject,
+} from '@tactical-ddd/core';
+
+export class InvalidAmountError extends DomainError {
+  constructor(
+    message = 'Money amount must be a non-negative integer in cents.',
+  ) {
+    super('InvalidAmountError', message);
+  }
+}
+
+export class Money extends ValueObject {
+  private constructor(
+    readonly cents: number,
+    readonly currency: string,
+  ) {
+    super();
+  }
+
+  static create(cents: number, currency = 'USD'): Money {
+    if (!Number.isInteger(cents) || cents < 0) {
+      throw new InvalidAmountError();
+    }
+    return new Money(cents, currency);
+  }
+}
+
+export type OrderPaidEvent = DomainEvent<'OrderPaid', { orderId: string }>;
+
+export class Order extends AggregateRoot<string, OrderPaidEvent> {
+  private paid = false;
+
+  constructor(
+    id: string,
+    readonly total: Money,
+  ) {
+    super(id);
+  }
+
+  markPaid(): void {
+    if (this.paid) return;
+    this.paid = true;
+    this.recordEvent({
+      type: 'OrderPaid',
+      orderId: this.id,
+    });
+  }
+}
+```
+
+## Use Case: Store First, Announce Second (TD-0015)
+
+```ts
+import type { EventBus, Repository, UseCase } from '@tactical-ddd/core';
+import { inject, injectable } from 'inversify';
+import type { Order, OrderPaidEvent } from '../domain/order.aggregate';
+import { OrderRepositoryPort } from './ports/order-repository.port';
+
+@injectable()
+export class PayOrderUseCase implements UseCase<
+  [orderId: string],
+  Promise<void>
+> {
+  constructor(
+    @inject(OrderRepositoryPort.$)
+    private readonly orders: Repository<Order, string>,
+    @inject(EventBus.$)
+    private readonly bus: EventBus<OrderPaidEvent>,
+  ) {}
+
+  async execute(orderId: string): Promise<void> {
+    const order = await this.orders.findById(orderId);
+    if (!order) return;
+
+    order.markPaid();
+    await this.orders.save(order);
+    this.bus.publishAll(order.pullEvents());
+  }
+}
+```
