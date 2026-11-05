@@ -8,6 +8,7 @@ export default [
     ignores: [
       '**/dist',
       '**/build',
+      '**/.astro',
       '**/vite.config.*.timestamp*',
       '**/src/generators/**/files',
       '**/vitest.config.*.timestamp*',

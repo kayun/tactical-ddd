@@ -14,8 +14,9 @@ comment:
   layout: 'reach, diff, files'
   require_changes: true
 
-# The generators (dev-time) and their e2e harness aren't unit-coverage targets.
+# The generators (dev-time), docs site, and e2e harness aren't unit-coverage targets.
 ignore:
   - 'packages/nx-e2e'
+  - 'packages/docs'
   - '**/*.spec.ts'
   - 'tools'

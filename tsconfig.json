@@ -17,6 +17,9 @@
     },
     {
       "path": "./packages/vue"
+    },
+    {
+      "path": "./packages/docs"
     }
   ]
 }
