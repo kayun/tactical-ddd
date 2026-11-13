@@ -17,9 +17,9 @@ start_at = PHASES.index(resume_from) if resume_from in PHASES else 0
 
 # Map Claude agent model names in .claude/agents/*.md frontmatter to Antigravity tiers
 CLAUDE_TO_ANTIGRAVITY_MODEL = {
-    "opus": "pro",
+    "opus": "inherit",
     "sonnet": "inherit",
-    "haiku": "flash",
+    "haiku": "inherit",
     "inherit": "inherit",
 }
 
