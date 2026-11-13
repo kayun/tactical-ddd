@@ -1,8 +1,8 @@
 # TD-0017 — inversify is the container, and the application is its composition root
 
-- **Status:** accepted
+- **Status:** accepted; amended 2026-11-13 (the Lit bridge: `provideContainer` and `InjectionController` from `@tactical-ddd/lit`, wrapped by `<Name>FacadeController`)
 - **Date:** 2026-11-05
-- **Scope:** how a domain's classes are registered for dependency injection, what the `core` and `features` barrels export, where the one `Container` lives, and how React and Vue reach it
+- **Scope:** how a domain's classes are registered for dependency injection, what the `core` and `features` barrels export, where the one `Container` lives, and how React, Vue and Lit reach it
 
 ## Context
 
@@ -118,11 +118,16 @@ writes this file; it never overwrites one that exists.
 `@tactical-ddd/react` exports `DIProvider` (the container in an immutable
 context) and `useInjection(token)` (resolution memoised on the container and
 the token). `@tactical-ddd/vue` exports `diPlugin` (provides the container
-under the `DI_CONTAINER` injection key) and `useInjection(token)`. Both keep
-`inversify` as a peer dependency and import only its types. The generated
-`features` library wraps the bridge once, in `use<Name>Facade()`, which
-resolves `<Name>Facade.$`; screens call that hook or composable and hand the
-facade to `useWatch` (TD-0008).
+under the `DI_CONTAINER` injection key) and `useInjection(token)`.
+`@tactical-ddd/lit` exports `provideContainer(element, container)` (the
+container as a context for the element and everything below it, across shadow
+roots) and `InjectionController` (a reactive controller that resolves the
+token when its `value` is read). All three keep `inversify` as a peer
+dependency and import only its types. The generated `features` library wraps
+the bridge once and resolves `<Name>Facade.$` there: under React and Vue in
+`use<Name>Facade()`, which screens call before handing the facade to
+`useWatch`; under Lit in `<Name>FacadeController`, which an element keeps as a
+field before handing the facade to a `WatchController` (TD-0008).
 
 **The compiler, bundler and test-runner settings are part of the shape.** The
 generated `core` and `features` libraries (screen-flow factories are
@@ -194,11 +199,14 @@ parameter carries `@inject`. Nothing imports `reflect-metadata`.
   are loaded and before the first screen; its disposer is kept and called on
   teardown.
 - `features/src/index.ts` exports `<name>FeaturesModule` and the hook or
-  composable `use<Name>Facade`; the module binds no class from `core`.
+  composable `use<Name>Facade` — under Lit, the controller
+  `<Name>FacadeController`; the module binds no class from `core`.
 - `apps/<app>/src/composition-root.ts` is the only file that imports
   `<name>CoreModule`, `start<Name>`, `<name>FeaturesModule` or an adapter from
   `shared/infrastructure`. A React application mounts `DIProvider` with the
-  container; a Vue application installs `diPlugin` with it.
+  container; a Vue application installs `diPlugin` with it; a Lit application
+  calls `provideContainer` with it before the module that defines its root
+  element is loaded.
 - A domain's `package.json` (`contracts`, `core`, `features`) declares
   `inversify`; the workspace declares it once, added by the generators only
   when it is absent, so a pinned range is never bumped. A declared major below
@@ -211,8 +219,8 @@ parameter carries `@inject`. Nothing imports `reflect-metadata`.
   `inversify` and every `core` and `features` library it loads in the
   application's `package.json`, as `workspace:*` (`*` under npm, which has no
   such protocol).
-- `@tactical-ddd/react` and `@tactical-ddd/vue` list `inversify` in
-  `peerDependencies` and import only types from it.
+- `@tactical-ddd/react`, `@tactical-ddd/vue` and `@tactical-ddd/lit` list
+  `inversify` in `peerDependencies` and import only types from it.
 - Specs construct classes with `new` and hand-written doubles; decorators do
   not change how a class is tested. A spec that needs the container builds a
   fresh one and binds constants.
@@ -230,7 +238,8 @@ parameter carries `@inject`. Nothing imports `reflect-metadata`.
 - `import 'reflect-metadata'` anywhere, or `inversify-react` in a
   `package.json`.
 - A `Symbol.for(` token without `as ServiceIdentifier<`.
-- `useInjection(` with an explicit type argument: the token already carries it.
+- `useInjection(` or `new InjectionController(` with an explicit type
+  argument: the token already carries it.
 - An `inversify` range below `^8` in a generated `package.json`.
 
 ## Related

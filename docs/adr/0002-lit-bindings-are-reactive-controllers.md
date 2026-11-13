@@ -1,17 +1,17 @@
-# TD-0019 — The Lit bindings are reactive controllers, and the container reaches them through `@lit/context`
+# ADR-0002 — The Lit bindings are reactive controllers, and the container reaches them through `@lit/context`
 
 - **Status:** proposed
 - **Date:** 2026-11-13
-- **Scope:** the run-time package `@tactical-ddd/lit` — its public surface, its dependencies, how an element subscribes to a domain stream and how it reaches the application's container; extends [TD-0017](./TD-0017-inversify-is-the-container.md) with a third framework bridge. It does not cover the generators: no `lit` preset exists yet
+- **Scope:** the run-time package `@tactical-ddd/lit` — its public surface, its dependencies, how an element subscribes to a domain stream and how it reaches the application's container; builds the third framework bridge on [TD-0017](../../packages/nx/adr/TD-0017-inversify-is-the-container.md). It does not cover the generators: the `lit` preset is [ADR-0003](./0003-lit-preset-generates-with-nx-js.md). A repository record: it describes how this package is built and is not shipped to scaffolded workspaces
 
 ## Context
 
-[TD-0007](./TD-0007-generators-own-scaffolding.md) keeps framework bindings in
+[TD-0007](../../packages/nx/adr/TD-0007-generators-own-scaffolding.md) keeps framework bindings in
 packages of their own, and two exist: `@tactical-ddd/react` and
 `@tactical-ddd/vue`. Each ships the same three things — a subscription to any
 `Subscribable` (`useObserved`), the same for a facade's watch with "nothing
 yet" collapsed into `LoadStatus.Loading` (`useWatch`,
-[TD-0008](./TD-0008-value-and-freshness-are-one-state.md)), and the bridge to
+[TD-0008](../../packages/nx/adr/TD-0008-value-and-freshness-are-one-state.md)), and the bridge to
 the application's one container (`DIProvider` / `diPlugin` and `useInjection`,
 TD-0017).
 
@@ -102,11 +102,10 @@ package beyond the usual three.** The manifest lists `@tactical-ddd/core`,
 `dependencies`. `lit` and `inversify` are imported as types only;
 `@lit/context` is imported only under `src/lib/di`.
 
-**The generators do not know the package yet.** `FrameworkPreset` stays
-`'none' | 'react' | 'react-native' | 'vue'`. Nx ships no Lit plugin to
-delegate a `ui` or `features` library to, so a `lit` preset is a decision of
-its own and needs its own record; until then an application adds
-`@tactical-ddd/lit` by hand.
+**The preset is a decision of its own.** This record fixes the package. Nx
+ships no Lit plugin to delegate a `ui` or `features` library to, so what
+`--preset=lit` generates is decided in
+[ADR-0003](./0003-lit-preset-generates-with-nx-js.md).
 
 ## Rejected alternatives
 
@@ -171,10 +170,11 @@ its own and needs its own record; until then an application adds
   library creates a `Container` (TD-0017).
 - Specs run on Vitest in jsdom against real `LitElement` hosts; a claim about
   what is rendered is asserted on the shadow root after `updateComplete`.
-- When this record is accepted, TD-0017's Status line gains
-  `amended <date> (Lit bridge, see TD-0019)`, and the conventions' rule that a
-  binding depends on its framework and nothing else names `@lit/context` as
-  the exception.
+- The conventions' rule that a binding depends on its framework and nothing
+  else names `@lit/context` as the exception.
+- What a Lit workspace has to follow reaches it through TD-0017, which names
+  the Lit bridge next to the React and Vue ones (amended 2026-11-13), and
+  through the generated `AGENTS.md`. Neither cites this record.
 
 ## Signals you are violating it
 
@@ -193,12 +193,13 @@ its own and needs its own record; until then an application adds
 - A controller constructor in `packages/lit/src` whose `source` parameter is a
   `Subscribable` or a `Watch` rather than a function returning one.
 - `TaskStatus` or `@lit/task` beside a facade's watch in a Lit element.
-- `'lit'` in `FrameworkPreset`, in a generator's `schema.json` enum or in a
-  `files/features/` template group without a record that decides the preset.
+- `ADR-0002` or `ADR-0003` cited in a file under `packages/nx/adr` or in a
+  generator template.
 
 ## Related
 
-- [TD-0017](./TD-0017-inversify-is-the-container.md) — the one container and the React and Vue bridges this record adds a third to
-- [TD-0008](./TD-0008-value-and-freshness-are-one-state.md) — why a watch's "nothing yet" is `LoadStatus.Loading` and no second status vocabulary is allowed
-- [TD-0002](./TD-0002-facade-is-the-only-public-surface.md) — the facade an element resolves and subscribes to
-- [TD-0007](./TD-0007-generators-own-scaffolding.md) — bindings in packages of their own, dev-time kept out of them
+- [ADR-0003](./0003-lit-preset-generates-with-nx-js.md) — the `lit` preset that installs this package and scaffolds a controller over it
+- [TD-0017](../../packages/nx/adr/TD-0017-inversify-is-the-container.md) — the one container and the React and Vue bridges this record adds a third to
+- [TD-0008](../../packages/nx/adr/TD-0008-value-and-freshness-are-one-state.md) — why a watch's "nothing yet" is `LoadStatus.Loading` and no second status vocabulary is allowed
+- [TD-0002](../../packages/nx/adr/TD-0002-facade-is-the-only-public-surface.md) — the facade an element resolves and subscribes to
+- [TD-0007](../../packages/nx/adr/TD-0007-generators-own-scaffolding.md) — bindings in packages of their own, dev-time kept out of them

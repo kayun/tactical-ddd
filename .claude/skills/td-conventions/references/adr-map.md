@@ -36,7 +36,8 @@ architecture.
 | `packages/core/src/lib/use-case.ts`                                                                                                                       | TD-0004, TD-0015                                                       |
 | `packages/core/src/index.ts`                                                                                                                              | TD-0011 (one primitive per concept)                                    |
 | `packages/react/**`, `packages/vue/**`                                                                                                                    | TD-0002, TD-0007, TD-0008, TD-0017                                     |
-| `packages/lit/**`                                                                                                                                         | TD-0002, TD-0007, TD-0008, TD-0017, TD-0019                            |
+| `packages/lit/**`                                                                                                                                         | TD-0002, TD-0007, TD-0008, TD-0017, ADR-0002                           |
+| `packages/nx/src/generators/domain/files/features/lit/**`, `packages/nx/src/utils/lit-runtime.ts`                                                         | ADR-0002, ADR-0003, TD-0017                                            |
 | `packages/docs/**`, `.github/workflows/docs.yml`                                                                                                          | ADR-0001, TD-0007, CLAUDE §1; the TD records each page cites           |
 | `docs/**`, `packages/*/README.md`, `CLAUDE.md`, `AGENTS.md`, the `AGENTS.md` template                                                                     | the records the document cites                                         |
 | `docs/adr/**`                                                                                                                                             | `docs/adr/README.md` index kept                                        |
@@ -59,7 +60,8 @@ architecture.
 | the event bus, a transport, publishing after a write, a handler                         | TD-0009, TD-0014, TD-0015   |
 | an HTTP resolver, a cache around a remote call, `headers`/`meta`                        | TD-0016, TD-0008            |
 | a React hook or Vue composable over a facade                                            | TD-0002, TD-0008, TD-0017   |
-| a Lit reactive controller over a facade, the `DI_CONTAINER` context                     | TD-0019, TD-0008, TD-0017   |
+| a Lit reactive controller over a facade, the `DI_CONTAINER` context                     | ADR-0002, TD-0008, TD-0017  |
+| the `lit` preset, a framework layer generated with `@nx/js`                             | ADR-0003, ADR-0002          |
 | an import of `core` or `shared/infrastructure` from a library, the `type:app` tag       | TD-0018, TD-0017            |
 | a `ContainerModule`, a `start<Name>` hook, a `Container`, a composition root, `@inject` | TD-0017, TD-0018            |
 | the documentation site (`packages/docs`), bilingual MDX pages, or GitHub Pages deploy   | ADR-0001, TD-0007           |
@@ -71,8 +73,9 @@ architecture.
 
 ## Current records
 
-TD-0001 … TD-0019 (`packages/nx/adr/README.md`): TD-0001 … TD-0017
-`accepted`, TD-0018 `proposed` (amends TD-0006 once accepted), TD-0019
-`proposed` (amends TD-0017 once accepted); TD-0010
-amended 2026-11-01; TD-0001 and TD-0002 amended 2026-11-05 by TD-0017.
-`docs/adr/` (`docs/adr/README.md`): ADR-0001 (`proposed`).
+TD-0001 … TD-0018 (`packages/nx/adr/README.md`): TD-0001 … TD-0017
+`accepted`, TD-0018 `proposed` (amends TD-0006 once accepted); TD-0010
+amended 2026-11-01; TD-0001 and TD-0002 amended 2026-11-05 by TD-0017; TD-0017 amended
+2026-11-13 (the Lit bridge).
+`docs/adr/` (`docs/adr/README.md`): ADR-0001, ADR-0002 (the Lit bindings)
+and ADR-0003 (the `lit` preset), all `proposed`.

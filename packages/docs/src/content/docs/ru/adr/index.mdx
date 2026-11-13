@@ -1,9 +1,9 @@
 ---
-title: Справочник архитектурных решений (TD-0001..TD-0019)
-description: Полный каталог архитектурных записей @tactical-ddd (TD-0001 — TD-0019) с описанием решений, последствий для кода и признаков нарушения.
+title: Справочник архитектурных решений (TD-0001..TD-0018)
+description: Полный каталог архитектурных записей @tactical-ddd (TD-0001 — TD-0018) с описанием решений, последствий для кода и признаков нарушения.
 ---
 
-Каждое рабочее пространство, развёрнутое с помощью `@tactical-ddd/nx`, опирается на 19 формальных **Architecture Decision Records** (`TD-0001` — `TD-0019`; `TD-0018` и `TD-0019` — в статусе предложения). Команда `npx nx g @tactical-ddd/nx:agents-context-sync` копирует эти записи в папку `docs/adr/td/` вашего проекта и связывает их с `AGENTS.md` / `CLAUDE.md`.
+Каждое рабочее пространство, развёрнутое с помощью `@tactical-ddd/nx`, опирается на 18 формальных **Architecture Decision Records** (`TD-0001` — `TD-0018`; `TD-0018` — в статусе предложения). Команда `npx nx g @tactical-ddd/nx:agents-context-sync` копирует эти записи в папку `docs/adr/td/` вашего проекта и связывает их с `AGENTS.md` / `CLAUDE.md`.
 
 ## Сводная таблица
 
@@ -27,7 +27,6 @@ description: Полный каталог архитектурных записе
 | [TD-0016](#td-0016--один-резолвер-на-эндпоинт-и-никакого-кэша-внутри)                               | Один резолвер на эндпоинт, и никакого кэша внутри                                              | вызывать сервер из `core` или кэшировать ответ                                             |
 | [TD-0017](#td-0017--inversify--контейнер-а-приложение--его-composition-root)                        | inversify — контейнер, а приложение — его Composition Root                                     | связывать классы в DI, экспортировать из `core`/`features` или создавать `Container`       |
 | [TD-0018](#td-0018--только-composition-root-зависит-от-core-и-инфраструктуры-что-обеспечивают-теги) | Только Composition Root зависит от `core` и инфраструктуры, что обеспечивают теги (предложено) | импортировать `core` или `shared/infrastructure` вне приложения или ставить тег приложению |
-| [TD-0019](#td-0019--привязки-lit--реактивные-контроллеры-поверх-litcontext)                         | Привязки Lit — реактивные контроллеры поверх `@lit/context` (предложено)                       | писать Lit-элемент поверх фасада или дополнять `@tactical-ddd/lit`                         |
 
 ---
 
@@ -113,7 +112,7 @@ description: Полный каталог архитектурных записе
 
 ### TD-0017 — inversify — контейнер, а приложение — его Composition Root
 
-- **Последствия для кода:** Inversify (`^8`) выступает DI-контейнером. Классы в `core` помечаются `@injectable()` и `@inject(Token.$)` на каждом параметре конструктора и регистрируются в `.inSingletonScope()` внутри `<name>CoreModule`. `apps/<app>/src/composition-root.ts` (`initAppContainer()`) — единственное место вызова `new Container()`. В React используются `DIProvider` + `useInjection`; во Vue — `diPlugin` + `useInjection`.
+- **Последствия для кода:** Inversify (`^8`) выступает DI-контейнером. Классы в `core` помечаются `@injectable()` и `@inject(Token.$)` на каждом параметре конструктора и регистрируются в `.inSingletonScope()` внутри `<name>CoreModule`. `apps/<app>/src/composition-root.ts` (`initAppContainer()`) — единственное место вызова `new Container()`. В React используются `DIProvider` + `useInjection`; во Vue — `diPlugin` + `useInjection`; в Lit — `provideContainer` + `InjectionController`.
 - **Признаки нарушения:** `new Container()` вне `composition-root.ts`, `import 'reflect-metadata'`, value-импорт `inversify` в `contracts` или экспорт `Core<Name>Facade` из `core/src/index.ts`.
 
 ### TD-0018 — Только Composition Root зависит от `core` и инфраструктуры, что обеспечивают теги
@@ -121,9 +120,3 @@ description: Полный каталог архитектурных записе
 - **Статус:** предложено — после принятия уточняет TD-0006.
 - **Последствия для кода:** Приложение, которому принадлежит Composition Root, получает тег `type:app` (его добавляет генератор `composition-root`), и `type:app` — единственный исходный тег, чьё ограничение перечисляет `type:core` и `type:infrastructure` вместе с `type:features`. `type:features` может зависеть только от `type:contracts`, `type:utils`, `type:ui`, `type:testing` и `type:features`; `type:core` — от `type:contracts`, `type:utils` и `type:core`: общий адаптер внедряется через порт из `shared/contracts` и связывается в `composition-root.ts`. Миграция приводит рабочие пространства, инициализированные до записи, к тем же ограничениям и ставит тег только приложениям с `src/composition-root.ts`.
 - **Признаки нарушения:** `type:infrastructure` в ограничении `type:core` или `type:features`, `type:core` в ограничении `type:features`, `type:app` у библиотеки или у приложения без Composition Root, а также импорт `<name>CoreModule`, `start<Name>` или адаптера из `shared/infrastructure` в `libs/*/features/**` или `libs/*/core/**`.
-
-### TD-0019 — Привязки Lit — реактивные контроллеры поверх `@lit/context`
-
-- **Статус:** предложено — после принятия уточняет TD-0017.
-- **Последствия для кода:** `@tactical-ddd/lit` экспортирует реактивные контроллеры, а не хуки и не декораторы: `ObservedController` и `WatchController` принимают функцию, которая строит стрим (вызывается при подключении хоста), и необязательный список зависимостей; подписываются при подключении, переподписываются и забывают значение при изменении зависимости, отписываются при отключении. Контейнер предоставляется один раз через `provideContainer(element, container)` под контекстом `DI_CONTAINER` из `@lit/context`, а `InjectionController` синхронно резолвит из него токен при первом чтении, один раз на подключение. `@lit/context` — peer-зависимость наряду с `@tactical-ddd/core`, `lit` и `inversify`. Пресета `lit` в генераторах пока нет.
-- **Признаки нарушения:** `customElements.define(`, декоратор Lit или экспортируемая функция `use*` в `packages/lit/src`, value-импорт из `'lit'` там же, блок `dependencies` или пятая peer-зависимость в его `package.json`, самописный обработчик `context-request` или `@lit/task` рядом с watch фасада.

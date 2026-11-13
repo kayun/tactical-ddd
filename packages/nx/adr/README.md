@@ -29,7 +29,6 @@ violating it** (how a violation looks in a diff).
 | [TD-0016](./TD-0016-one-resolver-per-endpoint.md)                                    | One resolver per endpoint, and no cache inside it                                                                          | calling a server from `core`, or caching what it returned                                     |
 | [TD-0017](./TD-0017-inversify-is-the-container.md)                                   | inversify is the container, and the application is its composition root                                                    | binding a class, exporting from `core`/`features`, or creating a `Container`                  |
 | [TD-0018](./TD-0018-only-the-composition-root-depends-on-core-and-infrastructure.md) | Only the application's composition root depends on a domain's core module and on infrastructure adapters, enforced by tags | importing `core` or `shared/infrastructure` outside an application, or tagging an application |
-| [TD-0019](./TD-0019-lit-bindings-are-reactive-controllers.md)                        | The Lit bindings are reactive controllers, and the container reaches them through `@lit/context`                           | writing a Lit element over a facade, or adding to `@tactical-ddd/lit`                         |
 
 ## Status vocabulary
 
