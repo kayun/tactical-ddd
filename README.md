@@ -21,6 +21,7 @@ The goal: a single command lays down a consistent `libs/` hierarchy (shared kern
 | [`@tactical-ddd/core`](packages/core/README.md)   | Framework-agnostic DDD primitives (Entity, Value Object, Use Case, Domain Error, facade contracts) shared by every binding.               | ✅ Available |
 | [`@tactical-ddd/react`](packages/react/README.md) | Shared, domain-agnostic React building blocks (components, hooks, utilities) for DDD / Clean Architecture apps — works in web and native. | ✅ Available |
 | [`@tactical-ddd/vue`](packages/vue/README.md)     | Shared, domain-agnostic Vue 3 building blocks (composables, components, utilities) for DDD / Clean Architecture apps.                     | ✅ Available |
+| [`@tactical-ddd/lit`](packages/lit/README.md)     | Shared, domain-agnostic Lit building blocks (reactive controllers for subscriptions and DI) for DDD / Clean Architecture apps.            | ✅ Available |
 
 > **Roadmap.** The `@tactical-ddd/angular` framework binding is planned and not published yet.
 
@@ -74,9 +75,10 @@ Add the run-time building blocks where you need them:
 npm install @tactical-ddd/core          # framework-agnostic primitives
 npm install @tactical-ddd/react         # React binding
 npm install @tactical-ddd/vue           # Vue 3 binding
+npm install @tactical-ddd/lit           # Lit binding
 ```
 
-See the [`@tactical-ddd/nx` README](packages/nx/README.md) for the full generator catalog and the target workspace structure it produces, and the [`@tactical-ddd/react`](packages/react/README.md) / [`@tactical-ddd/vue`](packages/vue/README.md) READMEs for the available framework utilities.
+See the [`@tactical-ddd/nx` README](packages/nx/README.md) for the full generator catalog and the target workspace structure it produces, and the [`@tactical-ddd/react`](packages/react/README.md) / [`@tactical-ddd/vue`](packages/vue/README.md) / [`@tactical-ddd/lit`](packages/lit/README.md) READMEs for the available framework utilities.
 
 ## 📁 Repository Structure
 
@@ -86,6 +88,7 @@ See the [`@tactical-ddd/nx` README](packages/nx/README.md) for the full generato
 │   ├── core/      @tactical-ddd/core    — framework-agnostic DDD primitives (publishable, run-time)
 │   ├── react/     @tactical-ddd/react   — shared React building blocks (publishable, run-time)
 │   ├── vue/       @tactical-ddd/vue     — shared Vue 3 building blocks (publishable, run-time)
+│   ├── lit/       @tactical-ddd/lit     — shared Lit reactive controllers (publishable, run-time)
 │   └── nx-e2e/    @tactical-ddd/nx-e2e  — end-to-end tests for the generators (private)
 ├── tools/scripts/ — build & local-registry helpers
 ├── nx.json        — Nx configuration and release setup

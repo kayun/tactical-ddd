@@ -92,6 +92,10 @@ export default defineConfig({
               label: '@tactical-ddd/vue',
               slug: 'packages/vue',
             },
+            {
+              label: '@tactical-ddd/lit',
+              slug: 'packages/lit',
+            },
           ],
         },
         {

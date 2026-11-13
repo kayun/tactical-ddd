@@ -1,0 +1,117 @@
+---
+title: '@tactical-ddd/lit'
+description: Lit reactive controllers and Inversify DI context for Tactical Domain-Driven Design applications.
+---
+
+`@tactical-ddd/lit` is the Lit (`>= 3`) runtime binding for `@tactical-ddd`. It bridges domain `Subscribable` and `Watch` streams into a Lit element's update cycle with [reactive controllers](https://lit.dev/docs/composition/controllers/) and provides the application's Inversify `Container` through [`@lit/context`](https://lit.dev/docs/data/context/). It uses no decorators, so it works with either decorator dialect or none.
+
+:::note
+The generators have no `lit` preset yet (TD-0019): add the package to a workspace by hand and resolve the facade with `InjectionController` where a React or Vue workspace would call the generated `use<Name>Facade()`.
+:::
+
+## Installation
+
+```bash
+npm install @tactical-ddd/lit @tactical-ddd/core lit @lit/context inversify
+```
+
+## Exported Controllers & Context
+
+| Symbol                                    | Purpose                                                                                                                                                                  |
+| ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `provideContainer` & `DI_CONTAINER`       | Provides the application's Inversify `Container` to an element and everything below it, across shadow roots, as a `@lit/context` context (TD-0017, TD-0019).             |
+| `InjectionController(host, token)`        | Resolves a `ServiceIdentifier<T>` token on first read of `value`, once per connection (TD-0017).                                                                         |
+| `WatchController(host, source, deps?)`    | Subscribes to the `Watch<T>` that `source()` returns; `value` is a `Loadable<T>`, with "nothing has arrived yet" collapsed into `LoadStatus.Loading` (TD-0008).          |
+| `ObservedController(host, source, deps?)` | Subscribes to the `Subscribable<T>` that `source()` returns while the host is connected; `value` is `T \| undefined` and the host is re-rendered on every emitted value. |
+
+---
+
+## 1. `provideContainer` and `InjectionController` (TD-0017)
+
+Provide the container once, at start-up, before the elements that inject are connected. An element that is already in the document is connected the moment its class is defined, so the module defining the root element is imported after the call:
+
+```ts
+// apps/shop/src/main.ts
+import { provideContainer } from '@tactical-ddd/lit';
+import { initAppContainer } from './composition-root';
+
+const app = initAppContainer();
+
+provideContainer(document.body, app.container);
+
+await import('./app-root');
+```
+
+An element resolves a facade by its token. `value` must be read from a connected element — in `render`, in an event handler, or in the `source` of a controller — never in a field initialiser; without a provider above the element it throws a message naming the fix.
+
+```ts
+import { LitElement } from 'lit';
+import { InjectionController } from '@tactical-ddd/lit';
+import { OrdersFacade } from '@my-org/orders-contracts';
+
+class OrderActions extends LitElement {
+  private readonly orders = new InjectionController(this, OrdersFacade.$);
+
+  private cancel(id: string) {
+    void this.orders.value.cancel(id);
+  }
+}
+```
+
+`DI_CONTAINER` is an ordinary context: an application can also provide it with `ContextProvider` / `@provide`, or consume it with `@consume({ context: DI_CONTAINER })`.
+
+---
+
+## 2. `WatchController` — Reactive Domain Watches (TD-0008)
+
+Pass a function that builds the watch; it runs when the host is connected, because that is the first moment the container is reachable. When the watch depends on a property, list it in `deps`: on a change the controller unsubscribes from the previous stream, returns to `LoadStatus.Loading`, and subscribes to the new one within the same update.
+
+```ts
+import { html, LitElement } from 'lit';
+import { LoadStatus } from '@tactical-ddd/core';
+import { InjectionController, WatchController } from '@tactical-ddd/lit';
+import { OrdersFacade } from '@my-org/orders-contracts';
+
+class CustomerOrders extends LitElement {
+  static override properties = { customerId: {} };
+
+  declare customerId: string;
+
+  private readonly facade = new InjectionController(this, OrdersFacade.$);
+
+  private readonly orders = new WatchController(
+    this,
+    () => this.facade.value.observeByCustomer(this.customerId),
+    () => [this.customerId],
+  );
+
+  override render() {
+    const orders = this.orders.value;
+
+    switch (orders.status) {
+      case LoadStatus.Loading:
+        return html`<p>Loading orders…</p>`;
+      case LoadStatus.Ready:
+        return html`<ul>
+          ${orders.value.map((order) => html`<li>${order.id}</li>`)}
+        </ul>`;
+      case LoadStatus.Failed:
+        return html`<p>Failed to load orders: ${orders.reason.message}</p>`;
+    }
+  }
+}
+```
+
+Without `deps` the source is built once per connection. Disconnecting the element ends the subscription; connecting it again subscribes from `LoadStatus.Loading`.
+
+---
+
+## 3. `ObservedController` — Generic Reactive Streams
+
+```ts
+private readonly step = new ObservedController(this, () => streamSource);
+
+// in render(): this.step.value — undefined until the first value arrives
+```
+
+Takes the same `source` and `deps` as `WatchController`, for streams that do not carry a `Loadable` — an XState actor, a notification. The subscription lives from `hostConnected` to `hostDisconnected`.
