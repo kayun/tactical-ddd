@@ -51,6 +51,9 @@ Paths that trigger a security review: `references/security-triggers.md`.
     Jest, vite build.
   - `vue` — run-time binding: `src/lib/composables`, `src/lib/di` (`diPlugin`,
     `useInjection`). Vitest, vite build.
+  - `lit` — run-time binding: `src/lib/controllers` (`ObservedController`,
+    `WatchController`), `src/lib/di` (`provideContainer`,
+    `InjectionController` over `@lit/context`). Vitest, vite build.
   - `nx-e2e` — publishes `nx` to a local verdaccio registry and runs the
     generators in fresh Nx workspaces (two Nx majors). Slow; never part of the
     gate.
@@ -61,15 +64,16 @@ Paths that trigger a security review: `references/security-triggers.md`.
 
 ## Boundaries (checked by reviewers; lint does not see them)
 
-- `packages/core`, `packages/react`, `packages/vue` never import
+- `packages/core`, `packages/react`, `packages/vue`, `packages/lit` never import
   `@nx/devkit`, `typescript`, `fs`, `path` or anything else dev-time
   (TD-0007, CLAUDE §1). Dev-time packages appear only in their
   `devDependencies`.
 - `packages/nx/src` never imports `@tactical-ddd/core` at run time; it only
   writes the package name and version into templates and dependency lists
   (`utils/*-runtime.ts`, `declared-packages.ts`).
-- `react` and `vue` depend on `@tactical-ddd/core` and their framework, on
-  nothing else, and hold no business logic.
+- `react`, `vue` and `lit` depend on `@tactical-ddd/core` and their framework,
+  on nothing else, and hold no business logic. `lit` also peers on
+  `@lit/context`, the one exception (TD-0019).
 - Generator templates (`src/generators/*/files/**`) produce code that follows
   the records: contracts hold types, DI tokens and string enums only
   (TD-0001); the facade is the only public surface of a domain (TD-0002);
@@ -102,9 +106,9 @@ Paths that trigger a security review: `references/security-triggers.md`.
   every effect cleans up.
 - Tests `*.spec.ts` next to the code. Generators: `createTreeWithEmptyWorkspace()`,
   assertions on the tree's content (`project.json` tags, generated files, the
-  ESLint config AST result), never on the disk. Kernel and React: jest. Vue:
-  vitest. No `it.skip`/`it.only`, no sleeps; a snapshot changed with the code
-  has a reason in the summary.
+  ESLint config AST result), never on the disk. Kernel and React: jest. Vue
+  and Lit: vitest. No `it.skip`/`it.only`, no sleeps; a snapshot changed with
+  the code has a reason in the summary.
 - Formatting through Prettier (`npx prettier --write <files>` or
   `npx nx format:write --files=…`); EJS templates under `files/` are excluded
   from Prettier and ESLint on purpose.

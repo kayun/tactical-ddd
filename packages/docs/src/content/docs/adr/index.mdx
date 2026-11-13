@@ -1,9 +1,9 @@
 ---
-title: Architecture Decision Records (TD-0001..TD-0018)
-description: Complete catalog of @tactical-ddd Architecture Decision Records (TD-0001 through TD-0018) with decisions, consequences for code, and violation signals.
+title: Architecture Decision Records (TD-0001..TD-0019)
+description: Complete catalog of @tactical-ddd Architecture Decision Records (TD-0001 through TD-0019) with decisions, consequences for code, and violation signals.
 ---
 
-Every workspace scaffolded by `@tactical-ddd/nx` is governed by 18 formal **Architecture Decision Records** (`TD-0001` through `TD-0018`; `TD-0018` is proposed). Running `npx nx g @tactical-ddd/nx:agents-context-sync` copies these records into `docs/adr/td/` in your workspace and links them into `AGENTS.md` / `CLAUDE.md`.
+Every workspace scaffolded by `@tactical-ddd/nx` is governed by 19 formal **Architecture Decision Records** (`TD-0001` through `TD-0019`; `TD-0018` and `TD-0019` are proposed). Running `npx nx g @tactical-ddd/nx:agents-context-sync` copies these records into `docs/adr/td/` in your workspace and links them into `AGENTS.md` / `CLAUDE.md`.
 
 ## Summary Table
 
@@ -27,6 +27,7 @@ Every workspace scaffolded by `@tactical-ddd/nx` is governed by 18 formal **Arch
 | [TD-0016](#td-0016--one-resolver-per-endpoint-and-no-cache-inside-it)                              | One resolver per endpoint, and no cache inside it                                           | calling a server from `core`, or caching what it returned                                     |
 | [TD-0017](#td-0017--inversify-is-the-container-and-the-application-is-its-composition-root)        | inversify is the container, and the application is its composition root                     | binding a class, exporting from `core`/`features`, or creating a `Container`                  |
 | [TD-0018](#td-0018--only-the-composition-root-depends-on-core-and-infrastructure-enforced-by-tags) | Only the composition root depends on `core` and infrastructure, enforced by tags (proposed) | importing `core` or `shared/infrastructure` outside an application, or tagging an application |
+| [TD-0019](#td-0019--lit-bindings-are-reactive-controllers-over-litcontext)                         | Lit bindings are reactive controllers over `@lit/context` (proposed)                        | writing a Lit element over a facade, or adding to `@tactical-ddd/lit`                         |
 
 ---
 
@@ -120,3 +121,9 @@ Every workspace scaffolded by `@tactical-ddd/nx` is governed by 18 formal **Arch
 - **Status:** proposed — amends TD-0006 once accepted.
 - **Consequences:** The application that owns a composition root carries the tag `type:app` (added by the `composition-root` generator), and `type:app` is the only source tag whose constraint lists `type:core` and `type:infrastructure` together with `type:features`. `type:features` may depend on `type:contracts`, `type:utils`, `type:ui`, `type:testing` and `type:features` only; `type:core` on `type:contracts`, `type:utils` and `type:core` — a shared adapter is injected by its port from `shared/contracts` and bound in `composition-root.ts`. A migration brings workspaces initialised before the record to the same constraints and tags only the applications that have a `src/composition-root.ts`.
 - **Violation signals:** `type:infrastructure` in the `type:core` or `type:features` constraint, `type:core` in the `type:features` constraint, `type:app` on a library or on an application without a composition root, or an import of `<name>CoreModule`, `start<Name>` or a `shared/infrastructure` adapter under `libs/*/features/**` or `libs/*/core/**`.
+
+### TD-0019 — Lit bindings are reactive controllers over `@lit/context`
+
+- **Status:** proposed — amends TD-0017 once accepted.
+- **Consequences:** `@tactical-ddd/lit` exports reactive controllers, not hooks or decorators: `ObservedController` and `WatchController` take a function that builds the stream (run when the host connects) and an optional dependency list, subscribe on connect, resubscribe and forget the value when a dependency changes, and unsubscribe on disconnect. The container is provided once with `provideContainer(element, container)` under the `DI_CONTAINER` context of `@lit/context`, and `InjectionController` resolves a token from it synchronously on first read, once per connection. `@lit/context` is a peer dependency next to `@tactical-ddd/core`, `lit` and `inversify`. The generators have no `lit` preset yet.
+- **Violation signals:** `customElements.define(`, a Lit decorator or an exported `use*` function in `packages/lit/src`, a value import from `'lit'` there, a `dependencies` block or a fifth peer in its `package.json`, a hand-written `context-request` listener, or `@lit/task` beside a facade's watch.
