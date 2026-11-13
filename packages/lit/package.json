@@ -1,0 +1,81 @@
+{
+  "name": "@tactical-ddd/lit",
+  "version": "0.4.0",
+  "license": "MIT",
+  "keywords": [
+    "lit",
+    "web-components",
+    "reactive-controller",
+    "ddd",
+    "domain-driven-design",
+    "clean-architecture",
+    "tactical-ddd",
+    "observable",
+    "subscribable",
+    "streams",
+    "shared-kernel",
+    "architecture",
+    "typescript"
+  ],
+  "author": {
+    "name": "Artyom Kayun",
+    "email": "kayun.artem@gmail.com",
+    "url": "https://github.com/kayun"
+  },
+  "repository": {
+    "url": "https://github.com/kayun/tactical-ddd/tree/main/packages/lit"
+  },
+  "type": "module",
+  "main": "./index.js",
+  "module": "./index.js",
+  "types": "./index.d.ts",
+  "exports": {
+    "./package.json": "./package.json",
+    ".": {
+      "types": "./index.d.ts",
+      "import": "./index.js",
+      "default": "./index.js"
+    }
+  },
+  "files": [
+    "**/*",
+    "!**/*.tsbuildinfo"
+  ],
+  "peerDependencies": {
+    "@tactical-ddd/core": "^0.4.0",
+    "lit": "^3.0.0",
+    "@lit/context": "^1.1.0",
+    "inversify": "^8.0.0"
+  },
+  "nx": {
+    "sourceRoot": "packages/lit/src",
+    "targets": {
+      "build": {
+        "executor": "nx:run-commands",
+        "dependsOn": [
+          "compile"
+        ],
+        "outputs": [
+          "{workspaceRoot}/dist/packages/lit"
+        ],
+        "options": {
+          "command": "node tools/scripts/sync-publish-package-json.mjs packages/lit dist/packages/lit"
+        }
+      },
+      "compile": {
+        "executor": "@nx/vite:build",
+        "outputs": [
+          "{workspaceRoot}/dist/packages/lit"
+        ],
+        "options": {
+          "outputPath": "dist/packages/lit"
+        }
+      },
+      "nx-release-publish": {
+        "options": {
+          "packageRoot": "dist/packages/lit"
+        }
+      }
+    }
+  }
+}
