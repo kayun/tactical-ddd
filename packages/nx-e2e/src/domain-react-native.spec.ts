@@ -158,5 +158,38 @@ describe.each(WORKSPACE_TYPES)(
         expect(tags).not.toContain('type:ui');
       });
     });
+
+    describe('features scaffolding (TD-0017)', () => {
+      it('writes the features module and the facade hook over @tactical-ddd/react', () => {
+        expect(
+          existsSync(
+            layerFile('features', 'src', 'lib', `${DOMAIN}-features.module.ts`),
+          ),
+        ).toBe(true);
+
+        const hook = readFileSync(
+          layerFile(
+            'features',
+            'src',
+            'lib',
+            'hooks',
+            `use-${DOMAIN}-facade.ts`,
+          ),
+          'utf-8',
+        );
+        expect(hook).toContain(
+          "import { useInjection } from '@tactical-ddd/react'",
+        );
+      });
+
+      it('lints the generated core and features libraries with no errors', () => {
+        expect(ws.lintOutput(`${PREFIX}/${DOMAIN}-core`)).toBe('');
+        expect(ws.lintOutput(`${PREFIX}/${DOMAIN}-features`)).toBe('');
+      });
+
+      it('builds the generated core library', () => {
+        expect(ws.buildOutput(`${PREFIX}/${DOMAIN}-core`)).toBe('');
+      });
+    });
   },
 );

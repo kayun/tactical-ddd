@@ -13,6 +13,7 @@ The suite is being built out incrementally. Generators currently available:
 - [`init`](#init-generator) — the recommended starting point: bootstraps the whole workspace (generator defaults, module-boundary lint rules, the Shared Kernel, and an optional framework preset — React, React Native or Vue) in one step.
 - [`shared-kernel`](#shared-kernel-generator) — scaffolds the Shared Kernel, the agnostic foundation reused by every other module.
 - [`domain`](#domain-generator) — scaffolds a bounded business domain (its `contracts`/`core`/`ui`/`features` layers) and wires up cross-domain isolation.
+- [`composition-root`](#composition-root-generator) — writes an application's composition root: the one inversify `Container` that loads every domain's modules.
 
 ## Init Generator
 
@@ -281,12 +282,24 @@ It generates one library per selected layer, tags each with `scope:domain` plus 
 
 The `--layers` option selects which layers to generate (default: `contracts,core`):
 
-| Layer       | Tags                             | Purpose                                                                                   |
-| ----------- | -------------------------------- | ----------------------------------------------------------------------------------------- |
-| `contracts` | `scope:domain`, `type:contracts` | Domain-specific types, events, and ports/API boundaries. The domain's **public surface**. |
-| `core`      | `scope:domain`, `type:core`      | Pure business logic — entities, value objects, use cases, repository interfaces.          |
-| `ui`        | `scope:domain`, `type:ui`        | Presentational components. Generated with the framework matching `--preset` (see below).  |
-| `features`  | `scope:domain`, `type:features`  | UI + state, framework bindings, DI containers — the topmost layer.                        |
+| Layer       | Tags                             | Purpose                                                                                                                                             |
+| ----------- | -------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `contracts` | `scope:domain`, `type:contracts` | Domain-specific types, events, and ports/API boundaries. The domain's **public surface**: the `<Name>Facade` type and its typed DI token.           |
+| `core`      | `scope:domain`, `type:core`      | Pure business logic — entities, value objects, use cases, repository interfaces — plus the domain's `ContainerModule` and start hook.               |
+| `ui`        | `scope:domain`, `type:ui`        | Presentational components. Generated with the framework matching `--preset` (see below).                                                            |
+| `features`  | `scope:domain`, `type:features`  | Framework bindings over the facade (`use<Name>Facade`), screen flows and their `ContainerModule`. Generated with the framework matching `--preset`. |
+
+#### What the domain generator writes
+
+Dependency injection is [inversify](https://inversify.io/) (v8), per TD-0017:
+
+- `contracts/src/lib/interfaces/<name>-facade.interface.ts` — the `<Name>Facade` type and its token `{ $: Symbol.for('<Name>Facade') as ServiceIdentifier<<Name>Facade> }` (a type-only import of `inversify`).
+- `core/src/lib/application/<name>.facade.ts` — `@injectable() class Core<Name>Facade implements <Name>Facade`.
+- `core/src/lib/<name>-core.module.ts` — `<name>CoreModule`, a `ContainerModule` binding `<Name>Facade.$` to `Core<Name>Facade` in singleton scope (ports → adapters and use cases go in the same callback), and `start<Name>(container)`, which starts the domain's long-lived actors and returns the function that stops them.
+- `core/src/index.ts` — exports the module and the hook, **nothing else**: the facade class, use cases, ports and adapters stay inside the library.
+- `features/src/lib/<name>-features.module.ts` (React, React Native and Vue presets) — `<name>FeaturesModule`, an empty `ContainerModule` for screen-flow factories bound over facade tokens; `features/src/lib/hooks/use-<name>-facade.ts` (React) or `features/src/lib/composables/use-<name>-facade.ts` (Vue) — `use<Name>Facade()`, built on `useInjection` from `@tactical-ddd/react`/`@tactical-ddd/vue`.
+- `inversify` is declared in each library's `package.json` and added to the workspace only when it manages no version yet (a major below 8 is reported, not rewritten); the `@tactical-ddd/react`/`vue` bindings are added for a `features` layer on the same terms.
+- The `core` (and `features`) tsconfigs get `experimentalDecorators`, `emitDecoratorMetadata`, a `moduleResolution` that honours `exports` (`bundler` next to an ES `module`, `nodenext` for both options next to `commonjs`) and, when set below it, a `target` of `es2022`; an SWC-built library gets the matching `.swcrc` flags, and the workspace's `jest.preset.js` lets jest compile `inversify` (ESM only) through `transformIgnorePatterns` — written once, by `init` or the first `domain` run, so every library on the preset inherits it (a library in a workspace without the preset gets the entry in its own `jest.config`); a `babel-jest` library gets a transform entry for it as well, and `@babel/preset-env` is added to the workspace's `devDependencies` when it declares none. The `contracts` tsconfigs get the same `moduleResolution`: their type-only `ServiceIdentifier` import has to resolve too.
 
 > The `--preset` chosen (inherited from the `nx.json` defaults written by [`init`](#init-generator)) decides how the `ui`/`features` layers are generated:
 >
@@ -342,3 +355,26 @@ nx g @tactical-ddd/nx:domain payments \
 > The generator is idempotent: it checks for each layer's library before creating it, so re-running it safely fills in only the layers that are missing.
 >
 > If `libs/shared/contracts` does not exist yet, the generator warns you to run [`init`](#init-generator) (or [`shared-kernel`](#shared-kernel-generator)) first, since domain libraries depend on the Shared Kernel.
+
+## Composition Root Generator
+
+The `composition-root` generator writes `apps/<app>/src/composition-root.ts` for an application project: `initAppContainer()` creates the **one** inversify `Container` of the application, leaves a commented block for the shared infrastructure bindings, loads the `core` and `features` modules of every domain in the workspace, calls each domain's `start<Name>(container)` and returns `{ container, dispose }`, where `dispose` runs the disposers in reverse and is safe to call twice.
+
+Domains are discovered through project tags: every library tagged `type:core` or `type:features` plus `domain:<name>` whose barrel exports a `-core.module`/`-features.module` file. A tagged library without a module (hand-written, or generated before TD-0017) is skipped. The import path is the library's `package.json` name, or — in an integrated workspace — the alias the root tsconfig `paths` registers for its barrel (the project name only when there is neither). When the application has a `package.json`, the generator declares `inversify` and every loaded library in it, the libraries through the workspace protocol (`workspace:*`, or `*` under npm).
+
+The composition root is the only file allowed to import a `core` module or an infrastructure adapter; everything else reaches a domain through its facade token. An existing `composition-root.ts` is never overwritten — the generator warns and lists the modules it does not load.
+
+### Usage
+
+```bash
+nx g @tactical-ddd/nx:composition-root web --preset=react
+```
+
+For a React or React Native application the generator prints how to mount `DIProvider` from `@tactical-ddd/react`; for Vue, how to install `diPlugin` from `@tactical-ddd/vue`. The application's entry file is never edited.
+
+### Options
+
+| Option    | Type     | Default | Required | Description                                                                                                           |
+| --------- | -------- | ------- | -------- | --------------------------------------------------------------------------------------------------------------------- |
+| `project` | `string` | —       | Yes      | The application project that owns the composition root. Passed as the first positional argument.                      |
+| `preset`  | `string` | `none`  | No       | Framework of the application, used only to print the mounting snippet. One of `none`, `react`, `react-native`, `vue`. |

@@ -19,6 +19,11 @@
       "factory": "./src/generators/agents-context-sync/agents-context-sync",
       "schema": "./src/generators/agents-context-sync/schema.json",
       "description": "Sync the architecture decision records shipped with this plugin into the workspace and point the agent guide at them. Use --check in CI to fail on drift"
+    },
+    "composition-root": {
+      "factory": "./src/generators/composition-root/composition-root",
+      "schema": "./src/generators/composition-root/schema.json",
+      "description": "Write an application's composition root: initAppContainer() creates the one inversify Container, loads every domain's core and features modules, calls the start hooks and returns { container, dispose }"
     }
   }
 }

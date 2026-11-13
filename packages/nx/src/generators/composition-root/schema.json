@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/schema",
+  "$id": "CompositionRootGenerator",
+  "title": "Tactical DDD: Composition Root Generator",
+  "type": "object",
+  "properties": {
+    "project": {
+      "type": "string",
+      "description": "The application project that owns the composition root (one Container per application).",
+      "$default": {
+        "$source": "argv",
+        "index": 0
+      },
+      "x-prompt": "Which application should own the composition root?"
+    },
+    "preset": {
+      "type": "string",
+      "enum": ["none", "react", "react-native", "vue"],
+      "default": "none",
+      "description": "Framework of the application, used only to print how the container is mounted ('react'/'react-native': DIProvider from @tactical-ddd/react; 'vue': diPlugin from @tactical-ddd/vue). The entry file is never edited.",
+      "x-prompt": {
+        "message": "Which framework does the application render with?",
+        "type": "list",
+        "items": [
+          { "value": "none", "label": "None (framework-agnostic)" },
+          {
+            "value": "react",
+            "label": "React (DIProvider from @tactical-ddd/react)"
+          },
+          {
+            "value": "react-native",
+            "label": "React Native (DIProvider from @tactical-ddd/react)"
+          },
+          { "value": "vue", "label": "Vue 3 (diPlugin from @tactical-ddd/vue)" }
+        ]
+      }
+    }
+  },
+  "required": ["project"]
+}

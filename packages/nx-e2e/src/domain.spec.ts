@@ -205,6 +205,111 @@ describe.each(WORKSPACE_TYPES)(
       });
     });
 
+    describe('container module (TD-0017)', () => {
+      // `catalog` is left exactly as generated.
+      const coreLib = (...segments: string[]) =>
+        join(libRoot('catalog', 'core'), 'src', ...segments);
+
+      it('generates the core module next to the layer folders', () => {
+        expect(existsSync(coreLib('lib', 'catalog-core.module.ts'))).toBe(true);
+
+        const module = readFileSync(
+          coreLib('lib', 'catalog-core.module.ts'),
+          'utf-8',
+        );
+        expect(module).toContain('export const catalogCoreModule');
+        expect(module).toContain('export const startCatalog');
+        expect(module).toContain(
+          'bind(CatalogFacade.$).to(CoreCatalogFacade).inSingletonScope()',
+        );
+      });
+
+      it('exports the module and the hook from the barrel, and nothing else', () => {
+        const barrel = readFileSync(coreLib('index.ts'), 'utf-8');
+        const exports = barrel
+          .split('\n')
+          .filter((line) => line.startsWith('export'));
+
+        expect(exports).toHaveLength(1);
+        expect(exports[0]).toContain('catalog-core.module');
+      });
+
+      it('types the facade token with ServiceIdentifier', () => {
+        const iface = readFileSync(
+          join(
+            libRoot('catalog', 'contracts'),
+            'src',
+            'lib',
+            'interfaces',
+            'catalog-facade.interface.ts',
+          ),
+          'utf-8',
+        );
+
+        expect(iface).toContain(
+          "import type { ServiceIdentifier } from 'inversify'",
+        );
+        expect(iface).toContain('as ServiceIdentifier<CatalogFacade>');
+      });
+
+      it('declares the container in the workspace and the generated libraries', () => {
+        const root = JSON.parse(
+          readFileSync(join(projectDirectory, 'package.json'), 'utf-8'),
+        );
+
+        expect(root.dependencies).toHaveProperty('inversify');
+      });
+
+      it('builds the generated core library with decorators enabled', () => {
+        // tsc under the workspace's real tsconfig chain: decorator support and
+        // an exports-aware module resolution, both set by the generator.
+        expect(ws.buildOutput(`${PREFIX}/catalog-core`)).toBe('');
+      });
+
+      it('builds the generated contracts library, whose token is typed with the container', () => {
+        // The type-only `ServiceIdentifier` import has to resolve as well:
+        // inversify publishes an `exports` map only, which the classic `node`
+        // resolution of an integrated workspace cannot read (TS2307).
+        expect(ws.buildOutput(`${PREFIX}/catalog-contracts`)).toBe('');
+      });
+
+      it('runs a first spec against the module under the generated jest config', () => {
+        // The user's first test: the spec imports the module (and so inversify,
+        // which ships ESM only) and resolves the facade through a container.
+        // `auth` carries the spec so `catalog` stays exactly as generated.
+        const spec = join(
+          libRoot('auth', 'core'),
+          'src',
+          'lib',
+          'auth-core.module.spec.ts',
+        );
+        writeFileSync(
+          spec,
+          [
+            "import { Container } from 'inversify';",
+            `import { AuthFacade } from '${PREFIX}/auth-contracts';`,
+            '',
+            "import { authCoreModule, startAuth } from './auth-core.module';",
+            '',
+            "describe('authCoreModule', () => {",
+            "  it('binds the facade token', () => {",
+            '    const container = new Container();',
+            '    container.load(authCoreModule);',
+            '    const stop = startAuth(container);',
+            '',
+            '    expect(container.get(AuthFacade.$)).toBeDefined();',
+            '',
+            '    stop();',
+            '  });',
+            '});',
+            '',
+          ].join('\n'),
+        );
+
+        expect(ws.testOutput(`${PREFIX}/auth-core`)).toBe('');
+      });
+    });
+
     describe('cross-domain isolation (published-language)', () => {
       it('records a per-domain constraint for every generated domain', () => {
         const config = ws.readEslintConfig();

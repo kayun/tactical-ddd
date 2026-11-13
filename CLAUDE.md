@@ -75,13 +75,17 @@ Every business domain (e.g., `auth`, `payments`, `beneficiaries`) is bounded and
   - _Tags_: `scope:domain`, `type:contracts`
   - _Dependencies_: Can import from `libs/shared/contracts`.
 - **`libs/[domain-name]/core`**
-  - _Purpose_: Pure business logic (Entities, Value Objects, Use Cases, Repositories/Ports interfaces), business-state machines behind the facade, and the domain's `ContainerModule` (a declaration of bindings; it never instantiates a `Container`). Framework-agnostic.
+  - _Purpose_: Pure business logic (Entities, Value Objects, Use Cases, Repositories/Ports interfaces), business-state machines behind the facade, and the domain's inversify bindings: `src/lib/[domain-name]-core.module.ts` with `<name>CoreModule` (a `ContainerModule`; it never instantiates a `Container`) and `start<Name>(container)` returning its disposer. The barrel exports exactly those two (TD-0017). Classes are `@injectable()`, parameters `@inject(Token.$)`. Framework-agnostic.
   - _Tags_: `scope:domain`, `type:core`
   - _Dependencies_: Can import from `libs/shared/*` and `libs/[domain-name]/contracts`.
-- **`libs/[domain-name]/features`** _(Generated only when `--preset` flag is specified)_
-  - _Purpose_: Framework Bindings (providers/contexts, hooks over the facade), screen flows and UI state (wizard steps, submit/retry — XState/Zustand allowed, business rules not), optionally its own `ContainerModule` (machine factories, view-model services). Like `core`, it never instantiates a `Container`: the composition root is the application (`apps/*`), where the one `Container` loads every domain's modules.
+- **`libs/[domain-name]/ui`** _(Generated when `ui` is among `--layers`; `--preset` selects the framework)_
+  - _Purpose_: Presentational components and hooks — no business logic, no I/O.
+  - _Tags_: `scope:domain`, `type:ui`
+  - _Dependencies_: Can import from `libs/shared/*` and `libs/[domain-name]/contracts`.
+- **`libs/[domain-name]/features`** _(Generated when `features` is among `--layers`; `--preset` selects the framework — `react`, `react-native` or `vue` — and `none` writes no features scaffolding)_
+  - _Purpose_: Framework bindings over the facade — the generated `use<Name>Facade()` hook/composable built on `useInjection` from `@tactical-ddd/react`/`@tactical-ddd/vue` — screen flows and UI state (wizard steps, submit/retry — XState/Zustand allowed, business rules not), and `<name>FeaturesModule` (`src/lib/[domain-name]-features.module.ts`), which binds only screen-flow factories over facade tokens, never anything from `core`. Like `core`, it never instantiates a `Container`: the composition root is the application (`apps/<app>/src/composition-root.ts`, written by the `composition-root` generator), where `initAppContainer()` creates the one `Container`, loads every domain's modules, calls the start hooks and returns `{ container, dispose }`.
   - _Tags_: `scope:domain`, `type:features`
-  - _Dependencies_: Can import from `libs/shared/*`, `libs/[domain-name]/contracts`, and `libs/[domain-name]/core`.
+  - _Dependencies_: Can import from `libs/shared/*`, `libs/[domain-name]/contracts`, and other domains' `contracts`. It never imports its own `core`: the domain is reached through `<Name>Facade.$`, and `<name>CoreModule` is loaded by the composition root only (TD-0017). The lint boundary still permits the `core` import until a record tightens it.
 
 ### 7.3 Enforcement Rules for Generators
 

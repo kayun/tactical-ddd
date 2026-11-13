@@ -1,4 +1,5 @@
 import {
+  addDependenciesToPackageJson,
   formatFiles,
   generateFiles,
   OverwriteStrategy,
@@ -14,6 +15,13 @@ import { LibraryScope, LibraryType, ModuleFormat } from '../../types';
 import { resolveLibraryModuleFormat } from '../../utils/resolve-module-format';
 import { libraryExists } from '../../utils/library-exist';
 import { info } from '../../utils/logger';
+import { declareDependencies } from '../../utils/declare-dependencies';
+import { applyExportsAwareResolution } from '../../utils/decorator-compiler-options';
+import {
+  INVERSIFY_PACKAGE,
+  inversifyRuntimeDependencies,
+  inversifyVersion,
+} from '../../utils/inversify-runtime';
 
 export async function sharedKernelGenerator(
   tree: Tree,
@@ -60,6 +68,17 @@ export async function sharedKernelGenerator(
       { esm: type === ModuleFormat.EsModule, prefix: options.prefix ?? '' },
       { overwriteStrategy: OverwriteStrategy.Overwrite },
     );
+
+    // The port tokens are typed with `ServiceIdentifier` — a type-only import
+    // of the container, which `@nx/dependency-checks` counts all the same
+    // (TD-0001, TD-0017).
+    declareDependencies(tree, contractsRoot, {
+      [INVERSIFY_PACKAGE]: inversifyVersion(tree),
+    });
+    // Type-only or not, the import has to resolve: the classic `node`
+    // resolution an integrated workspace inherits cannot find the container's
+    // `exports`-only manifest (TS2307).
+    applyExportsAwareResolution(tree, contractsRoot);
   } else {
     info(`Contracts library already exists at ${contractsRoot}`);
   }
@@ -124,6 +143,14 @@ export async function sharedKernelGenerator(
     );
   } else {
     info(`Infrastructure library already exists at ${infrastructureRoot}`);
+  }
+
+  // The workspace needs the container the tokens are typed for — on the same
+  // terms as the domain generator: only when it manages no version yet, so a
+  // pinned range is never bumped.
+  const container = inversifyRuntimeDependencies(tree);
+  if (Object.keys(container).length > 0) {
+    tasks.push(addDependenciesToPackageJson(tree, container, {}));
   }
 
   await formatFiles(tree);

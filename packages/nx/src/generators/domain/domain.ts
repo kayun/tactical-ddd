@@ -6,7 +6,6 @@ import {
   names,
   NX_VERSION,
   OverwriteStrategy,
-  readJson,
   runTasksInSerial,
   type GeneratorCallback,
   type Tree,
@@ -33,6 +32,23 @@ import {
   coreRuntimeDependencies,
   coreVersion,
 } from '../../utils/core-runtime';
+import {
+  INVERSIFY_PACKAGE,
+  inversifyRuntimeDependencies,
+  inversifyVersion,
+} from '../../utils/inversify-runtime';
+import {
+  bindingsPackage,
+  bindingsRuntimeDependencies,
+  bindingsVersion,
+} from '../../utils/bindings-runtime';
+import {
+  applyDecoratorCompilerOptions,
+  applyExportsAwareResolution,
+} from '../../utils/decorator-compiler-options';
+import { applyContainerJestTransform } from '../../utils/jest-container-transform';
+import { declareDependencies } from '../../utils/declare-dependencies';
+import { workspacePackageRange } from '../../utils/workspace-package-range';
 
 /** Conventional location of the shared kernel's contracts library. */
 const SHARED_CONTRACTS_ROOT = 'libs/shared/contracts';
@@ -56,7 +72,9 @@ export async function domainGenerator(
   const uiRoot = `${options.directory}/ui`;
   const featuresRoot = `${options.directory}/features`;
   const domainTag = `domain:${options.name}`;
+  const domainNames = names(options.name);
   const facadeDomainInterfaceVariants = names(`${options.name}Facade`);
+  const contractsPackage = layerName(options, 'contracts');
 
   // Install callbacks from the delegated library generators — returned to Nx so
   // the packages backing the inferred plugins (`@nx/eslint`, `@nx/jest`) the
@@ -97,8 +115,17 @@ export async function domainGenerator(
 
     // The facade type is declared through `Facade` from the runtime kernel, so
     // the contracts library depends on it — a type-only import, but
-    // `@nx/dependency-checks` counts it all the same.
-    declareCoreDependency(tree, contractsRoot);
+    // `@nx/dependency-checks` counts it all the same. The same holds for the
+    // `ServiceIdentifier` cast on the token (TD-0017). Both at the version the
+    // workspace already uses, when it has one.
+    declareDependencies(tree, contractsRoot, {
+      [CORE_PACKAGE]: coreVersion(tree),
+      [INVERSIFY_PACKAGE]: inversifyVersion(tree),
+    });
+    // Type-only or not, the import has to resolve: the classic `node`
+    // resolution an integrated workspace inherits cannot find the container's
+    // `exports`-only manifest (TS2307).
+    applyExportsAwareResolution(tree, contractsRoot);
   }
 
   if (!libraryExists(tree, coreRoot) && options.layers.includes('core')) {
@@ -115,7 +142,6 @@ export async function domainGenerator(
     );
 
     const type = resolveLibraryModuleFormat(tree, coreRoot);
-    const contractsPackage = layerName(options, 'contracts');
 
     tree.delete(`${coreRoot}/src/lib/${options.name}-core.ts`);
     tree.delete(`${coreRoot}/src/lib/${options.name}-core.spec.ts`);
@@ -125,13 +151,17 @@ export async function domainGenerator(
     // application, infrastructure — each kept in git via a `.gitkeep`) and lock
     // down imports between them: domain ⊀ application/infrastructure, and
     // application ⊀ infrastructure (the implementation is wired via DI at the
-    // composition root, not imported across layers).
+    // composition root, not imported across layers). The container module and
+    // the start hook (TD-0017) sit next to the layer folders, outside both
+    // overrides: it is the one file allowed to name a port and its adapter.
     generateFiles(
       tree,
       resolve(__dirname, 'files/core'),
       coreRoot,
       {
         name: options.name,
+        className: domainNames.className,
+        propertyName: domainNames.propertyName,
         interfaceName: facadeDomainInterfaceVariants.className,
         // Full package name of this domain's contracts library, so the facade's
         // import resolves with or without an organization prefix.
@@ -143,22 +173,21 @@ export async function domainGenerator(
 
     // The generated facade imports the domain's contracts package, so declare it
     // as a dependency — otherwise `@nx/dependency-checks` flags the core library
-    // for using a package missing from its `package.json`.
-    if (tree.exists(`${contractsRoot}/package.json`)) {
-      const contractsVersion =
-        readJson(tree, `${contractsRoot}/package.json`).version ?? '*';
-      updateJson(tree, `${coreRoot}/package.json`, (pkg) => {
-        pkg.dependencies = {
-          ...pkg.dependencies,
-          [contractsPackage]: contractsVersion,
-        };
-        return pkg;
-      });
-    }
-
+    // for using a package missing from its `package.json`. A sibling library is
+    // linked, not published, so it is declared through the workspace protocol.
     // The facade implementation types its methods with `Command`, so the core
-    // library declares the kernel too.
-    declareCoreDependency(tree, coreRoot);
+    // library declares the kernel too; the module and the `@injectable()`
+    // facade import the container.
+    declareDependencies(tree, coreRoot, {
+      [contractsPackage]: workspacePackageRange(tree),
+      [CORE_PACKAGE]: coreVersion(tree),
+      [INVERSIFY_PACKAGE]: inversifyVersion(tree),
+    });
+    applyDecoratorCompilerOptions(tree, coreRoot);
+    const installTransform = applyContainerJestTransform(tree, coreRoot);
+    if (installTransform) {
+      tasks.push(installTransform);
+    }
 
     applyCleanArchitectureBoundaries(tree, coreRoot, options.prefix);
   }
@@ -184,6 +213,19 @@ export async function domainGenerator(
         tags: `${LibraryScope.Domain},${domainTag},${LibraryType.Features}`,
       }),
     );
+
+    const installTransform = scaffoldFeatures(tree, options, {
+      root: featuresRoot,
+      name: layerName(options, 'features'),
+      contractsPackage,
+      contractsRoot,
+      interfaceName: facadeDomainInterfaceVariants.className,
+      className: domainNames.className,
+      propertyName: domainNames.propertyName,
+    });
+    if (installTransform) {
+      tasks.push(installTransform);
+    }
   }
 
   // A framework layer (ui/features) needs its runtime present. For the React
@@ -206,6 +248,35 @@ export async function domainGenerator(
 
     if (Object.keys(kernel).length > 0) {
       tasks.push(addDependenciesToPackageJson(tree, kernel, {}));
+    }
+  }
+
+  // The token cast, the `@injectable()` facade, the core module and the
+  // features module are all written against the container (TD-0017). Same
+  // terms as the kernel: added only when the workspace manages no version yet,
+  // so a pinned range is never bumped (a range below the supported major is
+  // reported, not rewritten).
+  if (
+    options.layers.includes('contracts') ||
+    options.layers.includes('core') ||
+    (options.layers.includes('features') && featuresTemplateGroup(options))
+  ) {
+    const container = inversifyRuntimeDependencies(tree);
+
+    if (Object.keys(container).length > 0) {
+      tasks.push(addDependenciesToPackageJson(tree, container, {}));
+    }
+  }
+
+  // The generated `use<Name>Facade` hook/composable is built on the bindings
+  // package of the preset, so the workspace needs it — at the plugin's own
+  // version (the packages release in lockstep) and only when absent, so a pin
+  // `init` or the user already wrote is never bumped.
+  if (options.layers.includes('features')) {
+    const bindings = bindingsRuntimeDependencies(tree, options.preset);
+
+    if (Object.keys(bindings).length > 0) {
+      tasks.push(addDependenciesToPackageJson(tree, bindings, {}));
     }
   }
 
@@ -249,22 +320,96 @@ export async function domainGenerator(
 }
 
 /**
- * Declares the runtime kernel in a generated library's `package.json`, at the
- * version the workspace already uses when there is one. Without it
- * `@nx/dependency-checks` fails the library for importing a package its manifest
- * does not list — type-only imports included.
+ * The template group the `features` layer of a preset is scaffolded from: the
+ * React hooks serve the web and React Native alike, Vue gets composables, and
+ * the framework-agnostic preset gets no features scaffolding at all — there is
+ * no bindings package to build a `use<Name>Facade` on.
  */
-function declareCoreDependency(tree: Tree, root: string): void {
-  if (!tree.exists(`${root}/package.json`)) {
-    return;
+function featuresTemplateGroup(
+  options: DomainGeneratorSchema,
+): 'react' | 'vue' | undefined {
+  switch (options.preset) {
+    case 'react':
+    case 'react-native':
+      return 'react';
+    case 'vue':
+      return 'vue';
+    default:
+      return undefined;
+  }
+}
+
+/**
+ * Writes the features module and the `use<Name>Facade` hook/composable
+ * (TD-0017) over the library the framework generator produced, replacing its
+ * sample component and barrel, and declares what the templates import. Returns
+ * the install callback of the jest transform's own dependency, when it added
+ * one.
+ */
+function scaffoldFeatures(
+  tree: Tree,
+  options: DomainGeneratorSchema,
+  layer: {
+    root: string;
+    name: string;
+    contractsPackage: string;
+    contractsRoot: string;
+    interfaceName: string;
+    className: string;
+    propertyName: string;
+  },
+): GeneratorCallback | undefined {
+  const group = featuresTemplateGroup(options);
+
+  if (group === undefined) {
+    return undefined;
   }
 
-  const version = coreVersion(tree);
+  // The framework generators write a sample component (and its spec) named
+  // after the project and export it from the barrel. The barrel is replaced
+  // below, so the sample would be dead code — and its spec would still import
+  // it — hence both go.
+  const sample = names(`${options.name}-features`).fileName;
+  for (const extension of [
+    '.tsx',
+    '.spec.tsx',
+    '.module.css',
+    '.vue',
+    '.spec.ts',
+  ]) {
+    tree.delete(`${layer.root}/src/lib/${sample}${extension}`);
+  }
 
-  updateJson(tree, `${root}/package.json`, (pkg) => {
-    pkg.dependencies = { ...pkg.dependencies, [CORE_PACKAGE]: version };
-    return pkg;
+  const type = resolveLibraryModuleFormat(tree, layer.root);
+
+  generateFiles(
+    tree,
+    resolve(__dirname, 'files/features', group),
+    layer.root,
+    {
+      name: options.name,
+      className: layer.className,
+      propertyName: layer.propertyName,
+      interfaceName: layer.interfaceName,
+      contractsPackage: layer.contractsPackage,
+      esm: type === ModuleFormat.EsModule,
+    },
+    { overwriteStrategy: OverwriteStrategy.Overwrite },
+  );
+
+  // The module imports the container, the hook imports the bindings package
+  // and the contracts package — `@nx/dependency-checks` wants all three
+  // declared: the external ones at the version the workspace already uses,
+  // the sibling library through the workspace protocol.
+  const bindings = bindingsPackage(options.preset);
+
+  declareDependencies(tree, layer.root, {
+    [layer.contractsPackage]: workspacePackageRange(tree),
+    [INVERSIFY_PACKAGE]: inversifyVersion(tree),
+    ...(bindings ? { [bindings]: bindingsVersion(tree, bindings) } : {}),
   });
+  applyDecoratorCompilerOptions(tree, layer.root);
+  return applyContainerJestTransform(tree, layer.root);
 }
 
 /** Composes a layer library name, applying the optional organization prefix. */

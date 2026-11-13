@@ -95,7 +95,10 @@ Global building blocks reused everywhere. **No business logic.**
 ## 5. Domain layers (`libs/<domain>/*`)
 
 ### `<domain>/contracts` — the domain's public boundary
-- The domain's **facade interface** (`<Name>Facade`) and its DI token.
+- The domain's **facade interface** (`<Name>Facade`) and its DI token:
+  `{ $: Symbol.for('<Name>Facade') as ServiceIdentifier<<Name>Facade> }`. The
+  cast comes from a **type-only** import of `inversify` — the one thing a
+  contracts library may import from the container package.
 - Domain events, DTOs, and the public types other domains are allowed to consume.
 - **Types only**, plus DI tokens and string `enum`s (statuses, kinds — closed sets of published values). No behaviour. May import `shared/contracts`. Nothing may reach past this into `core`.
 
@@ -115,12 +118,24 @@ core/src/lib/
   at the composition root, not imported across layers. (Enforced by lint.)
 - Define **ports** (repository/gateway interfaces) in `domain`/`application`; put
   their concrete adapters in `infrastructure`.
-- `core` exports a **`ContainerModule`** — the domain's bindings (facade, use
-  cases, adapters to ports) as a deferred declaration the application loads. It
-  never instantiates a `Container` (no `new Container()`, `load`, or `get`
-  outside tests): bindings of one domain resolve against other domains'
-  facades, so only one `Container`, at the application's composition root, can
-  hold them all.
+- **Dependency injection is inversify.** Classes carry `@injectable()`; every
+  constructor parameter carries `@inject(Token.$)`, including class-typed ones;
+  every binding is `.inSingletonScope()` unless a comment says why not.
+- `core/src/lib/<name>-core.module.ts` holds **`<name>CoreModule`** — the
+  domain's bindings (ports → adapters, use cases to themselves, `<Name>Facade.$`
+  → `Core<Name>Facade`) as a deferred declaration the application loads — and
+  **`start<Name>(container)`**, which attaches policies, starts long-lived
+  actors and returns the function that undoes it. **The `core` barrel exports
+  those two things and nothing else**: `Core<Name>Facade`, use cases, ports and
+  adapters stay inside the library.
+- A module **never binds another domain's token**: it `@inject`s
+  `OtherFacade.$` from that domain's `contracts` and the composition root
+  satisfies it. A config port the application must implement is declared in
+  this domain's `contracts`.
+- `core` never instantiates a `Container` (no `new Container()`, `load` or
+  `get` outside the start hook and tests): bindings of one domain resolve
+  against other domains' facades, so only one `Container`, at the
+  application's composition root, can hold them all.
 - A machine that models **business state** (a session, the stages of a sync run)
   lives in `core/src/lib/application`, its actor held by an application service
   and published through the facade as watches and commands.
@@ -135,17 +150,28 @@ core/src/lib/
   a business rule inside one is a leaked rule — the domain returns an outcome,
   the flow branches on it.
 - **features never instantiates a `Container` either** — same rule as `core`.
-  It may export its own `ContainerModule` (machine factories, view-model
-  services); the application's composition root loads it next to the domain's
-  `core` module. Components reach the one container through the provider the
-  application mounted (`useContainer`, `useInjection`).
-- May import `shared/*`, own `contracts`, own `core`, and other domains' `contracts`.
+  It exports **`<name>FeaturesModule`** (`src/lib/<name>-features.module.ts`),
+  which binds only screen-flow factories resolved through facade tokens — never
+  anything from `core` — and **`use<Name>Facade()`**, a hook (React) or
+  composable (Vue) that resolves `<Name>Facade.$` through the bridge
+  (`useInjection` from `@tactical-ddd/react` or `@tactical-ddd/vue`). Screens
+  call it and hand the facade to `useWatch`.
+- May import `shared/*`, own `contracts`, and other domains' `contracts` — never
+  own `core`: the domain is reached through `<Name>Facade.$`, and
+  `<name>CoreModule` is loaded by the composition root only. (The lint boundary
+  still permits the `core` import until a record tightens it.)
 
 ### The composition root is the application
-One `Container` per application, in `apps/<app>/`: it loads every domain's `core`
-module (and `features` module, if any), binds the shared infrastructure, starts
-application-wide event handlers (`start*()` exported by the domain), and disposes
-all of it on teardown. Libraries declare bindings in `ContainerModule`s; only the
+Exactly one `Container` per application, created by `initAppContainer()` in
+`apps/<app>/src/composition-root.ts` (written by
+`nx g @tactical-ddd/nx:composition-root <app>`): it binds the shared
+infrastructure adapters and the config ports, loads every domain's `core` and
+`features` modules, calls each `start<Name>(container)` and returns
+`{ container, dispose }` — `dispose` runs the disposers in reverse. **It is the
+only file in the workspace that imports a `core` module or an infrastructure
+adapter.** A React app mounts `<DIProvider container={container}>` from
+`@tactical-ddd/react`; a Vue app installs `app.use(diPlugin, { container })` from
+`@tactical-ddd/vue`. Libraries declare bindings in `ContainerModule`s; only the
 application instantiates the `Container` that resolves them.
 
 ---
@@ -157,15 +183,22 @@ language). Never import another domain's `core`/`ui`/`features`/`infrastructure`
 
 To use another domain:
 1. Import its facade interface + token from `<%= prefix ? prefix + '/' : '' %><other>-contracts`.
-2. Receive the implementation via **DI** at the composition root — do not `new` it
-   or import its `core`.
+2. Receive the implementation via **DI** — `@inject(PaymentsFacade.$)` in a
+   `core` class, `useInjection(PaymentsFacade.$)` in a feature — and leave the
+   binding to the composition root. Do not `new` it or import its `core`.
 
 ```ts
 // ✅ allowed — depend on the abstraction
 import { PaymentsFacade } from '<%= prefix ? prefix + '/' : '' %>payments-contracts';
 
-// ❌ forbidden — importing another domain's implementation (fails nx lint)
-import { CorePaymentsFacade } from '<%= prefix ? prefix + '/' : '' %>payments-core';
+@injectable()
+export class CheckoutUseCase {
+  constructor(@inject(PaymentsFacade.$) private readonly payments: PaymentsFacade) {}
+}
+
+// ❌ forbidden — importing another domain's implementation (fails nx lint);
+// only apps/<app>/src/composition-root.ts loads a core module
+import { paymentsCoreModule } from '<%= prefix ? prefix + '/' : '' %>payments-core';
 ```
 
 For decoupled notifications, prefer **domain events** declared in `contracts` over
@@ -190,8 +223,9 @@ direct calls.
 | A presentational component / hook | `<domain>/ui` | No business logic. |
 | A screen flow (wizard steps, submit/retry), a provider, a hook over the facade | `<domain>/features` | Talks to domains through facades only; no business rule inside. |
 | A business-state machine (session, sync run) | `<domain>/core` → `src/lib/application` | Published through the facade as watches + commands. |
-| A domain's DI bindings | `<domain>/core` (a `ContainerModule`) | `features` may add its own module; neither instantiates a `Container`. |
-| The `Container` / composition root | `apps/<app>/` | Loads every module, starts handlers, owns disposal. |
+| A domain's DI bindings | `<domain>/core` → `src/lib/<name>-core.module.ts` | `<name>CoreModule` + `start<Name>`; `features` has `<name>FeaturesModule` for screen flows; neither instantiates a `Container`. |
+| A hook/composable over the facade | `<domain>/features` | `use<Name>Facade()` over `useInjection(<Name>Facade.$)`. |
+| The `Container` / composition root | `apps/<app>/src/composition-root.ts` | `initAppContainer()` loads every module, calls the start hooks, owns disposal. Generated by `composition-root`. |
 | Something used by two domains | `shared/*` **or** each domain's `contracts` | If it's business language, prefer contracts + events; if it's generic infra, shared. |
 
 If a piece doesn't fit any cell, the modeling is off — reconsider the boundary
@@ -210,6 +244,9 @@ nx g @tactical-ddd/nx:domain <name> --directory=libs/<name>
 
 # (Re)scaffold the Shared Kernel
 nx g @tactical-ddd/nx:shared-kernel
+
+# The application's composition root (one Container, every domain module loaded)
+nx g @tactical-ddd/nx:composition-root <app> --preset=react
 ```
 
 Add files *within* the generated layers by hand, following [§7](#7-where-do-i-put-).
@@ -223,6 +260,11 @@ Add files *within* the generated layers by hand, following [§7](#7-where-do-i-p
   paths into another library.
 - **Facade naming.** Interface `<Name>Facade` in `contracts`; implementation
   `Core<Name>Facade` in `core/src/lib/application`.
+- **Module naming.** `<name>CoreModule` + `start<Name>` in
+  `core/src/lib/<name>-core.module.ts`; `<name>FeaturesModule` in
+  `features/src/lib/<name>-features.module.ts`; `use<Name>Facade` next to it.
+- **Decorators.** `core` compiles with `experimentalDecorators` and
+  `emitDecoratorMetadata` (set by the generator); no `reflect-metadata` import.
 - **Module format.** Match the workspace's module system in barrel re-exports
   (ESM workspaces use explicit `.js` import extensions; the generators already do
   this — keep it consistent).

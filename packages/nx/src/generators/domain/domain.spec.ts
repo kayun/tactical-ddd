@@ -4,7 +4,10 @@ import {
   readJson,
   readProjectConfiguration,
   updateJson,
+  writeJson,
 } from '@nx/devkit';
+
+import { ensureTypescript } from '@nx/js/internal';
 
 import { domainGenerator } from './domain';
 import { DomainGeneratorSchema } from './schema';
@@ -43,6 +46,17 @@ const mockVueLibraryGenerator = jest.fn(
 jest.mock('@nx/vue', () => ({
   __esModule: true,
   libraryGenerator: mockVueLibraryGenerator,
+}));
+
+// And for the `react` (web) preset: the runtime policy is unit-tested against
+// `reactRuntimeDependencies` (react-runtime.spec.ts) and the real generator by
+// the e2e suite; here the stub lets the features scaffolding be asserted.
+const mockReactLibraryGenerator = jest.fn(
+  async (): Promise<() => void> => () => undefined,
+);
+jest.mock('@nx/react', () => ({
+  __esModule: true,
+  libraryGenerator: mockReactLibraryGenerator,
 }));
 
 const ESLINT_CONFIG = 'eslint.config.mjs';
@@ -225,8 +239,24 @@ describe('domain generator', () => {
       // A type alias, not an interface: `Facade` composes the declared groups,
       // and an interface body would be a place to add a fourth, ungrouped method.
       expect(iface).toContain(`export type ${FACADE} = Facade<{`);
-      // The paired const carries a Symbol DI token for the type.
-      expect(iface).toContain(`Symbol.for('${FACADE}')`);
+      // The paired const carries a Symbol DI token for the type, typed so a
+      // resolution site needs no generic (TD-0017).
+      expect(iface).toContain(
+        `Symbol.for('${FACADE}') as ServiceIdentifier<${FACADE}>`,
+      );
+      expect(iface).toContain(
+        `import type { ServiceIdentifier } from 'inversify'`,
+      );
+    });
+
+    it('declares the container as a dependency of the contracts library', async () => {
+      // A type-only import, but `@nx/dependency-checks` counts it.
+      await domainGenerator(tree, baseOptions);
+
+      const dependencies =
+        readJson(tree, 'libs/orders/contracts/package.json').dependencies ?? {};
+
+      expect(dependencies).toHaveProperty('inversify');
     });
 
     it('declares one method of each kind, in its own group', async () => {
@@ -395,12 +425,333 @@ describe('domain generator', () => {
       expect(dependencies).toHaveProperty('@my-org/orders-contracts');
     });
 
-    it('barrel-exports the facade implementation from the core library', async () => {
+    it('marks the facade implementation injectable', async () => {
+      await domainGenerator(tree, baseOptions);
+
+      const facade =
+        tree.read(
+          'libs/orders/core/src/lib/application/orders.facade.ts',
+          'utf-8',
+        ) ?? '';
+
+      expect(facade).toContain(`import { injectable } from 'inversify'`);
+      expect(facade).toMatch(/@injectable\(\)\s*export class CoreOrdersFacade/);
+    });
+  });
+
+  describe('container module (TD-0017)', () => {
+    it('generates the core module binding the facade token in singleton scope', async () => {
+      await domainGenerator(tree, { ...baseOptions, prefix: '@my-org' });
+
+      const module =
+        tree.read('libs/orders/core/src/lib/orders-core.module.ts', 'utf-8') ??
+        '';
+
+      expect(module).toContain(
+        'export const ordersCoreModule = new ContainerModule(',
+      );
+      expect(module).toContain('(options: ContainerModuleLoadOptions)');
+      expect(module).toContain(
+        'options.bind(OrdersFacade.$).to(CoreOrdersFacade).inSingletonScope()',
+      );
+      expect(module).toContain(`from '@my-org/orders-contracts'`);
+      expect(module).toContain(`from './application/orders.facade`);
+    });
+
+    it('generates a start hook that returns its disposer', async () => {
+      await domainGenerator(tree, baseOptions);
+
+      const module =
+        tree.read('libs/orders/core/src/lib/orders-core.module.ts', 'utf-8') ??
+        '';
+
+      expect(module).toContain(
+        'export const startOrders = (container: Container): (() => void) =>',
+      );
+      expect(module).toContain('container.get(OrdersFacade.$)');
+    });
+
+    it('barrel-exports the module and the hook, never the facade class', async () => {
       await domainGenerator(tree, baseOptions);
 
       const barrel = tree.read('libs/orders/core/src/index.ts', 'utf-8') ?? '';
 
-      expect(barrel).toContain('orders.facade');
+      expect(barrel).toContain('orders-core.module');
+      expect(barrel).not.toContain('orders.facade');
+    });
+
+    it('declares the container as a dependency of the core library', async () => {
+      await domainGenerator(tree, baseOptions);
+
+      const dependencies =
+        readJson(tree, 'libs/orders/core/package.json').dependencies ?? {};
+
+      expect(dependencies).toHaveProperty('inversify');
+    });
+
+    it('turns on decorator support in the core lib and spec tsconfigs', async () => {
+      await domainGenerator(tree, baseOptions);
+
+      for (const file of ['tsconfig.lib.json', 'tsconfig.spec.json']) {
+        const { compilerOptions } = readJson(tree, `libs/orders/core/${file}`);
+
+        expect(compilerOptions.experimentalDecorators).toBe(true);
+        expect(compilerOptions.emitDecoratorMetadata).toBe(true);
+      }
+    });
+
+    it('inherits the target from the base config rather than pinning one', async () => {
+      // The raise-below-es2022 rule itself is covered by
+      // decorator-compiler-options.spec.ts; here the generated lib config must
+      // simply not have gained a target of its own.
+      await domainGenerator(tree, baseOptions);
+
+      expect(
+        readJson(tree, 'libs/orders/core/tsconfig.lib.json').compilerOptions,
+      ).not.toHaveProperty('target');
+    });
+
+    it('turns on decorator support in the swc configs when the library builds with swc', async () => {
+      await domainGenerator(tree, { ...baseOptions, bundler: 'swc' });
+
+      expect(tree.exists('libs/orders/core/.swcrc')).toBe(true);
+
+      const { jsc } = readJson(tree, 'libs/orders/core/.swcrc');
+
+      expect(jsc.parser.decorators).toBe(true);
+      expect(jsc.transform.legacyDecorator).toBe(true);
+      expect(jsc.transform.decoratorMetadata).toBe(true);
+    });
+
+    it('adds the container to the workspace when it manages no version yet', async () => {
+      await domainGenerator(tree, baseOptions);
+
+      const dependencies = readJson(tree, 'package.json').dependencies ?? {};
+
+      expect(dependencies.inversify).toBe('^8.0.0');
+    });
+
+    it('leaves an existing container version untouched, and follows it in the libraries', async () => {
+      updateJson(tree, 'package.json', (pkg) => {
+        pkg.dependencies = { ...pkg.dependencies, inversify: '8.1.0' };
+        return pkg;
+      });
+
+      await domainGenerator(tree, baseOptions);
+
+      expect(readJson(tree, 'package.json').dependencies.inversify).toBe(
+        '8.1.0',
+      );
+      expect(
+        readJson(tree, 'libs/orders/core/package.json').dependencies.inversify,
+      ).toBe('8.1.0');
+    });
+
+    it('lets jest compile the container through the workspace preset, once', async () => {
+      await domainGenerator(tree, baseOptions);
+
+      // `@nx/jest` wrote the preset with the first jest library; the pattern
+      // lives there, so every library on the preset inherits it and the
+      // library's own config stays as `@nx/jest` wrote it.
+      expect(tree.read('jest.preset.js', 'utf-8')).toContain(
+        "transformIgnorePatterns: ['node_modules/(?!(inversify|@inversifyjs)/)']",
+      );
+      expect(tree.read('libs/orders/core/jest.config.cts', 'utf-8')).toContain(
+        "preset: '../../../jest.preset.js'",
+      );
+      expect(
+        tree.read('libs/orders/core/jest.config.cts', 'utf-8'),
+      ).not.toContain('transformIgnorePatterns');
+
+      // A second domain finds the preset already naming the container.
+      const once = tree.read('jest.preset.js', 'utf-8');
+      await domainGenerator(tree, {
+        ...baseOptions,
+        name: 'billing',
+        directory: 'libs/billing',
+      });
+
+      expect(tree.read('jest.preset.js', 'utf-8')).toBe(once);
+    });
+
+    it('declares the sibling contracts library through the workspace protocol, not its manifest version', async () => {
+      tree.write('pnpm-lock.yaml', '');
+
+      await domainGenerator(tree, baseOptions);
+
+      expect(
+        readJson(tree, 'libs/orders/core/package.json').dependencies[
+          'orders-contracts'
+        ],
+      ).toBe('workspace:*');
+    });
+
+    it('declares the sibling contracts library as any version under npm, which has no workspace protocol', async () => {
+      tree.write('package-lock.json', '{}');
+
+      await domainGenerator(tree, baseOptions);
+
+      expect(
+        readJson(tree, 'libs/orders/core/package.json').dependencies[
+          'orders-contracts'
+        ],
+      ).toBe('*');
+    });
+
+    describe('the produced tsconfig chain compiles', () => {
+      // TypeScript validates option pairs when a program is created, not when
+      // a config file is parsed: `moduleResolution: bundler` on top of an
+      // inherited `module: commonjs` (TS5095) only surfaces there. Both
+      // workspace shapes the generators meet are run through the same check.
+      // TypeScript itself comes through `@nx/js`, the way the generators
+      // reach it, so the plugin's manifest declares nothing extra. The
+      // contracts library is in the set as well: its type-only
+      // `ServiceIdentifier` import has to resolve too (TS2307 under the
+      // classic resolution — a program diagnostic the e2e build catches; here
+      // the resolution the generator writes for it is asserted).
+      const ts = ensureTypescript();
+      const configDiagnostics = (file: string): string[] => {
+        const relative = (path: string) =>
+          path.startsWith(`${tree.root}/`)
+            ? path.slice(tree.root.length + 1)
+            : path;
+        const host = {
+          useCaseSensitiveFileNames: true,
+          fileExists: (path: string) => tree.exists(relative(path)),
+          readFile: (path: string) =>
+            tree.read(relative(path), 'utf-8') ?? undefined,
+          readDirectory: (): string[] => [],
+        };
+        const absolute = `${tree.root}/${file}`;
+        const read = ts.readConfigFile(absolute, host.readFile);
+        const parsed = ts.parseJsonConfigFileContent(
+          read.config,
+          host,
+          `${tree.root}/${file.slice(0, file.lastIndexOf('/'))}`,
+          undefined,
+          absolute,
+        );
+        const program = ts.createProgram({
+          rootNames: [],
+          options: parsed.options,
+        });
+
+        return [
+          ...(read.error ? [read.error] : []),
+          ...parsed.errors,
+          ...program.getOptionsDiagnostics(),
+        ].map(
+          (d) =>
+            `TS${d.code}: ${ts.flattenDiagnosticMessageText(d.messageText, ' ')}`,
+        );
+      };
+
+      const CONFIGS = [
+        'libs/orders/contracts/tsconfig.lib.json',
+        'libs/orders/core/tsconfig.lib.json',
+        'libs/orders/core/tsconfig.spec.json',
+      ];
+
+      it('in an integrated workspace (tsconfig paths, module: commonjs)', async () => {
+        // The base `create-nx-workspace --no-workspaces` writes: classic `node`
+        // resolution and an ES module kind the library overrides with
+        // `commonjs`.
+        updateJson(tree, 'tsconfig.base.json', (json) => ({
+          ...json,
+          compilerOptions: {
+            ...json.compilerOptions,
+            moduleResolution: 'node',
+            module: 'esnext',
+            target: 'es2015',
+            lib: ['es2020', 'dom'],
+          },
+        }));
+
+        await domainGenerator(tree, baseOptions);
+
+        expect(
+          readJson(tree, 'libs/orders/core/tsconfig.json').compilerOptions
+            .module,
+        ).toBe('commonjs');
+        for (const file of CONFIGS) {
+          expect(configDiagnostics(file)).toEqual([]);
+          expect(readJson(tree, file).compilerOptions.moduleResolution).toBe(
+            'nodenext',
+          );
+        }
+        // Resolution only: the contracts library has no decorated class.
+        expect(
+          readJson(tree, 'libs/orders/contracts/tsconfig.lib.json')
+            .compilerOptions,
+        ).toMatchObject({ module: 'nodenext', moduleResolution: 'nodenext' });
+        expect(
+          readJson(tree, 'libs/orders/contracts/tsconfig.lib.json')
+            .compilerOptions,
+        ).not.toHaveProperty('experimentalDecorators');
+      });
+
+      it('in a TS-solution workspace (package-manager workspaces, nodenext)', async () => {
+        writeJson(tree, 'tsconfig.base.json', {
+          compilerOptions: {
+            composite: true,
+            declarationMap: true,
+            emitDeclarationOnly: true,
+            importHelpers: true,
+            isolatedModules: true,
+            lib: ['es2022'],
+            module: 'nodenext',
+            moduleResolution: 'nodenext',
+            skipLibCheck: true,
+            strict: true,
+            target: 'es2022',
+            customConditions: ['development'],
+          },
+        });
+        writeJson(tree, 'tsconfig.json', {
+          extends: './tsconfig.base.json',
+          files: [],
+          references: [],
+        });
+        updateJson(tree, 'package.json', (pkg) => ({
+          ...pkg,
+          workspaces: ['libs/*/*'],
+        }));
+
+        await domainGenerator(tree, baseOptions);
+
+        expect(
+          readJson(tree, 'libs/orders/core/tsconfig.lib.json').extends,
+        ).toBe('../../../tsconfig.base.json');
+        for (const file of CONFIGS) {
+          expect(configDiagnostics(file)).toEqual([]);
+          // The inherited resolution already reads `exports`: left alone.
+          expect(readJson(tree, file).compilerOptions).not.toHaveProperty(
+            'moduleResolution',
+          );
+        }
+      });
+    });
+
+    it('changes nothing on a second run', async () => {
+      await domainGenerator(tree, baseOptions);
+
+      const files = [
+        'package.json',
+        'libs/orders/contracts/tsconfig.lib.json',
+        'libs/orders/core/package.json',
+        'libs/orders/core/tsconfig.lib.json',
+        'libs/orders/core/tsconfig.spec.json',
+        'libs/orders/core/jest.config.cts',
+        'libs/orders/core/src/index.ts',
+        'libs/orders/core/src/lib/orders-core.module.ts',
+        'libs/orders/contracts/src/lib/interfaces/orders-facade.interface.ts',
+        ESLINT_CONFIG,
+      ];
+      const before = files.map((file) => tree.read(file, 'utf-8'));
+
+      await domainGenerator(tree, baseOptions);
+
+      expect(files.map((file) => tree.read(file, 'utf-8'))).toEqual(before);
     });
   });
 
@@ -524,6 +875,45 @@ describe('domain generator', () => {
       expect(deps).toHaveProperty('react');
       expect(deps).toHaveProperty('react-native');
       expect(deps).not.toHaveProperty('react-dom');
+    });
+
+    it('scaffolds the features module and the facade hook over @tactical-ddd/react', async () => {
+      await domainGenerator(tree, { ...rnOptions, layers: ['features'] });
+
+      const module =
+        tree.read(
+          'libs/orders/features/src/lib/orders-features.module.ts',
+          'utf-8',
+        ) ?? '';
+      const hook =
+        tree.read(
+          'libs/orders/features/src/lib/hooks/use-orders-facade.ts',
+          'utf-8',
+        ) ?? '';
+      const barrel =
+        tree.read('libs/orders/features/src/index.ts', 'utf-8') ?? '';
+
+      expect(module).toContain(
+        'export const ordersFeaturesModule = new ContainerModule(',
+      );
+      expect(hook).toContain(
+        `import { useInjection } from '@tactical-ddd/react'`,
+      );
+      expect(hook).toContain(
+        'export const useOrdersFacade = (): OrdersFacade =>',
+      );
+      expect(hook).toContain('useInjection(OrdersFacade.$)');
+      expect(barrel).toContain('orders-features.module');
+      expect(barrel).toContain('hooks/use-orders-facade');
+    });
+
+    it('adds the React bindings to the workspace when absent, and the container', async () => {
+      await domainGenerator(tree, { ...rnOptions, layers: ['features'] });
+
+      const deps = readJson(tree, 'package.json').dependencies ?? {};
+
+      expect(deps).toHaveProperty('@tactical-ddd/react');
+      expect(deps).toHaveProperty('inversify');
     });
 
     it('defers to a react-native runtime the workspace already manages', async () => {
@@ -654,6 +1044,50 @@ describe('domain generator', () => {
       );
     });
 
+    it('scaffolds the features module and the facade composable over @tactical-ddd/vue', async () => {
+      await domainGenerator(tree, { ...vueOptions, layers: ['features'] });
+
+      const module =
+        tree.read(
+          'libs/orders/features/src/lib/orders-features.module.ts',
+          'utf-8',
+        ) ?? '';
+      const composable =
+        tree.read(
+          'libs/orders/features/src/lib/composables/use-orders-facade.ts',
+          'utf-8',
+        ) ?? '';
+      const barrel =
+        tree.read('libs/orders/features/src/index.ts', 'utf-8') ?? '';
+
+      expect(module).toContain(
+        'export const ordersFeaturesModule = new ContainerModule(',
+      );
+      expect(composable).toContain(
+        `import { useInjection } from '@tactical-ddd/vue'`,
+      );
+      expect(composable).toContain('useInjection(OrdersFacade.$)');
+      expect(barrel).toContain('composables/use-orders-facade');
+      // No React hook under the Vue preset.
+      expect(tree.exists('libs/orders/features/src/lib/hooks')).toBe(false);
+    });
+
+    it('leaves a bindings version the workspace already manages untouched', async () => {
+      updateJson(tree, 'package.json', (json) => {
+        json.dependencies = {
+          ...json.dependencies,
+          '@tactical-ddd/vue': '0.2.0',
+        };
+        return json;
+      });
+
+      await domainGenerator(tree, { ...vueOptions, layers: ['features'] });
+
+      expect(
+        readJson(tree, 'package.json').dependencies['@tactical-ddd/vue'],
+      ).toBe('0.2.0');
+    });
+
     it('leaves the Vue runtime to @nx/vue rather than adding it centrally', async () => {
       await domainGenerator(tree, { ...vueOptions, layers: ['ui'] });
 
@@ -664,8 +1098,116 @@ describe('domain generator', () => {
     });
   });
 
+  describe('react preset', () => {
+    const reactOptions: DomainGeneratorSchema = {
+      ...baseOptions,
+      preset: 'react',
+      layers: ['contracts', 'features'],
+    };
+
+    beforeEach(() => {
+      mockReactLibraryGenerator.mockClear();
+    });
+
+    it('generates features via @nx/react with skipPackageJson and the layer tags', async () => {
+      await domainGenerator(tree, reactOptions);
+
+      expect(mockReactLibraryGenerator).toHaveBeenCalledWith(
+        tree,
+        expect.objectContaining({
+          directory: 'libs/orders/features',
+          addPlugin: true,
+          skipPackageJson: true,
+          tags: expect.stringContaining(LibraryType.Features),
+        }),
+      );
+    });
+
+    it('scaffolds the same features module and hook as React Native', async () => {
+      await domainGenerator(tree, reactOptions);
+
+      expect(
+        tree.exists('libs/orders/features/src/lib/orders-features.module.ts'),
+      ).toBe(true);
+      expect(
+        tree.exists('libs/orders/features/src/lib/hooks/use-orders-facade.ts'),
+      ).toBe(true);
+    });
+
+    it('declares the contracts package, the container and the bindings in the features manifest', async () => {
+      // The stubbed framework generator writes no manifest; have it write the
+      // one the real generator produces in a package-manager-workspaces setup.
+      mockReactLibraryGenerator.mockImplementationOnce(async (t: Tree) => {
+        t.write(
+          'libs/orders/features/package.json',
+          JSON.stringify({ name: 'orders-features', version: '0.0.1' }),
+        );
+        return () => undefined as void;
+      });
+
+      tree.write('pnpm-lock.yaml', '');
+
+      await domainGenerator(tree, reactOptions);
+
+      const dependencies =
+        readJson(tree, 'libs/orders/features/package.json').dependencies ?? {};
+
+      // The sibling library through the workspace protocol; the external
+      // packages at a version.
+      expect(dependencies['orders-contracts']).toBe('workspace:*');
+      expect(dependencies).toHaveProperty('inversify');
+      expect(dependencies).toHaveProperty('@tactical-ddd/react');
+    });
+
+    it('declares the babel preset the container transform names in the workspace', async () => {
+      // The stubbed framework generator writes no jest config; have it write
+      // the babel-jest one `@nx/react` produces. The transform entry the
+      // generator adds for the container names `@babel/preset-env`, which a
+      // React workspace does not declare on its own.
+      mockReactLibraryGenerator.mockImplementationOnce(async (t: Tree) => {
+        t.write(
+          'libs/orders/features/jest.config.ts',
+          [
+            'export default {',
+            "  displayName: 'orders-features',",
+            "  preset: '../../../jest.preset.js',",
+            '  transform: {',
+            "    '^.+\\\\.[tj]sx?$': ['babel-jest', { presets: ['@nx/react/babel'] }],",
+            '  },',
+            '};',
+            '',
+          ].join('\n'),
+        );
+        return () => undefined as void;
+      });
+
+      await domainGenerator(tree, reactOptions);
+
+      expect(
+        tree.read('libs/orders/features/jest.config.ts', 'utf-8'),
+      ).toContain("'@babel/preset-env'");
+      expect(
+        readJson(tree, 'package.json').devDependencies['@babel/preset-env'],
+      ).toBe('^7.23.2');
+    });
+
+    it('writes no features scaffolding under the framework-agnostic preset', async () => {
+      await domainGenerator(tree, {
+        ...baseOptions,
+        preset: 'none',
+        layers: ['features'],
+      });
+
+      expect(
+        tree.exists('libs/orders/features/src/lib/orders-features.module.ts'),
+      ).toBe(false);
+      expect(
+        readJson(tree, 'package.json').dependencies ?? {},
+      ).not.toHaveProperty('@tactical-ddd/react');
+    });
+  });
+
   // The React (web) runtime policy is unit-tested directly against
-  // `reactRuntimeDependencies` (see react-runtime.spec.ts) — that avoids running
-  // the heavy `@nx/react` generator in-memory here — and the end-to-end wiring
-  // (skipPackageJson + the deferral) is covered by the e2e suite.
+  // `reactRuntimeDependencies` (see react-runtime.spec.ts) and the end-to-end
+  // wiring (skipPackageJson + the deferral) is covered by the e2e suite.
 });

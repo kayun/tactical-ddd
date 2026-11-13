@@ -18,8 +18,14 @@ import {
   reactRuntimeDependencies,
 } from '../../utils/react-runtime';
 import { vueRuntimeDependencies } from '../../utils/vue-runtime';
+import {
+  TACTICAL_DDD_REACT,
+  TACTICAL_DDD_VUE,
+  tacticalDddVersion,
+} from '../../utils/bindings-runtime';
 import sharedKernelGenerator from '../shared-kernel/shared-kernel';
 import agentsContextSyncGenerator from '../agents-context-sync/agents-context-sync';
+import { ensureContainerJestPreset } from '../../utils/jest-container-transform';
 
 /**
  * Collection name this plugin publishes its generators under. Used as the key
@@ -44,30 +50,6 @@ const BASE_LIBRARY_GENERATORS = ['@nx/js:library'] as const;
 const REACT_LIBRARY_GENERATORS = ['@nx/react:library'] as const;
 const REACT_NATIVE_LIBRARY_GENERATORS = ['@nx/react-native:library'] as const;
 const VUE_LIBRARY_GENERATORS = ['@nx/vue:library'] as const;
-
-/** The Tactical DDD React runtime bindings package. */
-const TACTICAL_DDD_REACT = '@tactical-ddd/react';
-
-/** The Tactical DDD Vue runtime bindings package. */
-const TACTICAL_DDD_VUE = '@tactical-ddd/vue';
-
-/**
- * Version specifier to install the `@tactical-ddd/*` bindings at. Every runtime
- * package is released in lockstep with this plugin, so we mirror the running
- * plugin's own version. This also makes the e2e suite resolve the
- * locally-published build: all packages are published to the local registry
- * under the same e2e version.
- */
-function tacticalDddVersion(): string {
-  try {
-    // Resolves from the workspace the generator runs in, where the plugin is
-    // installed (real usage and e2e).
-    return require('@tactical-ddd/nx/package.json').version as string;
-  } catch {
-    // Source / unit-test fallback: this package's own manifest.
-    return require('../../../package.json').version as string;
-  }
-}
 
 export async function initGenerator(
   tree: Tree,
@@ -95,6 +77,12 @@ export async function initGenerator(
   // the architecture is enforced at lint time. Skipped (with a warning) when
   // the workspace has no ESLint config — e.g. `linter: none`.
   applyDepConstraints(tree, DEP_CONSTRAINTS);
+
+  // The workspace jest preset exists once the first jest library is generated
+  // (the shared kernel above); it carries the `transformIgnorePatterns` that
+  // lets every library on it compile the container (TD-0017). No-op without
+  // a preset (`unitTestRunner: vitest`/`none`) and on a second run.
+  ensureContainerJestPreset(tree);
 
   // Everything written for AI agents — the architecture guide, the decision
   // records behind it, and the pointer between them — is owned by one generator,

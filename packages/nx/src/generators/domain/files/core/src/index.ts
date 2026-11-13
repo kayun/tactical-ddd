@@ -1,1 +1,1 @@
-export * from './lib/application/<%= name %>.facade<% if (esm) { %>.js<% } %>';
+export * from './lib/<%= name %>-core.module<% if (esm) { %>.js<% } %>';

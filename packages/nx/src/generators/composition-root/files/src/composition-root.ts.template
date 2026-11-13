@@ -1,0 +1,64 @@
+import { Container } from 'inversify';
+<% domains.forEach(function (domain) { -%>
+<% if (domain.corePackage) { -%>
+import { <%= domain.coreModule %>, <%= domain.startHook %> } from '<%= domain.corePackage %>';
+<% } -%>
+<% if (domain.featuresPackage) { -%>
+import { <%= domain.featuresModule %> } from '<%= domain.featuresPackage %>';
+<% } -%>
+<% }) -%>
+
+export type AppContainer = {
+  container: Container;
+  /** Stops what the start hooks started, in reverse order. Safe to call twice. */
+  dispose: () => void;
+};
+
+/**
+ * The composition root (TD-0017): the one place that creates the `Container`,
+ * binds the shared infrastructure, loads every domain's modules and starts
+ * them. Nothing else in the workspace imports a core module or an adapter.
+ */
+export const initAppContainer = (): AppContainer => {
+  const container = new Container();
+
+  // 1. Shared infrastructure adapters and the config ports the domains declare
+  //    in their contracts, each in singleton scope:
+  //    container.bind(HttpClient.$).to(FetchHttpClient).inSingletonScope();
+  //    container.bind(<Domain>ConfigPort.$).toConstantValue(config);
+
+  // 2. Domain modules — core bindings first, then the screen-flow modules.
+<% if (modules.length > 0) { -%>
+  container.load(
+<% modules.forEach(function (module) { -%>
+    <%= module %>,
+<% }) -%>
+  );
+<% } else { -%>
+  // container.load(<domain>CoreModule, <domain>FeaturesModule);
+<% } -%>
+
+  // 3. Start hooks: policies and long-lived actors, undone by `dispose`.
+<% if (startHooks.length > 0) { -%>
+  const disposers: Array<() => void> = [
+<% startHooks.forEach(function (hook) { -%>
+    <%= hook %>(container),
+<% }) -%>
+  ];
+<% } else { -%>
+  const disposers: Array<() => void> = [];
+<% } -%>
+  let disposed = false;
+
+  return {
+    container,
+    dispose: () => {
+      if (disposed) {
+        return;
+      }
+
+      disposed = true;
+      [...disposers].reverse().forEach((dispose) => dispose());
+    },
+  };
+};

@@ -1,6 +1,6 @@
 # TD-0004 — Inside `core`, dependencies point inward
 
-- **Status:** accepted
+- **Status:** accepted; amended 2026-11-13 (what `domain/` may import from outside the library is spelled out: the kernel's building blocks, types from `contracts`, pure helpers from the shared `utils`; the lint rules match a layer at any depth)
 - **Date:** 2026-08-09
 - **Scope:** `<domain>/core/src/lib/{domain,application,infrastructure}`
 
@@ -19,8 +19,11 @@ Without an internal direction, business rules acquire I/O, and the promise that
 `core` is split into three folders with a strict direction — `domain` ←
 `application` ← `infrastructure`:
 
-- **`domain/`** — entities, value objects, domain services. Imports nothing but
-  itself and types from `contracts`.
+- **`domain/`** — entities, value objects, domain services. Inside `core` it
+  imports nothing but itself. From outside the library it imports only what
+  carries no I/O: the building blocks of `@tactical-ddd/core` (`Entity`,
+  `AggregateRoot`, `ValueObject`, `DomainError`), types from `contracts`, and
+  pure helpers from the shared kernel's `utils`.
 - **`application/`** — use cases, the facade implementation, and the **ports**
   (repository and gateway interfaces) those use cases need.
 - **`infrastructure/`** — adapters implementing those ports.
@@ -77,11 +80,18 @@ to call in — and its implementation still belongs to the domain's `application
   `src/lib/domain/**` and `src/lib/application/**`. When an organization prefix
   is configured, absolute patterns (`<prefix>/*/core/infrastructure/*`) close the
   loophole of reaching the same folder through a workspace alias.
-- The rules match sibling-relative paths (`../infrastructure`,
-  `../infrastructure/*`). An import that climbs two levels — `../../application/x`
-  from a nested folder such as `domain/entities/` — is **not** matched, so a deep
-  folder tree inside a layer still needs review. Treat the lint rules as a floor,
-  not a ceiling.
+- The rules match a layer at any depth: the patterns are written as
+  `../**/infrastructure` and `../**/infrastructure/*`, so an import that climbs
+  two or more levels — `../../application/x` from a nested folder such as
+  `domain/entities/` — is reported like a sibling import. What the rules do not
+  see is the next item: treat them as a floor, not a ceiling.
+- What `domain/` may import from outside the library — `@tactical-ddd/core`,
+  types from `contracts`, the shared `utils` — is **not** enforced: the
+  overrides above only block `application/` and `infrastructure/`, and the tag
+  rules of TD-0006 see the `core` library as a whole, not its folders. Using
+  the kernel's building blocks and a pure shared helper in an entity is the
+  intended shape, not a violation; an import that brings I/O into `domain/` is
+  a review item.
 - The domain's container module binds port tokens to adapter classes. It is the
   only file in `core` that names both sides.
 - Because `application` depends on ports rather than adapters, use-case tests
@@ -98,9 +108,10 @@ to call in — and its implementation still belongs to the domain's `application
 
 - `nx lint <domain>-core` reports `no-restricted-imports` with a "Clean
   Architecture violation" message.
-- An import that reaches a layer by climbing two or more levels
-  (`../../infrastructure/...`) — allowed by the rules, forbidden by this record.
-- An entity or value object importing a client library.
+- An entity or value object importing a client library, the shared
+  `infrastructure`, or anything else from outside the library that is not
+  `@tactical-ddd/core`, a type from `contracts` or a pure helper from the shared
+  `utils`.
 - A port interface declared in the `infrastructure/` folder.
 - A class in `infrastructure/` with no platform dependency — no client, no native
   module, no file system — whose every method forwards to a use case.

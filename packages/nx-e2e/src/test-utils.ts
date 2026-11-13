@@ -332,22 +332,38 @@ export function createWorkspaceReader(projectDirectory: string) {
     return readFileSync(file, 'utf-8');
   };
 
-  // Runs `nx lint` for a project and returns its combined output. The daemon is
-  // disabled so the project graph reflects the files we just wrote rather than a
-  // stale snapshot. Returns '' when lint passes (non-zero exit ⇒ captured here).
-  const lintOutput = (project: string): string => {
-    try {
-      execSync(`npx nx lint ${project} --skip-nx-cache`, {
-        cwd: projectDirectory,
-        stdio: 'pipe',
-        env: { ...process.env, NX_DAEMON: 'false' },
-      });
-      return '';
-    } catch (error) {
-      const e = error as { stdout?: Buffer; stderr?: Buffer };
-      return `${e.stdout?.toString() ?? ''}${e.stderr?.toString() ?? ''}`;
-    }
-  };
+  // Builds a runner for one Nx target: `nxOutput('lint')(project)` returns ''
+  // when the target passes and the combined stdout/stderr otherwise (a non-zero
+  // exit is captured here, never thrown). The daemon is disabled so the project
+  // graph reflects the files we just wrote rather than a stale snapshot; `env`
+  // adds what one target needs on top.
+  const nxOutput =
+    (target: string, env: NodeJS.ProcessEnv = {}) =>
+    (project: string): string => {
+      try {
+        execSync(`npx nx ${target} ${project} --skip-nx-cache`, {
+          cwd: projectDirectory,
+          stdio: 'pipe',
+          env: { ...process.env, NX_DAEMON: 'false', ...env },
+        });
+        return '';
+      } catch (error) {
+        const e = error as { stdout?: Buffer; stderr?: Buffer };
+        return `${e.stdout?.toString() ?? ''}${e.stderr?.toString() ?? ''}`;
+      }
+    };
+
+  // `nx lint`: the module-boundary assertions.
+  const lintOutput = nxOutput('lint');
+
+  // `nx build`: proves the generated code compiles under the workspace's real
+  // tsconfig chain (decorators, module resolution).
+  const buildOutput = nxOutput('build');
+
+  // `nx test`: proves jest loads the container (ESM only) for the generated
+  // library under the workspace's real jest config. `CI` keeps jest out of
+  // watch mode.
+  const testOutput = nxOutput('test', { CI: 'true' });
 
   return {
     resolve,
@@ -358,6 +374,8 @@ export function createWorkspaceReader(projectDirectory: string) {
     moduleFormat,
     readEslintConfig,
     lintOutput,
+    buildOutput,
+    testOutput,
   };
 }
 

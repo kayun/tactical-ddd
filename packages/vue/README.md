@@ -22,6 +22,7 @@ The suite is being built out incrementally. Utilities currently available:
 
 - [`useObserved`](#useobserved) — exposes a domain stream to a component as a ref that tracks its latest value.
 - [`useWatch`](#usewatch) — the same for a facade's watch, collapsing "not subscribed yet" into `loading`.
+- [`diPlugin` / `useInjection`](#dependency-injection) — the bridge to the application's inversify container: install it once, resolve a facade by its token.
 
 > More components, composables, and utilities are planned. This document covers what ships today.
 
@@ -123,6 +124,44 @@ Worth knowing:
 - **The loading state is a shared constant.** A fresh object per evaluation would break reference equality for anything memoising on it, so the same `{ status: LoadStatus.Loading }` is returned every time — including after the source changes.
 - **Changing the source returns to loading**, synchronously, because the previous state described data the caller has moved on from.
 - **Use `useObserved` for streams that are not watches** — an XState actor, a notification, anything not carrying a `Loadable`. There `undefined` is meaningful and should stay visible.
+
+## Dependency injection
+
+The architecture keeps exactly one inversify `Container` per application,
+created by `initAppContainer()` in the composition root (TD-0017). The plugin
+provides it to every component and `useInjection` resolves tokens from it:
+
+```ts
+import { createApp } from 'vue';
+import { diPlugin } from '@tactical-ddd/vue';
+import { initAppContainer } from './composition-root';
+
+const app = initAppContainer();
+
+createApp(App).use(diPlugin, { container: app.container }).mount('#root');
+```
+
+```ts
+// libs/orders/features/src/lib/composables/use-orders-facade.ts (generated)
+import { useInjection } from '@tactical-ddd/vue';
+import { OrdersFacade } from '@my-org/orders-contracts';
+
+export const useOrdersFacade = (): OrdersFacade => useInjection(OrdersFacade.$);
+```
+
+- `diPlugin` provides the container under the exported `DI_CONTAINER`
+  injection key (`InjectionKey<Container>`), so an application can also
+  `provide` it by hand.
+- `useInjection(token)` resolves the token in `setup`. The token is a
+  `ServiceIdentifier<T>` from `contracts`, so the result is typed without a
+  type argument.
+- Without the plugin the composable throws a message naming the fix.
+
+`inversify` (v8) is a peer dependency: the bridge imports its types, and the
+container it resolves from is the application's own. Components use the
+generated `use<Name>Facade()` and hand the facade
+to `useWatch`; nothing in `features` creates a `Container` or binds a class from
+`core`.
 
 ## Wiring up providers
 

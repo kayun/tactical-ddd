@@ -67,6 +67,7 @@ export default defineConfig(() => ({
         'react-dom',
         'react/jsx-runtime',
         '@tactical-ddd/core',
+        'inversify',
       ],
     },
   },

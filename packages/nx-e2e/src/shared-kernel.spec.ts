@@ -30,9 +30,11 @@ describe.each(WORKSPACE_TYPES)(
     // `prefix` is a required option, so it is always passed. It only affects the
     // generated package names (e.g. `@e2e-org/shared-contracts`); the libraries
     // still live under `libs/shared/<layer>`, which is what the assertions read.
+    // `--bundler=tsc` gives every layer a build target, so the contracts
+    // library can be compiled under the workspace's real tsconfig chain.
     const runGenerator = () =>
       execSync(
-        `npx nx g @tactical-ddd/nx:shared-kernel --directory=libs/shared --prefix=${PREFIX} --linter=eslint --unitTestRunner=jest --no-interactive`,
+        `npx nx g @tactical-ddd/nx:shared-kernel --directory=libs/shared --prefix=${PREFIX} --linter=eslint --unitTestRunner=jest --bundler=tsc --no-interactive`,
         { cwd: projectDirectory, stdio: 'inherit', env: process.env },
       );
 
@@ -158,6 +160,14 @@ describe.each(WORKSPACE_TYPES)(
           ).toBe('');
         },
       );
+    });
+
+    it('builds the contracts library, whose port tokens are typed with the container', () => {
+      // The type-only `ServiceIdentifier` import has to resolve: inversify
+      // publishes an `exports` map only, which the classic `node` resolution
+      // of an integrated workspace cannot read (TS2307) unless the generator
+      // switches the library to an exports-aware one.
+      expect(ws.buildOutput(`${PREFIX}/shared-contracts`)).toBe('');
     });
 
     it('is idempotent — re-running the generator succeeds', () => {

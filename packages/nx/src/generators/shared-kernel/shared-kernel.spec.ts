@@ -1,5 +1,14 @@
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
-import { Tree, readProjectConfiguration, getProjects } from '@nx/devkit';
+import {
+  Tree,
+  readJson,
+  readProjectConfiguration,
+  getProjects,
+  updateJson,
+  writeJson,
+} from '@nx/devkit';
+
+import { ensureTypescript } from '@nx/js/internal';
 
 import { sharedKernelGenerator } from './shared-kernel';
 import { SharedKernelGeneratorSchema } from './schema';
@@ -294,6 +303,178 @@ describe('shared-kernel generator', () => {
 
       expect(index).toContain('http-client.interface');
       expect(index).toContain('store.interface');
+    });
+  });
+
+  describe('port tokens (TD-0001, TD-0017)', () => {
+    const INTERFACES = [
+      ['http-client.interface.ts', 'HttpClient'],
+      ['store.interface.ts', 'Store'],
+    ] as const;
+
+    it('types every token with ServiceIdentifier through a type-only import', async () => {
+      await sharedKernelGenerator(tree, baseOptions);
+
+      for (const [file, port] of INTERFACES) {
+        const source =
+          tree.read(
+            `libs/shared/contracts/src/lib/interfaces/${file}`,
+            'utf-8',
+          ) ?? '';
+
+        expect(source).toContain(
+          `import type { ServiceIdentifier } from 'inversify'`,
+        );
+        expect(source).toContain(
+          `$: Symbol.for('${port}') as ServiceIdentifier<${port}>`,
+        );
+        expect(source).not.toMatch(/import \{[^}]*\} from 'inversify'/);
+      }
+    });
+
+    it('declares the container in the contracts manifest when the library has one', async () => {
+      await sharedKernelGenerator(tree, { ...baseOptions, bundler: 'tsc' });
+
+      const dependencies =
+        readJson(tree, 'libs/shared/contracts/package.json').dependencies ?? {};
+
+      expect(dependencies.inversify).toBe('^8.0.0');
+    });
+
+    it('adds the container to the workspace when it manages no version yet', async () => {
+      await sharedKernelGenerator(tree, baseOptions);
+
+      expect(readJson(tree, 'package.json').dependencies.inversify).toBe(
+        '^8.0.0',
+      );
+    });
+
+    it('leaves an existing container version untouched, and follows it in the manifest', async () => {
+      updateJson(tree, 'package.json', (pkg) => {
+        pkg.dependencies = { ...pkg.dependencies, inversify: '8.1.0' };
+        return pkg;
+      });
+
+      await sharedKernelGenerator(tree, { ...baseOptions, bundler: 'tsc' });
+
+      expect(readJson(tree, 'package.json').dependencies.inversify).toBe(
+        '8.1.0',
+      );
+      expect(
+        readJson(tree, 'libs/shared/contracts/package.json').dependencies
+          .inversify,
+      ).toBe('8.1.0');
+    });
+
+    describe('the produced contracts tsconfig chain compiles', () => {
+      // The mirror of the domain generator's check: the type-only import of
+      // the container has to resolve, and inversify publishes an `exports`
+      // map only, which the classic `node` resolution of an integrated
+      // workspace cannot read (TS2307 — a program diagnostic the e2e build
+      // catches; here the config is parsed, its option pairs validated and
+      // the resolution the generator writes asserted).
+      const ts = ensureTypescript();
+      const CONFIG = 'libs/shared/contracts/tsconfig.lib.json';
+      const configDiagnostics = (file: string): string[] => {
+        const relative = (path: string) =>
+          path.startsWith(`${tree.root}/`)
+            ? path.slice(tree.root.length + 1)
+            : path;
+        const host = {
+          useCaseSensitiveFileNames: true,
+          fileExists: (path: string) => tree.exists(relative(path)),
+          readFile: (path: string) =>
+            tree.read(relative(path), 'utf-8') ?? undefined,
+          readDirectory: (): string[] => [],
+        };
+        const absolute = `${tree.root}/${file}`;
+        const read = ts.readConfigFile(absolute, host.readFile);
+        const parsed = ts.parseJsonConfigFileContent(
+          read.config,
+          host,
+          `${tree.root}/${file.slice(0, file.lastIndexOf('/'))}`,
+          undefined,
+          absolute,
+        );
+        const program = ts.createProgram({
+          rootNames: [],
+          options: parsed.options,
+        });
+
+        return [
+          ...(read.error ? [read.error] : []),
+          ...parsed.errors,
+          ...program.getOptionsDiagnostics(),
+        ].map(
+          (d) =>
+            `TS${d.code}: ${ts.flattenDiagnosticMessageText(d.messageText, ' ')}`,
+        );
+      };
+
+      it('in an integrated workspace (tsconfig paths, module: commonjs)', async () => {
+        updateJson(tree, 'tsconfig.base.json', (json) => ({
+          ...json,
+          compilerOptions: {
+            ...json.compilerOptions,
+            moduleResolution: 'node',
+            module: 'esnext',
+            target: 'es2015',
+            lib: ['es2020', 'dom'],
+          },
+        }));
+
+        await sharedKernelGenerator(tree, { ...baseOptions, bundler: 'tsc' });
+
+        expect(
+          readJson(tree, 'libs/shared/contracts/tsconfig.json').compilerOptions
+            .module,
+        ).toBe('commonjs');
+        expect(configDiagnostics(CONFIG)).toEqual([]);
+        expect(readJson(tree, CONFIG).compilerOptions).toMatchObject({
+          module: 'nodenext',
+          moduleResolution: 'nodenext',
+        });
+        // Resolution only: the contracts library has no decorated class.
+        expect(readJson(tree, CONFIG).compilerOptions).not.toHaveProperty(
+          'experimentalDecorators',
+        );
+      });
+
+      it('in a TS-solution workspace (package-manager workspaces, nodenext)', async () => {
+        writeJson(tree, 'tsconfig.base.json', {
+          compilerOptions: {
+            composite: true,
+            declarationMap: true,
+            emitDeclarationOnly: true,
+            importHelpers: true,
+            isolatedModules: true,
+            lib: ['es2022'],
+            module: 'nodenext',
+            moduleResolution: 'nodenext',
+            skipLibCheck: true,
+            strict: true,
+            target: 'es2022',
+            customConditions: ['development'],
+          },
+        });
+        writeJson(tree, 'tsconfig.json', {
+          extends: './tsconfig.base.json',
+          files: [],
+          references: [],
+        });
+        updateJson(tree, 'package.json', (pkg) => ({
+          ...pkg,
+          workspaces: ['libs/*/*'],
+        }));
+
+        await sharedKernelGenerator(tree, { ...baseOptions, bundler: 'tsc' });
+
+        expect(configDiagnostics(CONFIG)).toEqual([]);
+        // The inherited resolution already reads `exports`: left alone.
+        expect(readJson(tree, CONFIG).compilerOptions).not.toHaveProperty(
+          'moduleResolution',
+        );
+      });
     });
   });
 

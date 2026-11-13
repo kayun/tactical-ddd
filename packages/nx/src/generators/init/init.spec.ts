@@ -466,6 +466,38 @@ describe('init generator', () => {
     });
   });
 
+  describe('jest preset (TD-0017)', () => {
+    it('lets every library on the workspace preset compile the container', async () => {
+      await initGenerator(tree, baseOptions);
+
+      // `@nx/jest` wrote the preset with the shared kernel's first jest
+      // library; the pattern is appended after the Nx preset spread.
+      const preset = tree.read('jest.preset.js', 'utf-8') ?? '';
+
+      expect(preset).toContain(
+        "transformIgnorePatterns: ['node_modules/(?!(inversify|@inversifyjs)/)']",
+      );
+      expect(preset.indexOf('...nxPreset')).toBeLessThan(
+        preset.indexOf('transformIgnorePatterns'),
+      );
+    });
+
+    it('is a no-op on a second run and without a jest preset', async () => {
+      await initGenerator(tree, baseOptions);
+      const once = tree.read('jest.preset.js', 'utf-8');
+
+      await initGenerator(tree, baseOptions);
+
+      expect(tree.read('jest.preset.js', 'utf-8')).toBe(once);
+
+      const vitest = createTreeWithEmptyWorkspace();
+      vitest.write(ESLINT_CONFIG, ROOT_ESLINT_WITH_RULE);
+      await initGenerator(vitest, { ...baseOptions, unitTestRunner: 'vitest' });
+
+      expect(vitest.exists('jest.preset.js')).toBe(false);
+    });
+  });
+
   describe('dependency installation', () => {
     const devDeps = (): Record<string, string> =>
       readJson(tree, 'package.json').devDependencies ?? {};

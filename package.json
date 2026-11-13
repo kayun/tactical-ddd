@@ -73,6 +73,7 @@
     "eslint-plugin-react-hooks": "5.0.0",
     "eslint-plugin-vue": "^9.16.1",
     "husky": "9.1.7",
+    "inversify": "8.2.4",
     "jest": "30.3.0",
     "jest-environment-jsdom": "30.3.0",
     "jest-environment-node": "30.3.0",

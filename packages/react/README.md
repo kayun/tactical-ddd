@@ -23,6 +23,7 @@ The suite is being built out incrementally. Utilities currently available:
 - [`createComposeProviders`](#composeproviders) — flattens deeply nested React context providers into a single, declarative list.
 - [`useObserved`](#useobserved) — subscribes a component to a domain stream and re-renders it on every value.
 - [`useWatch`](#usewatch) — the same for a facade's watch, collapsing "not subscribed yet" into `loading`.
+- [`DIProvider` / `useInjection`](#dependency-injection) — the bridge to the application's inversify container: mount it once, resolve a facade by its token.
 
 > More components, hooks, and utilities are planned. This document covers what ships today.
 
@@ -32,10 +33,14 @@ The suite is being built out incrementally. Utilities currently available:
 npm install @tactical-ddd/react
 # peer dependencies
 npm install react @tactical-ddd/core
+# for the DI bridge
+npm install inversify
 ```
 
 `@tactical-ddd/core` provides the stream and state contracts these hooks are
-written against (`Subscribable`, `Watch`, `Loadable`).
+written against (`Subscribable`, `Watch`, `Loadable`). `inversify` (v8) is a
+peer dependency: the DI bridge imports its types, and the container it resolves
+from is the application's own.
 
 ## Utilities
 
@@ -173,6 +178,44 @@ Worth knowing:
 - **The loading state is a shared constant.** A fresh object per render would break reference equality and defeat memoisation in every consumer, so the same `{ status: LoadStatus.Loading }` is returned every time.
 - **Changing the source returns to loading**, because the previous state described data the caller has moved on from.
 - **Use `useObserved` for streams that are not watches** — an XState actor, a notification, anything not carrying a `Loadable`. There `undefined` is meaningful and should stay visible.
+
+## Dependency injection
+
+The architecture keeps exactly one inversify `Container` per application,
+created by `initAppContainer()` in the composition root (TD-0017). The bridge
+hands it to the component tree and resolves tokens from it:
+
+```tsx
+import { DIProvider } from '@tactical-ddd/react';
+import { initAppContainer } from './composition-root';
+
+const app = initAppContainer();
+
+root.render(
+  <DIProvider container={app.container}>
+    <App />
+  </DIProvider>,
+);
+```
+
+```ts
+// libs/orders/features/src/lib/hooks/use-orders-facade.ts (generated)
+import { useInjection } from '@tactical-ddd/react';
+import { OrdersFacade } from '@my-org/orders-contracts';
+
+export const useOrdersFacade = (): OrdersFacade => useInjection(OrdersFacade.$);
+```
+
+- `DIProvider({ container, children })` puts the container in a context whose
+  value never changes, so it never re-renders its consumers.
+- `useInjection(token)` resolves the token from that container. The token is a
+  `ServiceIdentifier<T>` from `contracts`, so the result is typed without a
+  type argument; resolution is memoised on the container and the token.
+- Outside a `DIProvider` the hook throws a message naming the fix.
+
+Screens use the generated `use<Name>Facade()` rather than `useInjection`
+directly, and hand the facade to `useWatch`. Nothing in `features` creates a
+`Container` or binds a class from `core`.
 
 ## Running unit tests
 

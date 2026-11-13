@@ -46,9 +46,11 @@ Paths that trigger a security review: `references/security-triggers.md`.
     `entity`, `value-object`, `aggregate-root`, `domain-error`, `use-case`,
     `repository`, `facade`, `loadable`, `subscribable`, `unsubscribe`,
     `event-bus`, `event-transport`, `resolver`. Jest, swc build.
-  - `react` — run-time binding: `src/lib/hooks`, `src/lib/utils`. Jest, vite
-    build.
-  - `vue` — run-time binding: `src/lib/composables`. Vitest, vite build.
+  - `react` — run-time binding: `src/lib/hooks`, `src/lib/utils`, `src/lib/di`
+    (`DIProvider`, `useInjection` over the application's inversify container).
+    Jest, vite build.
+  - `vue` — run-time binding: `src/lib/composables`, `src/lib/di` (`diPlugin`,
+    `useInjection`). Vitest, vite build.
   - `nx-e2e` — publishes `nx` to a local verdaccio registry and runs the
     generators in fresh Nx workspaces (two Nx majors). Slow; never part of the
     gate.

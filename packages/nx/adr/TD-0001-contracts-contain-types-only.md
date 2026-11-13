@@ -1,6 +1,6 @@
 # TD-0001 — Contracts contain types only
 
-- **Status:** accepted
+- **Status:** accepted; amended 2026-11-05 (the token is typed with a type-only import of `inversify`, see [TD-0017](./TD-0017-inversify-is-the-container.md))
 - **Date:** 2026-08-09
 - **Scope:** every `type:contracts` library — `shared/contracts` and `<domain>/contracts`
 
@@ -41,9 +41,13 @@ export interface HttpClientPort {
 }
 
 export const HttpClientPort = {
-  $: Symbol.for('HttpClientPort'),
+  $: Symbol.for('HttpClientPort') as ServiceIdentifier<HttpClientPort>,
 };
 ```
+
+The `ServiceIdentifier` cast comes from a type-only import of the container
+package ([TD-0017](./TD-0017-inversify-is-the-container.md)); it emits nothing
+and ties the token to the type it keys, so a resolution site needs no generic.
 
 Enums name a closed set of values that crosses the boundary, so that a consumer
 can `switch` exhaustively and a typo is a compile error:
@@ -80,7 +84,12 @@ export enum VerifyStatus {
   A numeric enum accepts any `number`, emits a reverse mapping, and renumbers
   itself when a member is inserted — none of which a published value set can
   afford. `const enum` is not used: it is incompatible with `isolatedModules`.
-- A port and its token live in the same file, under the same name.
+- A port and its token live in the same file, under the same name, and the
+  token is cast to `ServiceIdentifier<T>` with
+  `import type { ServiceIdentifier } from 'inversify'` — the only import from
+  the container package a contracts library may make, and the reason its
+  `package.json` declares `inversify` (type-only imports count for
+  `@nx/dependency-checks`).
 - Contracts libraries have no `*.spec.ts`: there is no behaviour to test. Type
   expectations, if needed, are asserted with `@ts-expect-error`.
 - Errors thrown across a boundary are declared as types here, but the classes
@@ -89,7 +98,10 @@ export enum VerifyStatus {
 
 ## Signals you are violating it
 
-- A contracts library imports anything other than `shared/contracts`.
+- A contracts library imports anything other than `shared/contracts`, other
+  than type-only imports of `@tactical-ddd/core` (the facade types) and of
+  `inversify` (`ServiceIdentifier`).
+- `import { … } from 'inversify'` without `type` in a contracts library.
 - The `class` or `function` keyword appears in one.
 - An enum with a numeric member, or an enum used as a namespace for helpers.
 - A DI token is declared in `core` next to its implementation.
@@ -100,3 +112,4 @@ export enum VerifyStatus {
 - [TD-0002](./TD-0002-facade-is-the-only-public-surface.md) — what contracts publish
 - [TD-0003](./TD-0003-cross-domain-through-contracts.md) — why other domains only see this layer
 - [TD-0010](./TD-0010-commands-return-no-data.md) — the status enums that outcomes are built from
+- [TD-0017](./TD-0017-inversify-is-the-container.md) — the container the token is typed for

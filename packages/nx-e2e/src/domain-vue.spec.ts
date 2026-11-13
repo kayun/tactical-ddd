@@ -163,5 +163,38 @@ describe.each(WORKSPACE_TYPES)(
         expect(tags).not.toContain('type:ui');
       });
     });
+
+    describe('features scaffolding (TD-0017)', () => {
+      it('writes the features module and the facade composable over @tactical-ddd/vue', () => {
+        expect(
+          existsSync(
+            layerFile('features', 'src', 'lib', `${DOMAIN}-features.module.ts`),
+          ),
+        ).toBe(true);
+
+        const composable = readFileSync(
+          layerFile(
+            'features',
+            'src',
+            'lib',
+            'composables',
+            `use-${DOMAIN}-facade.ts`,
+          ),
+          'utf-8',
+        );
+        expect(composable).toContain(
+          "import { useInjection } from '@tactical-ddd/vue'",
+        );
+      });
+
+      it('lints the generated core and features libraries with no errors', () => {
+        expect(ws.lintOutput(`${PREFIX}/${DOMAIN}-core`)).toBe('');
+        expect(ws.lintOutput(`${PREFIX}/${DOMAIN}-features`)).toBe('');
+      });
+
+      it('builds the generated core library', () => {
+        expect(ws.buildOutput(`${PREFIX}/${DOMAIN}-core`)).toBe('');
+      });
+    });
   },
 );
