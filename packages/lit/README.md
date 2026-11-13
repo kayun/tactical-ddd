@@ -218,6 +218,11 @@ class OrderList extends LitElement {
   in the `source` of a controller — never in a field initialiser. Because it
   resolves on read, the order in which controllers are declared does not
   matter.
+- `InjectionHost` is the host an `InjectionController` takes
+  (`ReactiveControllerHost & HTMLElement`). A workspace generated with
+  `--preset=lit` extends the controller once per domain — `<Name>FacadeController`
+  in the `features` library — so an element writes
+  `new OrdersFacadeController(this)` and never names the token.
 - Without a provider above the element, `value` throws a message naming the
   fix. Providing the container after an element has already tried to resolve
   it is that same failure, hence the import order above.

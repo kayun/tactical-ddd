@@ -35,6 +35,13 @@ export const provideContainer = (
 };
 
 /**
+ * What an `InjectionController` is attached to: an element that hosts
+ * controllers. The request for the container is a DOM event, so a host that is
+ * not an element cannot make it.
+ */
+export type InjectionHost = ReactiveControllerHost & HTMLElement;
+
+/**
  * Resolves a token from the application's container. The token carries its
  * type (`ServiceIdentifier<T>` from contracts), so no type argument is needed.
  *
@@ -47,16 +54,13 @@ export const provideContainer = (
  * Throws when no ancestor provides the container.
  */
 export class InjectionController<T> implements ReactiveController {
-  private readonly host: ReactiveControllerHost & HTMLElement;
+  private readonly host: InjectionHost;
   private readonly token: ServiceIdentifier<T>;
 
   // Boxed, so a binding that resolves to `undefined` is not resolved again.
   private resolved: { readonly value: T } | undefined;
 
-  constructor(
-    host: ReactiveControllerHost & HTMLElement,
-    token: ServiceIdentifier<T>,
-  ) {
+  constructor(host: InjectionHost, token: ServiceIdentifier<T>) {
     this.host = host;
     this.token = token;
 
