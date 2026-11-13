@@ -1,6 +1,6 @@
 ---
 name: td-adr
-description: Draft an Architecture Decision Record for tactical-ddd in the repository template — a TD-NNNN record under packages/nx/adr for decisions about the architecture the library produces or the kernel, or a numbered record under docs/adr for decisions about this repository — and register it in the matching README and in the ADR map. Use when an architecture review reports a DECISION, or when the user asks to record a decision. Arguments - "<decision as a sentence>" [--from <review report>] [--status proposed|accepted] [--home td|repo].
+description: Draft an Architecture Decision Record for tactical-ddd in the repository template — a TD-NNNN record under packages/nx/adr only for decisions that code in a scaffolded workspace has to follow, or a numbered record under docs/adr for decisions about this repository, including how its own packages and generators are built — and register it in the matching README and in the ADR map. Use when an architecture review reports a DECISION, or when the user asks to record a decision. Arguments - "<decision as a sentence>" [--from <review report>] [--status proposed|accepted] [--home td|repo].
 argument-hint: '"<decision sentence>" [--from <report>] [--status proposed|accepted] [--home td|repo]'
 ---
 
@@ -10,11 +10,17 @@ Arguments: `$ARGUMENTS`
 
 Two sets of records exist, as `packages/nx/adr/README.md` §Scope prescribes:
 
-- **`packages/nx/adr/TD-NNNN-<slug>.md`** — decisions about the architecture
-  the generators scaffold, the kernel primitives, the framework bindings and
-  the generated guide. They ship to users with the package.
+- **`packages/nx/adr/TD-NNNN-<slug>.md`** — decisions that code in a
+  scaffolded workspace has to follow: the architecture the generators
+  scaffold, how that code uses the kernel primitives and the framework
+  bindings, what the generated guide states. They ship to users with the
+  package: `agents-context-sync` copies every one of them into every
+  workspace (`docs/adr/td/`), whatever its preset.
 - **`docs/adr/NNNN-<slug>.md`** (cited as `ADR-NNNN`, no prefix) — decisions
-  about this repository: toolchain, build, CI, release, e2e, package layout.
+  about this repository: toolchain, build, CI, release, e2e, package layout,
+  and how its own packages and generators are built — the API and
+  dependencies of a run-time package, what a generator or a preset does
+  internally. They never leave the repository.
   Created lazily: the first record also creates `docs/adr/README.md` with
   the same table columns and status vocabulary as the TD index.
 
@@ -33,10 +39,33 @@ procedure.
    implicit decision, the files and the records it touches. Without a title,
    derive one from the first `DECISION` finding. If an existing record
    already covers the decision, do not draft — say which record.
-3. **Choose the home.** `--home td|repo` if given; otherwise `td` when the
-   decision changes what a generator produces, a kernel primitive, a binding
-   or the generated guide, `repo` when it changes how this repository is
-   built, tested, released or laid out. State the choice in the answer.
+3. **Choose the home.** `--home td|repo` if given; otherwise ask one
+   question: _does a team writing code in a scaffolded workspace have to
+   follow this record?_
+   - `td` only when it does — a rule about contracts, a facade, a domain's
+     layers, the container, how a screen or an element consumes a facade.
+   - `repo` for everything else, including every decision about how this
+     repository builds what it ships: the design of a run-time package
+     (`core`, `react`, `vue`, `lit`), what a generator or a preset does
+     internally (which Nx generator it delegates to, which test runner it
+     coerces, which versions it installs), a helper or a template's
+     internals, and the toolchain, tests, release and layout.
+
+   A change to what a generator produces, to a binding or to the kernel is
+   not a `td` decision by itself. Two checks before writing a `td` record:
+   its "Consequences for code" and "Signals" can be checked in a user's
+   workspace (`libs/**`, `apps/**`, its manifests) — a record whose
+   consequences and signals name only paths under `packages/**` of this
+   repository is a `repo` record; and the record as a whole applies to every
+   workspace, not to one preset.
+
+   When a `repo` decision changes what users have to do, the record still
+   goes to `docs/adr`; the user-facing rule goes into the generated
+   `AGENTS.md` and, where it extends a rule a TD record already states, into
+   that record as a dated amendment. Neither cites the `ADR-NNNN` record: it
+   does not reach a workspace. State the choice and the answer to the
+   question in the report.
+
 4. **Number and name.** `N` = highest existing number in that home + 1,
    zero-padded to 4. File: `packages/nx/adr/TD-NNNN-<kebab-case-slug>.md`
    or `docs/adr/NNNN-<kebab-case-slug>.md`.
@@ -81,7 +110,9 @@ names, type sketches>
 
 Every section is filled; "Signals" has at least three concrete,
 diff-visible patterns. Default status `proposed` (the user accepts it);
-`--status accepted` writes `accepted`.
+`--status accepted` writes `accepted`. A `repo` record is titled
+`# ADR-NNNN — …` and links a TD record as
+`../../packages/nx/adr/TD-000X-….md`.
 
 6. **Register it**: a row in the table of the home's `README.md` (ID link,
    Decision, "Read it before…" phrased like the existing rows); the matching

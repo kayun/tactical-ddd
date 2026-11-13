@@ -17,7 +17,8 @@ those documents win.
 2. `packages/nx/adr/TD-*.md` — accepted decisions about the architecture the
    library produces and the kernel it ships. Index with the "Read it before…"
    column: `packages/nx/adr/README.md`. `docs/adr/` holds decisions about this
-   repository itself (toolchain, CI, release) once any exist. A diff that
+   repository itself (toolchain, CI, release, how its own packages and
+   generators are built). A diff that
    contradicts a record is a BLOCKER.
 3. `CLAUDE.md` (identical to `AGENTS.md`) — the repository rules: §1 dev-time
    versus run-time, §2 modern Nx API only (`Tree`, inferred tasks, flat
@@ -73,7 +74,7 @@ Paths that trigger a security review: `references/security-triggers.md`.
   (`utils/*-runtime.ts`, `declared-packages.ts`).
 - `react`, `vue` and `lit` depend on `@tactical-ddd/core` and their framework,
   on nothing else, and hold no business logic. `lit` also peers on
-  `@lit/context`, the one exception (TD-0019).
+  `@lit/context`, the one exception (ADR-0002).
 - Generator templates (`src/generators/*/files/**`) produce code that follows
   the records: contracts hold types, DI tokens and string enums only
   (TD-0001); the facade is the only public surface of a domain (TD-0002);

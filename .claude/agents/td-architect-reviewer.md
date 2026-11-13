@@ -82,9 +82,10 @@ uses, located with `graphify path` or Grep, never by browsing directories.
    second way to do something a record standardises, a change to the
    generated `AGENTS.md` guide. Each is a `DECISION` finding: state what was
    decided implicitly, which records it touches, propose a title as a
-   sentence and the home (`TD-NNNN` under `packages/nx/adr` when it concerns
-   the scaffolded architecture or the kernel; `docs/adr/NNNN` when it
-   concerns this repository's toolchain, CI or release). A decision an
+   sentence and the home (`TD-NNNN` under `packages/nx/adr` only when code
+   in a scaffolded workspace has to follow it; `docs/adr/NNNN` when it
+   concerns this repository — its toolchain, CI or release, or how one of
+   its packages or generators is built). A decision an
    existing record already covers is a normal finding under that record,
    not a DECISION.
 8. **Assess the design**, briefly, only where the records are silent:

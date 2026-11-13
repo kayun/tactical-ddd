@@ -82,8 +82,10 @@ Also write a short `tasks.md` next to it (one line per task) for humans.
 
 Input: a decision sentence or a review report path with `DECISION` findings,
 and a status (default `proposed`). Follow `.claude/skills/td-adr/SKILL.md`
-exactly: pick the home of the record (library design → `packages/nx/adr/TD-NNNN`,
-repository → `docs/adr/NNNN`), number = highest existing + 1, the record
+exactly: pick the home of the record by the question in its step 3 (a rule
+code in a scaffolded workspace has to follow → `packages/nx/adr/TD-NNNN`;
+this repository, including how its own packages and generators are built →
+`docs/adr/NNNN`), number = highest existing + 1, the record
 skeleton with every section filled, at least three diff-visible signals, a row
 in the matching `README.md`, the matching rows in `adr-map.md` and its
 "Current records" line. One record per distinct decision; a decision an
