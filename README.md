@@ -59,6 +59,7 @@ npm install -D @tactical-ddd/nx
 #   --preset=react         → @nx/react + @tactical-ddd/react + react/react-dom (web)
 #   --preset=react-native  → @nx/react-native + @tactical-ddd/react + react/react-native (native)
 #   --preset=vue           → @nx/vue + @tactical-ddd/vue + vue (web)
+#   --preset=lit           → @tactical-ddd/lit + lit + @lit/context (web components)
 nx g @tactical-ddd/nx:init --prefix=@my-org --linter=eslint --unitTestRunner=jest
 
 # Scaffold a bounded business domain (libs/payments/{contracts,core,...}).

@@ -6,7 +6,7 @@ description: Реактивные контроллеры Lit и контекст
 `@tactical-ddd/lit` — это runtime-интеграция Lit (`>= 3`) для `@tactical-ddd`. Пакет связывает потоки `Subscribable` и `Watch` с циклом обновления Lit-элемента через [реактивные контроллеры](https://lit.dev/docs/composition/controllers/) и предоставляет `Container` из Inversify через [`@lit/context`](https://lit.dev/docs/data/context/). Декораторы не используются, поэтому пакет работает с любым диалектом декораторов и без них.
 
 :::note
-Пресета `lit` в генераторах пока нет (TD-0019): пакет добавляется в рабочее пространство вручную, а фасад разрешается через `InjectionController` — там, где в React или Vue вызывался бы сгенерированный `use<Name>Facade()`.
+Запускайте генераторы `init` и `domain` с `--preset=lit`: они устанавливают этот пакет вместе с `lit` и `@lit/context`, создают библиотеки `ui` и `features` через `@nx/js` (Vitest в jsdom) и генерируют `<Name>FacadeController` — `InjectionController`, привязанный к токену фасада домена, — там, где в React или Vue появляется `use<Name>Facade()`.
 :::
 
 ## Установка
@@ -19,7 +19,7 @@ npm install @tactical-ddd/lit @tactical-ddd/core lit @lit/context inversify
 
 | Символ                                    | Назначение                                                                                                                                                                |
 | ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `provideContainer` и `DI_CONTAINER`       | Предоставляет `Container` Inversify элементу и всему, что ниже него, в том числе сквозь shadow root, как контекст `@lit/context` (TD-0017, TD-0019).                      |
+| `provideContainer` и `DI_CONTAINER`       | Предоставляет `Container` Inversify элементу и всему, что ниже него, в том числе сквозь shadow root, как контекст `@lit/context` (TD-0017).                               |
 | `InjectionController(host, token)`        | Разрешает токен `ServiceIdentifier<T>` при первом чтении `value`, один раз на подключение (TD-0017).                                                                      |
 | `WatchController(host, source, deps?)`    | Подписывается на `Watch<T>`, который возвращает `source()`; `value` — это `Loadable<T>`, а состояние «ещё ничего не пришло» сведено к `LoadStatus.Loading` (TD-0008).     |
 | `ObservedController(host, source, deps?)` | Подписывается на `Subscribable<T>`, который возвращает `source()`, пока хост подключён; `value` — это `T \| undefined`, а хост перерисовывается на каждое новое значение. |

@@ -82,8 +82,8 @@ Every business domain (e.g., `auth`, `payments`, `beneficiaries`) is bounded and
   - _Purpose_: Presentational components and hooks — no business logic, no I/O.
   - _Tags_: `scope:domain`, `type:ui`
   - _Dependencies_: Can import from `libs/shared/*` and `libs/[domain-name]/contracts`.
-- **`libs/[domain-name]/features`** _(Generated when `features` is among `--layers`; `--preset` selects the framework — `react`, `react-native` or `vue` — and `none` writes no features scaffolding)_
-  - _Purpose_: Framework bindings over the facade — the generated `use<Name>Facade()` hook/composable built on `useInjection` from `@tactical-ddd/react`/`@tactical-ddd/vue` — screen flows and UI state (wizard steps, submit/retry — XState/Zustand allowed, business rules not), and `<name>FeaturesModule` (`src/lib/[domain-name]-features.module.ts`), which binds only screen-flow factories over facade tokens, never anything from `core`. Like `core`, it never instantiates a `Container`: the composition root is the application (`apps/<app>/src/composition-root.ts`, written by the `composition-root` generator), where `initAppContainer()` creates the one `Container`, loads every domain's modules, calls the start hooks and returns `{ container, dispose }`.
+- **`libs/[domain-name]/features`** _(Generated when `features` is among `--layers`; `--preset` selects the framework — `react`, `react-native`, `vue` or `lit` — and `none` writes no features scaffolding)_
+  - _Purpose_: Framework bindings over the facade — the generated `use<Name>Facade()` hook/composable built on `useInjection` from `@tactical-ddd/react`/`@tactical-ddd/vue` (under `lit`, a `<Name>FacadeController` built on `InjectionController` from `@tactical-ddd/lit`) — screen flows and UI state (wizard steps, submit/retry — XState/Zustand allowed, business rules not), and `<name>FeaturesModule` (`src/lib/[domain-name]-features.module.ts`), which binds only screen-flow factories over facade tokens, never anything from `core`. Like `core`, it never instantiates a `Container`: the composition root is the application (`apps/<app>/src/composition-root.ts`, written by the `composition-root` generator), where `initAppContainer()` creates the one `Container`, loads every domain's modules, calls the start hooks and returns `{ container, dispose }`.
   - _Tags_: `scope:domain`, `type:features`
   - _Dependencies_: Can import from `libs/shared/*`, `libs/[domain-name]/contracts`, and other domains' `contracts`. It never imports its own `core`: the domain is reached through `<Name>Facade.$`, and `<name>CoreModule` is loaded by the composition root only (TD-0017). The lint boundary still permits the `core` import until a record tightens it.
 
@@ -106,7 +106,7 @@ Rules:
 
 ## Development pipeline (td-\*)
 
-Project rules for agents live in `.claude/skills/td-conventions/SKILL.md`; every `td-*` agent reads it first. Accepted decisions are `packages/nx/adr/TD-*.md` (the architecture the library produces and the kernel) and, for this repository's own toolchain, `docs/adr/*.md`; the ADR map (`.claude/skills/td-conventions/references/adr-map.md`) is updated in the same change as any new record.
+Project rules for agents live in `.claude/skills/td-conventions/SKILL.md`; every `td-*` agent reads it first. Accepted decisions are `packages/nx/adr/TD-*.md` (the architecture the library produces and the kernel) and, for this repository itself (its toolchain and how its own packages and generators are built), `docs/adr/*.md`; the ADR map (`.claude/skills/td-conventions/references/adr-map.md`) is updated in the same change as any new record.
 
 Commands:
 

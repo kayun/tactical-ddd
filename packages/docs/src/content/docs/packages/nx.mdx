@@ -13,13 +13,13 @@ npm install -D @tactical-ddd/nx
 
 ## Available Generators
 
-| Generator             | Command                                            | Purpose                                                                                                                                                                                      |
-| --------------------- | -------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `init`                | `nx g @tactical-ddd/nx:init`                       | One-shot workspace bootstrap: generator defaults in `nx.json`, `@nx/enforce-module-boundaries` rules, Shared Kernel, and optional framework preset (`react`, `react-native`, `vue`, `none`). |
-| `shared-kernel`       | `nx g @tactical-ddd/nx:shared-kernel`              | Scaffolds `libs/shared/{contracts,utils,infrastructure}` with `HttpClient` and `Store` contracts.                                                                                            |
-| `domain`              | `nx g @tactical-ddd/nx:domain <name>`              | Scaffolds a bounded business domain (`contracts`, `core`, `ui`, `features`), its Inversify `ContainerModule`s, and cross-domain ESLint isolation.                                            |
-| `composition-root`    | `nx g @tactical-ddd/nx:composition-root <project>` | Writes `apps/<project>/src/composition-root.ts` (`initAppContainer()`) creating the single Inversify `Container` (TD-0017).                                                                  |
-| `agents-context-sync` | `nx g @tactical-ddd/nx:agents-context-sync`        | Syncs the `TD-0001`..`TD-0017` Architecture Decision Records into `docs/adr/td` and wires `AGENTS.md` / `CLAUDE.md`.                                                                         |
+| Generator             | Command                                            | Purpose                                                                                                                                                                                             |
+| --------------------- | -------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `init`                | `nx g @tactical-ddd/nx:init`                       | One-shot workspace bootstrap: generator defaults in `nx.json`, `@nx/enforce-module-boundaries` rules, Shared Kernel, and optional framework preset (`react`, `react-native`, `vue`, `lit`, `none`). |
+| `shared-kernel`       | `nx g @tactical-ddd/nx:shared-kernel`              | Scaffolds `libs/shared/{contracts,utils,infrastructure}` with `HttpClient` and `Store` contracts.                                                                                                   |
+| `domain`              | `nx g @tactical-ddd/nx:domain <name>`              | Scaffolds a bounded business domain (`contracts`, `core`, `ui`, `features`), its Inversify `ContainerModule`s, and cross-domain ESLint isolation.                                                   |
+| `composition-root`    | `nx g @tactical-ddd/nx:composition-root <project>` | Writes `apps/<project>/src/composition-root.ts` (`initAppContainer()`) creating the single Inversify `Container` (TD-0017).                                                                         |
+| `agents-context-sync` | `nx g @tactical-ddd/nx:agents-context-sync`        | Syncs the `TD-0001`..`TD-0017` Architecture Decision Records into `docs/adr/td` and wires `AGENTS.md` / `CLAUDE.md`.                                                                                |
 
 ---
 
@@ -35,14 +35,14 @@ npx nx g @tactical-ddd/nx:init \
 
 ### Options
 
-| Option            | Type                                                          | Default       | Description                                                                                    |
-| ----------------- | ------------------------------------------------------------- | ------------- | ---------------------------------------------------------------------------------------------- |
-| `prefix`          | `string`                                                      | —             | Organization scope prefix (e.g., `@my-org`).                                                   |
-| `sharedDirectory` | `string`                                                      | `libs/shared` | Directory for the Shared Kernel libraries.                                                     |
-| `linter`          | `'eslint' \| 'none'`                                          | —             | Linter used across generated libraries.                                                        |
-| `unitTestRunner`  | `'jest' \| 'vitest' \| 'none'`                                | —             | Unit test runner (`vue` preset coerces to `vitest` or `none`).                                 |
-| `bundler`         | `'none' \| 'swc' \| 'tsc' \| 'rollup' \| 'vite' \| 'esbuild'` | `'none'`      | Library bundler.                                                                               |
-| `preset`          | `'none' \| 'react' \| 'react-native' \| 'vue'`                | `'none'`      | Installs matching framework tooling and `@tactical-ddd/react` or `@tactical-ddd/vue` bindings. |
+| Option            | Type                                                          | Default       | Description                                                                                                             |
+| ----------------- | ------------------------------------------------------------- | ------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `prefix`          | `string`                                                      | —             | Organization scope prefix (e.g., `@my-org`).                                                                            |
+| `sharedDirectory` | `string`                                                      | `libs/shared` | Directory for the Shared Kernel libraries.                                                                              |
+| `linter`          | `'eslint' \| 'none'`                                          | —             | Linter used across generated libraries.                                                                                 |
+| `unitTestRunner`  | `'jest' \| 'vitest' \| 'none'`                                | —             | Unit test runner (`vue` and `lit` presets coerce to `vitest` or `none`).                                                |
+| `bundler`         | `'none' \| 'swc' \| 'tsc' \| 'rollup' \| 'vite' \| 'esbuild'` | `'none'`      | Library bundler.                                                                                                        |
+| `preset`          | `'none' \| 'react' \| 'react-native' \| 'vue' \| 'lit'`       | `'none'`      | Installs matching framework tooling and the `@tactical-ddd/react`, `@tactical-ddd/vue` or `@tactical-ddd/lit` bindings. |
 
 ---
 

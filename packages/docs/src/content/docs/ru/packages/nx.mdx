@@ -13,13 +13,13 @@ npm install -D @tactical-ddd/nx
 
 ## Доступные генераторы
 
-| Генератор             | Команда                                            | Назначение                                                                                                                                                                                              |
-| --------------------- | -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `init`                | `nx g @tactical-ddd/nx:init`                       | Полная инициализация рабочего пространства: настройки по умолчанию в `nx.json`, правила `@nx/enforce-module-boundaries`, Shared Kernel и пресет UI-фреймворка (`react`, `react-native`, `vue`, `none`). |
-| `shared-kernel`       | `nx g @tactical-ddd/nx:shared-kernel`              | Создаёт `libs/shared/{contracts,utils,infrastructure}` с базовыми контрактами `HttpClient` и `Store`.                                                                                                   |
-| `domain`              | `nx g @tactical-ddd/nx:domain <name>`              | Создаёт ограниченный бизнес-домен (`contracts`, `core`, `ui`, `features`), его модули Inversify `ContainerModule` и междоменную изоляцию в ESLint.                                                      |
-| `composition-root`    | `nx g @tactical-ddd/nx:composition-root <project>` | Создаёт `apps/<project>/src/composition-root.ts` (`initAppContainer()`) с единственным экземпляром Inversify `Container` (TD-0017).                                                                     |
-| `agents-context-sync` | `nx g @tactical-ddd/nx:agents-context-sync`        | Синхронизирует архитектурные записи `TD-0001`..`TD-0017` в `docs/adr/td` и обновляет `AGENTS.md` / `CLAUDE.md`.                                                                                         |
+| Генератор             | Команда                                            | Назначение                                                                                                                                                                                                     |
+| --------------------- | -------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `init`                | `nx g @tactical-ddd/nx:init`                       | Полная инициализация рабочего пространства: настройки по умолчанию в `nx.json`, правила `@nx/enforce-module-boundaries`, Shared Kernel и пресет UI-фреймворка (`react`, `react-native`, `vue`, `lit`, `none`). |
+| `shared-kernel`       | `nx g @tactical-ddd/nx:shared-kernel`              | Создаёт `libs/shared/{contracts,utils,infrastructure}` с базовыми контрактами `HttpClient` и `Store`.                                                                                                          |
+| `domain`              | `nx g @tactical-ddd/nx:domain <name>`              | Создаёт ограниченный бизнес-домен (`contracts`, `core`, `ui`, `features`), его модули Inversify `ContainerModule` и междоменную изоляцию в ESLint.                                                             |
+| `composition-root`    | `nx g @tactical-ddd/nx:composition-root <project>` | Создаёт `apps/<project>/src/composition-root.ts` (`initAppContainer()`) с единственным экземпляром Inversify `Container` (TD-0017).                                                                            |
+| `agents-context-sync` | `nx g @tactical-ddd/nx:agents-context-sync`        | Синхронизирует архитектурные записи `TD-0001`..`TD-0017` в `docs/adr/td` и обновляет `AGENTS.md` / `CLAUDE.md`.                                                                                                |
 
 ---
 
@@ -35,14 +35,14 @@ npx nx g @tactical-ddd/nx:init \
 
 ### Опции
 
-| Опция             | Тип                                                           | По умолчанию  | Описание                                                                                        |
-| ----------------- | ------------------------------------------------------------- | ------------- | ----------------------------------------------------------------------------------------------- |
-| `prefix`          | `string`                                                      | —             | Префикс организации для импортов (например, `@my-org`).                                         |
-| `sharedDirectory` | `string`                                                      | `libs/shared` | Папка для библиотек Shared Kernel.                                                              |
-| `linter`          | `'eslint' \| 'none'`                                          | —             | Линтер для генерируемых библиотек.                                                              |
-| `unitTestRunner`  | `'jest' \| 'vitest' \| 'none'`                                | —             | Тестовый раннер (для пресета `vue` автоматически выбирается `vitest` или `none`).               |
-| `bundler`         | `'none' \| 'swc' \| 'tsc' \| 'rollup' \| 'vite' \| 'esbuild'` | `'none'`      | Сборщик библиотек.                                                                              |
-| `preset`          | `'none' \| 'react' \| 'react-native' \| 'vue'`                | `'none'`      | Устанавливает плагины фреймворка и runtime-пакет `@tactical-ddd/react` или `@tactical-ddd/vue`. |
+| Опция             | Тип                                                           | По умолчанию  | Описание                                                                                                             |
+| ----------------- | ------------------------------------------------------------- | ------------- | -------------------------------------------------------------------------------------------------------------------- |
+| `prefix`          | `string`                                                      | —             | Префикс организации для импортов (например, `@my-org`).                                                              |
+| `sharedDirectory` | `string`                                                      | `libs/shared` | Папка для библиотек Shared Kernel.                                                                                   |
+| `linter`          | `'eslint' \| 'none'`                                          | —             | Линтер для генерируемых библиотек.                                                                                   |
+| `unitTestRunner`  | `'jest' \| 'vitest' \| 'none'`                                | —             | Тестовый раннер (для пресетов `vue` и `lit` автоматически выбирается `vitest` или `none`).                           |
+| `bundler`         | `'none' \| 'swc' \| 'tsc' \| 'rollup' \| 'vite' \| 'esbuild'` | `'none'`      | Сборщик библиотек.                                                                                                   |
+| `preset`          | `'none' \| 'react' \| 'react-native' \| 'vue' \| 'lit'`       | `'none'`      | Устанавливает плагины фреймворка и runtime-пакет `@tactical-ddd/react`, `@tactical-ddd/vue` или `@tactical-ddd/lit`. |
 
 ---
 
