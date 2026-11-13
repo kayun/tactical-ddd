@@ -4,7 +4,7 @@ description: Code reviewer for tactical-ddd. Reviews a saved diff for correctnes
 model: opus
 effort: medium
 tools: Read, Grep, Bash, Write
-maxTurns: 15
+maxTurns: 40
 omitClaudeMd: true
 ---
 

@@ -4,7 +4,7 @@ description: Security reviewer for tactical-ddd, run when a diff touches a packa
 model: sonnet
 effort: medium
 tools: Read, Grep, Bash, Write
-maxTurns: 12
+maxTurns: 30
 omitClaudeMd: true
 ---
 

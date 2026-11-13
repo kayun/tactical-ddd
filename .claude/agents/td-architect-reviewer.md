@@ -4,7 +4,7 @@ description: Architecture reviewer for tactical-ddd. Checks a saved diff against
 model: opus
 effort: medium
 tools: Read, Grep, Bash, Write
-maxTurns: 15
+maxTurns: 40
 omitClaudeMd: true
 ---
 
