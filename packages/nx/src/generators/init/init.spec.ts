@@ -815,5 +815,61 @@ describe('init generator', () => {
         expect(deps()).not.toHaveProperty('@tactical-ddd/vue');
       });
     });
+
+    describe('lit preset', () => {
+      it('adds the Lit runtime, the context protocol and the bindings as production dependencies', async () => {
+        await initGenerator(tree, { ...baseOptions, preset: 'lit' });
+
+        expect(deps()).toEqual(
+          expect.objectContaining({
+            lit: expect.any(String),
+            '@lit/context': expect.any(String),
+            '@tactical-ddd/lit': expect.any(String),
+          }),
+        );
+      });
+
+      it('adds no framework generator plugin — Lit libraries come from @nx/js', async () => {
+        await initGenerator(tree, { ...baseOptions, preset: 'lit' });
+
+        expect(devDeps()).toHaveProperty('@nx/js');
+        expect(devDeps()).not.toHaveProperty('@nx/vue');
+        expect(devDeps()).not.toHaveProperty('@nx/react');
+        expect(deps()).not.toHaveProperty('@tactical-ddd/vue');
+        expect(deps()).not.toHaveProperty('@tactical-ddd/react');
+      });
+
+      it('leaves a lit version the workspace already manages untouched, and still adds the rest', async () => {
+        updateJson(tree, 'package.json', (json) => {
+          json.dependencies = { ...json.dependencies, lit: '3.1.0' };
+          return json;
+        });
+
+        await initGenerator(tree, { ...baseOptions, preset: 'lit' });
+
+        expect(deps()['lit']).toBe('3.1.0');
+        expect(deps()).toHaveProperty('@lit/context');
+        expect(deps()).toHaveProperty('@tactical-ddd/lit');
+      });
+
+      it('hands the preset on to the domain generator through nx.json', async () => {
+        await initGenerator(tree, { ...baseOptions, preset: 'lit' });
+
+        const generators = readNxJson(tree)?.generators as Record<
+          string,
+          Record<string, Record<string, unknown>>
+        >;
+
+        expect(generators['@tactical-ddd/nx']['domain']['preset']).toBe('lit');
+      });
+
+      it('does not pull in Lit without the lit preset', async () => {
+        await initGenerator(tree, baseOptions);
+
+        expect(deps()).not.toHaveProperty('lit');
+        expect(deps()).not.toHaveProperty('@lit/context');
+        expect(deps()).not.toHaveProperty('@tactical-ddd/lit');
+      });
+    });
   });
 });

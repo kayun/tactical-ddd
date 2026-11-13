@@ -5,6 +5,7 @@ import {
   bindingsPackage,
   bindingsRuntimeDependencies,
   bindingsVersion,
+  TACTICAL_DDD_LIT,
   TACTICAL_DDD_REACT,
   TACTICAL_DDD_VUE,
   tacticalDddVersion,
@@ -31,6 +32,10 @@ describe('bindings-runtime', () => {
 
     it('maps vue to the Vue bindings', () => {
       expect(bindingsPackage('vue')).toBe(TACTICAL_DDD_VUE);
+    });
+
+    it('maps lit to the Lit bindings', () => {
+      expect(bindingsPackage('lit')).toBe(TACTICAL_DDD_LIT);
     });
 
     it('maps none (and an absent preset) to no package', () => {

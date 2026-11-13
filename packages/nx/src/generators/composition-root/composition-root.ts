@@ -293,6 +293,19 @@ function logMountingSnippet(
         ].join('\n'),
       );
       return;
+    case 'lit':
+      info(
+        [
+          'Provide the container before the module that defines the root element is loaded:',
+          "  import { provideContainer } from '@tactical-ddd/lit';",
+          "  import { initAppContainer } from './composition-root';",
+          '  const app = initAppContainer();',
+          '  provideContainer(document.body, app.container);',
+          "  await import('./app-root');",
+          'Elements resolve a domain with its features controller (`new <Name>FacadeController(this)`).',
+        ].join('\n'),
+      );
+      return;
     default:
       info(
         'Call `initAppContainer()` once at start-up and keep `dispose` for teardown.',

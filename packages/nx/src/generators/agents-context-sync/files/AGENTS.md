@@ -155,7 +155,10 @@ core/src/lib/
   anything from `core` — and **`use<Name>Facade()`**, a hook (React) or
   composable (Vue) that resolves `<Name>Facade.$` through the bridge
   (`useInjection` from `@tactical-ddd/react` or `@tactical-ddd/vue`). Screens
-  call it and hand the facade to `useWatch`.
+  call it and hand the facade to `useWatch`. Under the `lit` preset the same
+  job is done by **`<Name>FacadeController`**, a reactive controller over
+  `InjectionController` from `@tactical-ddd/lit`: an element keeps it as a
+  field and hands the facade to a `WatchController`.
 - May import `shared/*`, own `contracts`, and other domains' `contracts` — never
   own `core`: the domain is reached through `<Name>Facade.$`, and
   `<name>CoreModule` is loaded by the composition root only. (The lint boundary
@@ -171,7 +174,9 @@ infrastructure adapters and the config ports, loads every domain's `core` and
 only file in the workspace that imports a `core` module or an infrastructure
 adapter.** A React app mounts `<DIProvider container={container}>` from
 `@tactical-ddd/react`; a Vue app installs `app.use(diPlugin, { container })` from
-`@tactical-ddd/vue`. Libraries declare bindings in `ContainerModule`s; only the
+`@tactical-ddd/vue`; a Lit app calls `provideContainer(document.body, container)`
+from `@tactical-ddd/lit` before the module that defines its root element is
+loaded. Libraries declare bindings in `ContainerModule`s; only the
 application instantiates the `Container` that resolves them.
 
 ---

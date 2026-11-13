@@ -15,9 +15,9 @@
     },
     "preset": {
       "type": "string",
-      "enum": ["none", "react", "react-native", "vue"],
+      "enum": ["none", "react", "react-native", "vue", "lit"],
       "default": "none",
-      "description": "Framework of the application, used only to print how the container is mounted ('react'/'react-native': DIProvider from @tactical-ddd/react; 'vue': diPlugin from @tactical-ddd/vue). The entry file is never edited.",
+      "description": "Framework of the application, used only to print how the container is mounted ('react'/'react-native': DIProvider from @tactical-ddd/react; 'vue': diPlugin from @tactical-ddd/vue; 'lit': provideContainer from @tactical-ddd/lit). The entry file is never edited.",
       "x-prompt": {
         "message": "Which framework does the application render with?",
         "type": "list",
@@ -31,7 +31,14 @@
             "value": "react-native",
             "label": "React Native (DIProvider from @tactical-ddd/react)"
           },
-          { "value": "vue", "label": "Vue 3 (diPlugin from @tactical-ddd/vue)" }
+          {
+            "value": "vue",
+            "label": "Vue 3 (diPlugin from @tactical-ddd/vue)"
+          },
+          {
+            "value": "lit",
+            "label": "Lit (provideContainer from @tactical-ddd/lit)"
+          }
         ]
       }
     }

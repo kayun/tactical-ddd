@@ -1098,6 +1098,187 @@ describe('domain generator', () => {
     });
   });
 
+  describe('lit preset', () => {
+    const litOptions: DomainGeneratorSchema = {
+      ...baseOptions,
+      preset: 'lit',
+      unitTestRunner: 'vitest',
+      layers: ['ui', 'features'],
+    };
+
+    const lib = (root: string, file: string): string[] =>
+      readJson(tree, `${root}/${file}`).compilerOptions?.lib ?? [];
+
+    beforeEach(() => {
+      mockVueLibraryGenerator.mockClear();
+      mockReactLibraryGenerator.mockClear();
+    });
+
+    it('generates ui and features with @nx/js — Nx has no Lit plugin to delegate to', async () => {
+      await domainGenerator(tree, litOptions);
+
+      expect(mockVueLibraryGenerator).not.toHaveBeenCalled();
+      expect(mockReactLibraryGenerator).not.toHaveBeenCalled();
+      expect(readProjectConfiguration(tree, 'orders-ui').tags).toEqual(
+        expect.arrayContaining([
+          LibraryScope.Domain,
+          'domain:orders',
+          LibraryType.Ui,
+        ]),
+      );
+      expect(readProjectConfiguration(tree, 'orders-features').tags).toEqual(
+        expect.arrayContaining([
+          LibraryScope.Domain,
+          'domain:orders',
+          LibraryType.Features,
+        ]),
+      );
+    });
+
+    it('gives the lib and the spec tsconfig the DOM lib — a spec defines elements too', async () => {
+      await domainGenerator(tree, { ...litOptions, layers: ['ui'] });
+
+      expect(lib('libs/orders/ui', 'tsconfig.lib.json')).toContain('DOM');
+      expect(lib('libs/orders/ui', 'tsconfig.spec.json')).toContain('DOM');
+    });
+
+    it('tests with Vitest in jsdom', async () => {
+      await domainGenerator(tree, { ...litOptions, layers: ['ui'] });
+
+      const config = [
+        'vite.config.ts',
+        'vite.config.mts',
+        'vitest.config.ts',
+        'vitest.config.mts',
+      ]
+        .map((file) => tree.read(`libs/orders/ui/${file}`, 'utf-8'))
+        .find((content) => content != null);
+
+      expect(config).toContain("environment: 'jsdom'");
+    });
+
+    it('coerces a non-vitest runner to none — lit ships ES modules only, which jest does not load', async () => {
+      await domainGenerator(tree, {
+        ...litOptions,
+        layers: ['ui'],
+        unitTestRunner: 'jest',
+      });
+
+      expect(
+        tree
+          .children('libs/orders/ui')
+          .filter((file) => /^jest\.config\./.test(file)),
+      ).toEqual([]);
+      expect(tree.exists('libs/orders/ui/tsconfig.spec.json')).toBe(false);
+      // The DOM lib is still there for the library itself.
+      expect(lib('libs/orders/ui', 'tsconfig.lib.json')).toContain('DOM');
+    });
+
+    it('scaffolds the features module and the facade controller over @tactical-ddd/lit', async () => {
+      await domainGenerator(tree, { ...litOptions, layers: ['features'] });
+
+      const module =
+        tree.read(
+          'libs/orders/features/src/lib/orders-features.module.ts',
+          'utf-8',
+        ) ?? '';
+      const controller =
+        tree.read(
+          'libs/orders/features/src/lib/controllers/orders-facade.controller.ts',
+          'utf-8',
+        ) ?? '';
+      const barrel =
+        tree.read('libs/orders/features/src/index.ts', 'utf-8') ?? '';
+
+      expect(module).toContain(
+        'export const ordersFeaturesModule = new ContainerModule(',
+      );
+      expect(controller).toContain(
+        `import { InjectionController, type InjectionHost } from '@tactical-ddd/lit'`,
+      );
+      expect(controller).toContain(
+        'export class OrdersFacadeController extends InjectionController<OrdersFacade>',
+      );
+      expect(controller).toContain('super(host, OrdersFacade.$)');
+      expect(barrel).toContain('orders-features.module');
+      expect(barrel).toContain('controllers/orders-facade.controller');
+      // Neither a React hook nor a Vue composable under the Lit preset, and no
+      // `use*` function: Lit composes with controllers (ADR-0002).
+      expect(tree.exists('libs/orders/features/src/lib/hooks')).toBe(false);
+      expect(tree.exists('libs/orders/features/src/lib/composables')).toBe(
+        false,
+      );
+      expect(controller).not.toMatch(/export (const|function) use/);
+    });
+
+    it('removes the sample @nx/js writes, which the replaced barrel no longer exports', async () => {
+      await domainGenerator(tree, { ...litOptions, layers: ['features'] });
+
+      expect(
+        tree.exists('libs/orders/features/src/lib/orders-features.ts'),
+      ).toBe(false);
+      expect(
+        tree.exists('libs/orders/features/src/lib/orders-features.spec.ts'),
+      ).toBe(false);
+    });
+
+    it('adds the Lit runtime, the bindings and the container to the workspace', async () => {
+      await domainGenerator(tree, { ...litOptions, layers: ['features'] });
+
+      expect(readJson(tree, 'package.json').dependencies).toEqual(
+        expect.objectContaining({
+          lit: expect.any(String),
+          '@lit/context': expect.any(String),
+          '@tactical-ddd/lit': expect.any(String),
+          inversify: expect.any(String),
+        }),
+      );
+    });
+
+    it('adds the Lit runtime for a ui layer alone, without the bindings it does not use', async () => {
+      await domainGenerator(tree, { ...litOptions, layers: ['ui'] });
+
+      const deps = readJson(tree, 'package.json').dependencies ?? {};
+
+      expect(deps).toHaveProperty('lit');
+      expect(deps).not.toHaveProperty('@tactical-ddd/lit');
+    });
+
+    it('leaves the versions the workspace already manages untouched', async () => {
+      updateJson(tree, 'package.json', (json) => {
+        json.dependencies = {
+          ...json.dependencies,
+          lit: '3.1.0',
+          '@tactical-ddd/lit': '0.2.0',
+        };
+        return json;
+      });
+
+      await domainGenerator(tree, { ...litOptions, layers: ['features'] });
+
+      const deps = readJson(tree, 'package.json').dependencies;
+
+      expect(deps['lit']).toBe('3.1.0');
+      expect(deps['@tactical-ddd/lit']).toBe('0.2.0');
+    });
+
+    it('changes nothing on a second run', async () => {
+      await domainGenerator(tree, litOptions);
+
+      const snapshot = () =>
+        ['libs/orders/ui', 'libs/orders/features'].flatMap((root) =>
+          ['tsconfig.lib.json', 'tsconfig.spec.json', 'src/index.ts'].map(
+            (file) => tree.read(`${root}/${file}`, 'utf-8'),
+          ),
+        );
+      const before = snapshot();
+
+      await domainGenerator(tree, litOptions);
+
+      expect(snapshot()).toEqual(before);
+    });
+  });
+
   describe('react preset', () => {
     const reactOptions: DomainGeneratorSchema = {
       ...baseOptions,

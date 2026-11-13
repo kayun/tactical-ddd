@@ -47,6 +47,7 @@ import {
   applyExportsAwareResolution,
 } from '../../utils/decorator-compiler-options';
 import { applyContainerJestTransform } from '../../utils/jest-container-transform';
+import { litRuntimeDependencies } from '../../utils/lit-runtime';
 import { declareDependencies } from '../../utils/declare-dependencies';
 import { workspacePackageRange } from '../../utils/workspace-package-range';
 
@@ -239,6 +240,10 @@ export async function domainGenerator(
   // The `vue` preset is absent on purpose: `@nx/vue:library` runs without
   // `skipPackageJson` (see `generateLayerLibrary`) and declares `vue` itself,
   // keeping an existing version, so adding it here would be redundant.
+  //
+  // The `lit` preset has no framework generator to do that: its layers come
+  // from `@nx/js`, which knows nothing about Lit, so `lit` and `@lit/context`
+  // are added here, on the same only-when-absent terms.
   // The facade templates are written against the runtime kernel (`Facade`,
   // `Command`), so the workspace needs it installed. Added on the same terms as
   // the framework runtimes: only when the workspace manages no version yet, so a
@@ -286,7 +291,9 @@ export async function domainGenerator(
         ? reactRuntimeDependencies(tree)
         : options.preset === 'react-native'
           ? reactNativeRuntimeDependencies(tree)
-          : {};
+          : options.preset === 'lit'
+            ? litRuntimeDependencies(tree)
+            : {};
 
     if (Object.keys(runtime).length > 0) {
       tasks.push(addDependenciesToPackageJson(tree, runtime, {}));
@@ -321,26 +328,30 @@ export async function domainGenerator(
 
 /**
  * The template group the `features` layer of a preset is scaffolded from: the
- * React hooks serve the web and React Native alike, Vue gets composables, and
- * the framework-agnostic preset gets no features scaffolding at all — there is
- * no bindings package to build a `use<Name>Facade` on.
+ * React hooks serve the web and React Native alike, Vue gets composables, Lit
+ * gets a reactive controller (ADR-0002), and the framework-agnostic preset gets
+ * no features scaffolding at all — there is no bindings package to build a
+ * `use<Name>Facade` on.
  */
 function featuresTemplateGroup(
   options: DomainGeneratorSchema,
-): 'react' | 'vue' | undefined {
+): 'react' | 'vue' | 'lit' | undefined {
   switch (options.preset) {
     case 'react':
     case 'react-native':
       return 'react';
     case 'vue':
       return 'vue';
+    case 'lit':
+      return 'lit';
     default:
       return undefined;
   }
 }
 
 /**
- * Writes the features module and the `use<Name>Facade` hook/composable
+ * Writes the features module and the `use<Name>Facade` hook/composable — the
+ * `<Name>FacadeController` under the `lit` preset —
  * (TD-0017) over the library the framework generator produced, replacing its
  * sample component and barrel, and declares what the templates import. Returns
  * the install callback of the jest transform's own dependency, when it added
@@ -368,13 +379,16 @@ function scaffoldFeatures(
   // The framework generators write a sample component (and its spec) named
   // after the project and export it from the barrel. The barrel is replaced
   // below, so the sample would be dead code — and its spec would still import
-  // it — hence both go.
+  // it — hence both go. `@nx/js` (the `lit` preset) writes a plain `.ts`
+  // sample, which the feature module's own `.module.ts` name does not collide
+  // with.
   const sample = names(`${options.name}-features`).fileName;
   for (const extension of [
     '.tsx',
     '.spec.tsx',
     '.module.css',
     '.vue',
+    '.ts',
     '.spec.ts',
   ]) {
     tree.delete(`${layer.root}/src/lib/${sample}${extension}`);
@@ -427,6 +441,8 @@ function layerName(options: DomainGeneratorSchema, layer: string): string {
  * - `react`: `@nx/react`'s generator (web — renders to the DOM).
  * - `react-native`: `@nx/react-native`'s generator (native views, no DOM).
  * - `vue`: `@nx/vue`'s generator (web — SFCs, Vitest).
+ * - `lit`: `@nx/js` plus the DOM lib in the lib and spec `tsconfig`s (web
+ *   components, Vitest in jsdom) — Nx ships no Lit plugin to delegate to.
  * - `none`: `@nx/js` plus the DOM lib in the library `tsconfig` so browser
  *   globals type-check.
  *
@@ -517,6 +533,34 @@ async function generateLayerLibrary(
     });
   }
 
+  if (options.preset === 'lit') {
+    // Nx ships no Lit plugin, and a Lit element is plain TypeScript over the
+    // DOM, so the library is an `@nx/js` one (ADR-0003).
+    //
+    // `lit` and `@lit/context` publish ES modules only, which jest's CommonJS
+    // runtime does not load without a transform entry per library; Vitest
+    // does, so — like the Vue path — anything that isn't `vitest` falls back
+    // to `none` rather than producing a library whose first spec cannot
+    // import an element. `jsdom` because a spec creates elements.
+    const task = await jsLibraryGenerator(tree, {
+      name: layer.name,
+      directory: layer.root,
+      addPlugin: true,
+      unitTestRunner: options.unitTestRunner === 'vitest' ? 'vitest' : 'none',
+      testEnvironment: 'jsdom',
+      bundler: options.bundler,
+      linter: options.linter,
+      tags: layer.tags,
+    });
+    // The spec config too: a spec defines elements and reads the DOM, and the
+    // spec tsconfig does not inherit the lib one.
+    addDomLibToTsConfig(tree, layer.root, [
+      'tsconfig.lib.json',
+      'tsconfig.spec.json',
+    ]);
+    return task;
+  }
+
   const task = await jsLibraryGenerator(tree, {
     name: layer.name,
     directory: layer.root,
@@ -530,17 +574,32 @@ async function generateLayerLibrary(
   return task;
 }
 
-/** Adds the `DOM` lib to a library's `tsconfig.lib.json` (idempotent). */
-function addDomLibToTsConfig(tree: Tree, root: string) {
-  updateJson(tree, `${root}/tsconfig.lib.json`, (json) => {
-    json.compilerOptions ??= {};
-    if (!json.compilerOptions.lib) {
-      json.compilerOptions.lib = ['ESNext', 'DOM'];
-    } else if (!json.compilerOptions.lib.includes('DOM')) {
-      json.compilerOptions.lib.push('DOM');
+/**
+ * Adds the `DOM` lib to a library's tsconfigs — `tsconfig.lib.json` unless told
+ * otherwise; a file the library does not have is skipped (idempotent).
+ */
+function addDomLibToTsConfig(
+  tree: Tree,
+  root: string,
+  files: string[] = ['tsconfig.lib.json'],
+) {
+  for (const file of files) {
+    const path = `${root}/${file}`;
+
+    if (!tree.exists(path)) {
+      continue;
     }
-    return json;
-  });
+
+    updateJson(tree, path, (json) => {
+      json.compilerOptions ??= {};
+      if (!json.compilerOptions.lib) {
+        json.compilerOptions.lib = ['ESNext', 'DOM'];
+      } else if (!json.compilerOptions.lib.includes('DOM')) {
+        json.compilerOptions.lib.push('DOM');
+      }
+      return json;
+    });
+  }
 }
 
 export default domainGenerator;

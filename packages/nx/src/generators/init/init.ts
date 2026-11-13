@@ -18,7 +18,9 @@ import {
   reactRuntimeDependencies,
 } from '../../utils/react-runtime';
 import { vueRuntimeDependencies } from '../../utils/vue-runtime';
+import { litRuntimeDependencies } from '../../utils/lit-runtime';
 import {
+  TACTICAL_DDD_LIT,
   TACTICAL_DDD_REACT,
   TACTICAL_DDD_VUE,
   tacticalDddVersion,
@@ -112,7 +114,9 @@ export async function initGenerator(
  * `unitTestRunner`. A framework preset additionally pulls in its Nx generator
  * plugin (dev-time) plus the matching `@tactical-ddd/*` bindings as a production
  * dependency — `@tactical-ddd/react` for `react`/`react-native`,
- * `@tactical-ddd/vue` for `vue`.
+ * `@tactical-ddd/vue` for `vue`. The `lit` preset has no generator plugin to
+ * pull in — Nx ships none for Lit, and its libraries come from `@nx/js`, which
+ * is always declared — so it adds `@tactical-ddd/lit` and the Lit runtime only.
  *
  * The `react`/`react-dom` runtime is treated carefully: a React workspace
  * already ships its own React, and declaring our own range on top adds nothing
@@ -177,6 +181,14 @@ function ensureGeneratorDependencies(
     // there are no halves to keep in step. Still only added when the workspace
     // manages none yet, so an existing pin is never re-resolved.
     Object.assign(dependencies, vueRuntimeDependencies(tree));
+  } else if (options.preset === 'lit') {
+    // Run-time: our Lit bindings always ship in the app. There is no dev-time
+    // half: Lit libraries are generated with `@nx/js`, declared above.
+    dependencies[TACTICAL_DDD_LIT] = tacticalDddVersion();
+
+    // Run-time: `lit` and `@lit/context` (the protocol the bindings carry the
+    // container through), each only when the workspace manages none yet.
+    Object.assign(dependencies, litRuntimeDependencies(tree));
   }
 
   return addDependenciesToPackageJson(tree, dependencies, devDependencies);

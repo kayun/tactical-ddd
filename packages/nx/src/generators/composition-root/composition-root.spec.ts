@@ -383,6 +383,19 @@ describe('composition-root generator', () => {
         expect.stringContaining('use(diPlugin, { container: app.container })'),
       );
     });
+
+    it('shows provideContainer, ahead of the root element, for Lit', async () => {
+      await compositionRootGenerator(tree, { project: APP, preset: 'lit' });
+
+      expect(log).toHaveBeenCalledWith(
+        expect.stringContaining(
+          'provideContainer(document.body, app.container)',
+        ),
+      );
+      expect(log).toHaveBeenCalledWith(
+        expect.stringContaining("await import('./app-root')"),
+      );
+    });
   });
 
   describe('validation', () => {

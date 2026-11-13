@@ -8,8 +8,11 @@ export const TACTICAL_DDD_REACT = '@tactical-ddd/react';
 /** The Tactical DDD Vue runtime bindings package. */
 export const TACTICAL_DDD_VUE = '@tactical-ddd/vue';
 
+/** The Tactical DDD Lit runtime bindings package. */
+export const TACTICAL_DDD_LIT = '@tactical-ddd/lit';
+
 /** A framework preset the generators accept. */
-export type FrameworkPreset = 'none' | 'react' | 'react-native' | 'vue';
+export type FrameworkPreset = 'none' | 'react' | 'react-native' | 'vue' | 'lit';
 
 /**
  * Version specifier to install the `@tactical-ddd/*` bindings at. Every runtime
@@ -32,7 +35,8 @@ export function tacticalDddVersion(): string {
 /**
  * The bindings package a preset's `features` layer is written against:
  * `@tactical-ddd/react` for both React presets (the hooks are the same on the
- * web and on native), `@tactical-ddd/vue` for Vue, nothing for `none`.
+ * web and on native), `@tactical-ddd/vue` for Vue, `@tactical-ddd/lit` for Lit,
+ * nothing for `none`.
  */
 export function bindingsPackage(
   preset: FrameworkPreset | undefined,
@@ -43,6 +47,8 @@ export function bindingsPackage(
       return TACTICAL_DDD_REACT;
     case 'vue':
       return TACTICAL_DDD_VUE;
+    case 'lit':
+      return TACTICAL_DDD_LIT;
     default:
       return undefined;
   }
