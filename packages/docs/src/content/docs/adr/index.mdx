@@ -1,31 +1,32 @@
 ---
-title: Architecture Decision Records (TD-0001..TD-0017)
-description: Complete catalog of @tactical-ddd Architecture Decision Records (TD-0001 through TD-0017) with decisions, consequences for code, and violation signals.
+title: Architecture Decision Records (TD-0001..TD-0018)
+description: Complete catalog of @tactical-ddd Architecture Decision Records (TD-0001 through TD-0018) with decisions, consequences for code, and violation signals.
 ---
 
-Every workspace scaffolded by `@tactical-ddd/nx` is governed by 17 formal **Architecture Decision Records** (`TD-0001` through `TD-0017`). Running `npx nx g @tactical-ddd/nx:agents-context-sync` copies these records into `docs/adr/td/` in your workspace and links them into `AGENTS.md` / `CLAUDE.md`.
+Every workspace scaffolded by `@tactical-ddd/nx` is governed by 18 formal **Architecture Decision Records** (`TD-0001` through `TD-0018`; `TD-0018` is proposed). Running `npx nx g @tactical-ddd/nx:agents-context-sync` copies these records into `docs/adr/td/` in your workspace and links them into `AGENTS.md` / `CLAUDE.md`.
 
 ## Summary Table
 
-| ID                                                                                           | Decision                                                                 | Read it before…                                                              |
-| -------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ | ---------------------------------------------------------------------------- |
-| [TD-0001](#td-0001--contracts-contain-types-only-plus-di-tokens-and-string-enums)            | Contracts contain types only, plus DI tokens and string enums            | adding anything to a `contracts` library                                     |
-| [TD-0002](#td-0002--a-domains-only-public-surface-is-its-facade)                             | A domain's only public surface is its facade                             | exporting something new from `core`, or consuming another domain             |
-| [TD-0003](#td-0003--cross-domain-communication-goes-through-contracts-never-via-shared-code) | Cross-domain communication goes through contracts, never via shared code | two domains needing the same data, or reaching for a `shared/*` module       |
-| [TD-0004](#td-0004--inside-core-dependencies-point-inward)                                   | Inside `core`, dependencies point inward                                 | adding a port, an adapter, or a use case                                     |
-| [TD-0005](#td-0005--the-shared-kernel-stays-business-agnostic-and-split-in-three)            | The shared kernel stays business-agnostic and split in three             | putting anything in `libs/shared/*`, or configuring an adapter               |
-| [TD-0006](#td-0006--boundaries-are-enforced-at-lint-time-by-two-complementary-rules)         | Boundaries are enforced at lint time, by two complementary rules         | editing `tags`, or disabling a boundary rule                                 |
-| [TD-0007](#td-0007--generators-own-scaffolding-dev-time-never-leaks-into-run-time)           | Generators own scaffolding; dev-time never leaks into run-time           | creating a library or domain, or patching a generated file                   |
-| [TD-0008](#td-0008--value-and-freshness-are-one-state-reads-split-by-nature)                 | Value and freshness are one state; reads split by nature                 | adding a read method to a facade, or rendering loaded data                   |
-| [TD-0009](#td-0009--notifications-go-to-the-bus-state-goes-to-a-watch)                       | Notifications go to the bus, state goes to a watch                       | adding a domain event, or a second way to learn the same thing               |
-| [TD-0010](#td-0010--commands-return-no-data--nothing-or-how-they-went)                       | Commands return no data — nothing, or how they went                      | giving a write a return type, or reading a command's result                  |
-| [TD-0011](#td-0011--each-domain-concept-maps-to-one-kernel-primitive)                        | Each domain concept maps to one kernel primitive                         | adding a class to `domain`, or deciding entity vs value object               |
-| [TD-0012](#td-0012--a-repository-is-identity-not-storage)                                    | A repository is identity, not storage                                    | naming a new port, or adding a method to a repository                        |
-| [TD-0013](#td-0013--an-aggregate-is-the-unit-of-change)                                      | An aggregate is the unit of change                                       | modelling a change that spans objects, or adding a repository                |
-| [TD-0014](#td-0014--the-bus-carries-facts-only-and-never-fails-loudly)                       | The bus carries facts, and never fails loudly                            | publishing an event, subscribing to one, or replacing the bus                |
-| [TD-0015](#td-0015--announcing-is-not-part-of-the-write)                                     | Announcing is not part of the write                                      | publishing after a save, handling an event, or making a fact durable         |
-| [TD-0016](#td-0016--one-resolver-per-endpoint-and-no-cache-inside-it)                        | One resolver per endpoint, and no cache inside it                        | calling a server from `core`, or caching what it returned                    |
-| [TD-0017](#td-0017--inversify-is-the-container-and-the-application-is-its-composition-root)  | inversify is the container, and the application is its composition root  | binding a class, exporting from `core`/`features`, or creating a `Container` |
+| ID                                                                                                 | Decision                                                                                    | Read it before…                                                                               |
+| -------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| [TD-0001](#td-0001--contracts-contain-types-only-plus-di-tokens-and-string-enums)                  | Contracts contain types only, plus DI tokens and string enums                               | adding anything to a `contracts` library                                                      |
+| [TD-0002](#td-0002--a-domains-only-public-surface-is-its-facade)                                   | A domain's only public surface is its facade                                                | exporting something new from `core`, or consuming another domain                              |
+| [TD-0003](#td-0003--cross-domain-communication-goes-through-contracts-never-via-shared-code)       | Cross-domain communication goes through contracts, never via shared code                    | two domains needing the same data, or reaching for a `shared/*` module                        |
+| [TD-0004](#td-0004--inside-core-dependencies-point-inward)                                         | Inside `core`, dependencies point inward                                                    | adding a port, an adapter, or a use case                                                      |
+| [TD-0005](#td-0005--the-shared-kernel-stays-business-agnostic-and-split-in-three)                  | The shared kernel stays business-agnostic and split in three                                | putting anything in `libs/shared/*`, or configuring an adapter                                |
+| [TD-0006](#td-0006--boundaries-are-enforced-at-lint-time-by-two-complementary-rules)               | Boundaries are enforced at lint time, by two complementary rules                            | editing `tags`, or disabling a boundary rule                                                  |
+| [TD-0007](#td-0007--generators-own-scaffolding-dev-time-never-leaks-into-run-time)                 | Generators own scaffolding; dev-time never leaks into run-time                              | creating a library or domain, or patching a generated file                                    |
+| [TD-0008](#td-0008--value-and-freshness-are-one-state-reads-split-by-nature)                       | Value and freshness are one state; reads split by nature                                    | adding a read method to a facade, or rendering loaded data                                    |
+| [TD-0009](#td-0009--notifications-go-to-the-bus-state-goes-to-a-watch)                             | Notifications go to the bus, state goes to a watch                                          | adding a domain event, or a second way to learn the same thing                                |
+| [TD-0010](#td-0010--commands-return-no-data--nothing-or-how-they-went)                             | Commands return no data — nothing, or how they went                                         | giving a write a return type, or reading a command's result                                   |
+| [TD-0011](#td-0011--each-domain-concept-maps-to-one-kernel-primitive)                              | Each domain concept maps to one kernel primitive                                            | adding a class to `domain`, or deciding entity vs value object                                |
+| [TD-0012](#td-0012--a-repository-is-identity-not-storage)                                          | A repository is identity, not storage                                                       | naming a new port, or adding a method to a repository                                         |
+| [TD-0013](#td-0013--an-aggregate-is-the-unit-of-change)                                            | An aggregate is the unit of change                                                          | modelling a change that spans objects, or adding a repository                                 |
+| [TD-0014](#td-0014--the-bus-carries-facts-only-and-never-fails-loudly)                             | The bus carries facts, and never fails loudly                                               | publishing an event, subscribing to one, or replacing the bus                                 |
+| [TD-0015](#td-0015--announcing-is-not-part-of-the-write)                                           | Announcing is not part of the write                                                         | publishing after a save, handling an event, or making a fact durable                          |
+| [TD-0016](#td-0016--one-resolver-per-endpoint-and-no-cache-inside-it)                              | One resolver per endpoint, and no cache inside it                                           | calling a server from `core`, or caching what it returned                                     |
+| [TD-0017](#td-0017--inversify-is-the-container-and-the-application-is-its-composition-root)        | inversify is the container, and the application is its composition root                     | binding a class, exporting from `core`/`features`, or creating a `Container`                  |
+| [TD-0018](#td-0018--only-the-composition-root-depends-on-core-and-infrastructure-enforced-by-tags) | Only the composition root depends on `core` and infrastructure, enforced by tags (proposed) | importing `core` or `shared/infrastructure` outside an application, or tagging an application |
 
 ---
 
@@ -46,7 +47,7 @@ Every workspace scaffolded by `@tactical-ddd/nx` is governed by 17 formal **Arch
 
 ### TD-0004 — Inside `core`, dependencies point inward
 
-- **Consequences:** `core/src/lib` is divided into `domain/`, `application/`, and `infrastructure/`. Dependencies point strictly inward: `infrastructure/` → `application/` → `domain/`.
+- **Consequences:** `core/src/lib` is divided into `domain/`, `application/`, and `infrastructure/`. Dependencies point strictly inward: `infrastructure/` → `application/` → `domain/`. From outside the library, `domain/` imports only the building blocks of `@tactical-ddd/core`, types from `contracts` and pure helpers from the shared `utils`.
 - **Violation signals:** `domain/` importing from `application/` or `infrastructure/`, or `application/` importing a concrete adapter from `infrastructure/`.
 
 ### TD-0005 — The shared kernel stays business-agnostic and split in three
@@ -113,3 +114,9 @@ Every workspace scaffolded by `@tactical-ddd/nx` is governed by 17 formal **Arch
 
 - **Consequences:** Inversify (`^8`) is the DI container. `core` classes use `@injectable()` and `@inject(Token.$)` on every constructor parameter and are bound in `.inSingletonScope()` inside `<name>CoreModule`. `apps/<app>/src/composition-root.ts` (`initAppContainer()`) is the sole place calling `new Container()`. React uses `DIProvider` + `useInjection`; Vue uses `diPlugin` + `useInjection`.
 - **Violation signals:** `new Container()` outside `composition-root.ts`, `import 'reflect-metadata'`, value imports of `inversify` in `contracts`, or exporting `Core<Name>Facade` from `core/src/index.ts`.
+
+### TD-0018 — Only the composition root depends on `core` and infrastructure, enforced by tags
+
+- **Status:** proposed — amends TD-0006 once accepted.
+- **Consequences:** The application that owns a composition root carries the tag `type:app` (added by the `composition-root` generator), and `type:app` is the only source tag whose constraint lists `type:core` and `type:infrastructure` together with `type:features`. `type:features` may depend on `type:contracts`, `type:utils`, `type:ui`, `type:testing` and `type:features` only; `type:core` on `type:contracts`, `type:utils` and `type:core` — a shared adapter is injected by its port from `shared/contracts` and bound in `composition-root.ts`. A migration brings workspaces initialised before the record to the same constraints and tags only the applications that have a `src/composition-root.ts`.
+- **Violation signals:** `type:infrastructure` in the `type:core` or `type:features` constraint, `type:core` in the `type:features` constraint, `type:app` on a library or on an application without a composition root, or an import of `<name>CoreModule`, `start<Name>` or a `shared/infrastructure` adapter under `libs/*/features/**` or `libs/*/core/**`.
