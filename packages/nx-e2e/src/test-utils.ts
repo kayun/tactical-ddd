@@ -5,11 +5,11 @@ import { tmpdir } from 'os';
 
 /**
  * Major Nx version the e2e workspaces are created and pinned to, taken from the
- * `E2E_NX_VERSION` env var (defaults to `23`). The suite is run once per
+ * `E2E_NX_VERSION` env var (defaults to `24`). The suite is run once per
  * supported major (see the `generators:e2e:*` scripts) so the generators are
  * verified against every Nx version the plugin claims to support.
  */
-export const E2E_NX_VERSION = process.env.E2E_NX_VERSION ?? '23';
+export const E2E_NX_VERSION = process.env.E2E_NX_VERSION ?? '24';
 
 /**
  * The two project-linking strategies Nx workspaces can use, which the generators
@@ -27,7 +27,7 @@ export const WORKSPACE_TYPES = ['ts-solution', 'tsconfig-paths'] as const;
 export type WorkspaceType = (typeof WORKSPACE_TYPES)[number];
 
 // `@nx/*` packages pinned to {@link E2E_NX_VERSION}. Installing the plugin pulls
-// the newest version satisfying its `^22 || ^23` range (i.e. 23) and its peers
+// the newest version satisfying its `^22 || ^23 || ^24` range (i.e. 24) and its peers
 // can drag the whole workspace up with it, so we pin these back to the target
 // major to keep the workspace faithfully on the version under test.
 const PINNED_NX_PACKAGES = [
@@ -336,16 +336,21 @@ export function createWorkspaceReader(projectDirectory: string) {
   // when the target passes and the combined stdout/stderr otherwise (a non-zero
   // exit is captured here, never thrown). The daemon is disabled so the project
   // graph reflects the files we just wrote rather than a stale snapshot; `env`
-  // adds what one target needs on top.
+  // adds what one target needs on top. `--output-style=static` keeps the failed
+  // task's own log in that output: Nx 24 otherwise prints a summary with a path
+  // to the log, and the specs assert on the rule names the linter reports.
   const nxOutput =
     (target: string, env: NodeJS.ProcessEnv = {}) =>
     (project: string): string => {
       try {
-        execSync(`npx nx ${target} ${project} --skip-nx-cache`, {
-          cwd: projectDirectory,
-          stdio: 'pipe',
-          env: { ...process.env, NX_DAEMON: 'false', ...env },
-        });
+        execSync(
+          `npx nx ${target} ${project} --skip-nx-cache --output-style=static`,
+          {
+            cwd: projectDirectory,
+            stdio: 'pipe',
+            env: { ...process.env, NX_DAEMON: 'false', ...env },
+          },
+        );
         return '';
       } catch (error) {
         const e = error as { stdout?: Buffer; stderr?: Buffer };
