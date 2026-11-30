@@ -1,6 +1,6 @@
 import { type Loadable, LoadStatus } from '@tactical-ddd/core';
 
-import { ObservedController } from './observed-controller';
+import { ObservedController } from './observed-controller.js';
 
 /**
  * The state a watch is in before its first value arrives. A module constant

@@ -10,13 +10,13 @@ import {
   type Watch,
 } from '@tactical-ddd/core';
 
-import { WatchController } from '../controllers/watch-controller';
+import { WatchController } from '../controllers/watch-controller.js';
 
 import {
   DI_CONTAINER,
   InjectionController,
   provideContainer,
-} from './di-context';
+} from './di-context.js';
 
 interface Greeter {
   greet(): string;

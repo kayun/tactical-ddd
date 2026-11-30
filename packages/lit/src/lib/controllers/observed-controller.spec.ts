@@ -2,7 +2,7 @@ import { html, LitElement } from 'lit';
 
 import type { Observer, Subscribable, Subscription } from '@tactical-ddd/core';
 
-import { ObservedController } from './observed-controller';
+import { ObservedController } from './observed-controller.js';
 
 type Subject<T> = Subscribable<T> & {
   emit(value: T): void;
