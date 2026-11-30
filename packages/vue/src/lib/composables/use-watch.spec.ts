@@ -9,7 +9,7 @@ import {
   type Watch,
 } from '@tactical-ddd/core';
 
-import { useWatch } from './use-watch';
+import { useWatch } from './use-watch.js';
 
 type WatchSubject<T> = Watch<T> & {
   emit(state: Loadable<T>): void;

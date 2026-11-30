@@ -2,7 +2,7 @@ import { effectScope, nextTick, ref, type Ref } from 'vue';
 
 import type { Observer, Subscribable, Subscription } from '@tactical-ddd/core';
 
-import { useObserved } from './use-observed';
+import { useObserved } from './use-observed.js';
 
 type Subject<T> = Subscribable<T> & {
   emit(value: T): void;

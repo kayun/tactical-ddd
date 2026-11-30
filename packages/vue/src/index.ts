@@ -1,3 +1,3 @@
-export * from './lib/composables/use-observed';
-export * from './lib/composables/use-watch';
-export * from './lib/di/di-plugin';
+export * from './lib/composables/use-observed.js';
+export * from './lib/composables/use-watch.js';
+export * from './lib/di/di-plugin.js';

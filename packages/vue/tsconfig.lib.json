@@ -6,8 +6,6 @@
     "rootDir": "src",
     "jsx": "preserve",
     "jsxImportSource": "vue",
-    "module": "esnext",
-    "moduleResolution": "bundler",
     "resolveJsonModule": true,
     "tsBuildInfoFile": "../../dist/packages/vue/tsconfig.lib.tsbuildinfo"
   },

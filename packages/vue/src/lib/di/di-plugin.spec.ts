@@ -7,7 +7,7 @@ import {
   diPlugin,
   type DIPluginOptions,
   useInjection,
-} from './di-plugin';
+} from './di-plugin.js';
 
 interface Greeter {
   greet(): string;
