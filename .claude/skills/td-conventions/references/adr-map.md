@@ -38,6 +38,7 @@ architecture.
 | `packages/react/**`, `packages/vue/**`                                                                                                                    | TD-0002, TD-0007, TD-0008, TD-0017                                     |
 | `packages/lit/**`                                                                                                                                         | TD-0002, TD-0007, TD-0008, TD-0017, ADR-0002                           |
 | `packages/nx/src/generators/domain/files/features/lit/**`, `packages/nx/src/utils/lit-runtime.ts`                                                         | ADR-0002, ADR-0003, TD-0017                                            |
+| `@nx/*` ranges in `packages/nx/package.json` and the root `package.json`, `.github/workflows/e2e.yml`, `packages/nx-e2e/**`                               | ADR-0004                                                               |
 | `packages/docs/**`, `.github/workflows/docs.yml`                                                                                                          | ADR-0001, TD-0007, CLAUDE §1; the TD records each page cites           |
 | `docs/**`, `packages/*/README.md`, `CLAUDE.md`, `AGENTS.md`, the `AGENTS.md` template                                                                     | the records the document cites                                         |
 | `docs/adr/**`                                                                                                                                             | `docs/adr/README.md` index kept                                        |
@@ -65,6 +66,7 @@ architecture.
 | an import of `core` or `shared/infrastructure` from a library, the `type:app` tag       | TD-0018, TD-0017            |
 | a `ContainerModule`, a `start<Name>` hook, a `Container`, a composition root, `@inject` | TD-0017, TD-0018            |
 | the documentation site (`packages/docs`), bilingual MDX pages, or GitHub Pages deploy   | ADR-0001, TD-0007           |
+| the supported Nx range, an Nx-version-specific branch in a generator, the e2e matrix    | ADR-0004, TD-0007           |
 
 ## Records that always apply
 
@@ -77,5 +79,6 @@ TD-0001 … TD-0018 (`packages/nx/adr/README.md`): TD-0001 … TD-0017
 `accepted`, TD-0018 `proposed` (amends TD-0006 once accepted); TD-0010
 amended 2026-11-01; TD-0001 and TD-0002 amended 2026-11-05 by TD-0017; TD-0017 amended
 2026-11-13 (the Lit bridge).
-`docs/adr/` (`docs/adr/README.md`): ADR-0001, ADR-0002 (the Lit bindings)
-and ADR-0003 (the `lit` preset), all `proposed`.
+`docs/adr/` (`docs/adr/README.md`): ADR-0001, ADR-0002 (the Lit bindings),
+ADR-0003 (the `lit` preset) and ADR-0004 (the supported Nx range and the e2e
+matrix), all `proposed`.
