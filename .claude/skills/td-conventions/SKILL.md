@@ -56,7 +56,7 @@ Paths that trigger a security review: `references/security-triggers.md`.
     `WatchController`), `src/lib/di` (`provideContainer`,
     `InjectionController` over `@lit/context`). Vitest, vite build.
   - `nx-e2e` — publishes `nx` to a local verdaccio registry and runs the
-    generators in fresh Nx workspaces (two Nx majors). Slow; never part of the
+    generators in fresh Nx workspaces (three Nx majors). Slow; never part of the
     gate.
 - `tools/scripts/` — registry start/stop and the publish `package.json` sync.
 - Generated target hierarchy (what the generators must produce): `CLAUDE.md`
@@ -128,7 +128,7 @@ npx nx run-many -t test --exclude=@tactical-ddd/nx-e2e
 npx nx test @tactical-ddd/core --testFile=packages/core/src/lib/facade.spec.ts
 npx vitest run packages/vue/src/lib/composables/<name>.spec.ts
 # generator e2e (slow: publishes to verdaccio; verifier only)
-NX_ISOLATE_PLUGINS=false npx nx run @tactical-ddd/nx-e2e:e2e --skip-nx-cache   # E2E_NX_VERSION=22|23
+NX_ISOLATE_PLUGINS=false npx nx run @tactical-ddd/nx-e2e:e2e --skip-nx-cache   # E2E_NX_VERSION=22|23|24
 ```
 
 `--base` does not work against a tree hash; the pipeline passes `--files`.
