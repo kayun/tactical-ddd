@@ -306,6 +306,16 @@ export async function domainGenerator(
     if (Object.keys(runtime).length > 0) {
       tasks.push(addDependenciesToPackageJson(tree, runtime, {}));
     }
+
+    const lintPlugins = reactLintDependencies(tree, options);
+
+    if (Object.keys(lintPlugins).length > 0) {
+      // `keepExistingVersions`: a plugin the workspace already manages stays at
+      // its version.
+      tasks.push(
+        addDependenciesToPackageJson(tree, {}, lintPlugins, undefined, true),
+      );
+    }
   }
 
   // Silo this domain: per-domain constraints are what actually prevent
@@ -332,6 +342,73 @@ export async function domainGenerator(
   await formatFiles(tree);
 
   return runTasksInSerial(...tasks);
+}
+
+/** The ESLint plugin set `@nx/react` declares for a React library. */
+interface ReactLintPlugins {
+  devDependencies: Record<string, string>;
+}
+
+/**
+ * `@nx/react` from Nx 24.1 on: the plugin set depends on the ESLint major the
+ * workspace runs, so it is resolved against the tree.
+ */
+interface EslintAwareReactPlugin {
+  getExtraEslintDependencies(tree: Tree): ReactLintPlugins;
+}
+
+function resolvesLintPluginsForEslint(
+  plugin: object,
+): plugin is EslintAwareReactPlugin {
+  return (
+    'getExtraEslintDependencies' in plugin &&
+    typeof plugin.getExtraEslintDependencies === 'function'
+  );
+}
+
+/**
+ * The ESLint plugins the lint config of a React or React Native library loads.
+ *
+ * `@nx/react` and `@nx/react-native` extend the library's config with
+ * `flat/react`, which requires its plugins (`eslint-plugin-import`,
+ * `-jsx-a11y`, `-react`, `-react-hooks`) the moment ESLint reads the file. The
+ * framework generators declare those plugins behind the same `skipPackageJson`
+ * that keeps a skewed React runtime out (see {@link generateLayerLibrary}), so
+ * a workspace that has none yet ends up with a library whose lint target
+ * cannot even load its config ("Cannot find module 'eslint-plugin-import'").
+ * They are declared here instead, at the versions `@nx/react` pins for the
+ * workspace's Nx — `@nx/react-native` depends on `@nx/react`, so the list is
+ * there under both presets.
+ *
+ * Which plugins that is depends on ESLint: v10 has no release of
+ * `eslint-plugin-import`, so Nx 24.1 (the first to install ESLint 10) swaps it
+ * for `eslint-plugin-import-x` and resolves the set against the tree. The
+ * static list is all an earlier Nx has, and all it needs — it never installs
+ * ESLint 10. Asking the newer Nx for the static list instead would declare
+ * plugins the workspace's ESLint cannot satisfy (ERESOLVE on install).
+ *
+ * Empty for the other presets and when the workspace does not lint with
+ * ESLint.
+ */
+function reactLintDependencies(
+  tree: Tree,
+  options: DomainGeneratorSchema,
+): Record<string, string> {
+  const isReactPreset =
+    options.preset === 'react' || options.preset === 'react-native';
+
+  if (!isReactPreset || options.linter !== 'eslint') {
+    return {};
+  }
+
+  const reactPlugin = ensurePackage<typeof import('@nx/react')>(
+    '@nx/react',
+    NX_VERSION,
+  );
+
+  return resolvesLintPluginsForEslint(reactPlugin)
+    ? reactPlugin.getExtraEslintDependencies(tree).devDependencies
+    : reactPlugin.extraEslintDependencies.devDependencies;
 }
 
 /**

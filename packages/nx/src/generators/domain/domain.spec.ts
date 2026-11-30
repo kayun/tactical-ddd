@@ -54,10 +54,31 @@ jest.mock('@nx/vue', () => ({
 const mockReactLibraryGenerator = jest.fn(
   async (): Promise<() => void> => () => undefined,
 );
-jest.mock('@nx/react', () => ({
+// The ESLint plugins `@nx/react` pins for the `flat/react` config — the
+// generator reads the list from the plugin, so the stub carries one too.
+const REACT_ESLINT_PLUGINS = {
+  'eslint-plugin-import': '2.31.0',
+  'eslint-plugin-jsx-a11y': '6.10.1',
+  'eslint-plugin-react': '7.35.0',
+  'eslint-plugin-react-hooks': '5.0.0',
+};
+// What Nx 24.1 resolves instead for a workspace on ESLint 10, which has no
+// release of `eslint-plugin-import`.
+const REACT_ESLINT_10_PLUGINS = {
+  'eslint-plugin-import-x': '^4.17.1',
+  'eslint-plugin-react-hooks': '7.1.1',
+};
+// A mutable module object, so a test can give the stub the resolver only
+// `@nx/react` >= 24.1 exports.
+const mockReactPlugin: Record<string, unknown> = {
   __esModule: true,
   libraryGenerator: mockReactLibraryGenerator,
-}));
+  extraEslintDependencies: {
+    dependencies: {},
+    devDependencies: REACT_ESLINT_PLUGINS,
+  },
+};
+jest.mock('@nx/react', () => mockReactPlugin);
 
 const ESLINT_CONFIG = 'eslint.config.mjs';
 
@@ -948,6 +969,76 @@ describe('domain generator', () => {
       expect(deps).toHaveProperty('inversify');
     });
 
+    it('declares the ESLint plugins the flat/react lint config loads', async () => {
+      // The delegated generator is told to skip package.json (the runtime
+      // policy), which skips these too — and `flat/react` requires them the
+      // moment ESLint reads the library's config.
+      await domainGenerator(tree, { ...rnOptions, layers: ['ui'] });
+
+      expect(readJson(tree, 'package.json').devDependencies).toEqual(
+        expect.objectContaining(REACT_ESLINT_PLUGINS),
+      );
+    });
+
+    it('keeps the version of a lint plugin the workspace already manages', async () => {
+      updateJson(tree, 'package.json', (json) => {
+        json.devDependencies = {
+          ...json.devDependencies,
+          'eslint-plugin-react': '7.37.5',
+        };
+        return json;
+      });
+
+      await domainGenerator(tree, { ...rnOptions, layers: ['ui'] });
+
+      const devDependencies = readJson(tree, 'package.json').devDependencies;
+      expect(devDependencies['eslint-plugin-react']).toBe('7.37.5');
+      expect(devDependencies['eslint-plugin-import']).toBe(
+        REACT_ESLINT_PLUGINS['eslint-plugin-import'],
+      );
+    });
+
+    describe('on an Nx that resolves the plugins for the ESLint major (>= 24.1)', () => {
+      const getExtraEslintDependencies = jest.fn(() => ({
+        dependencies: {},
+        devDependencies: REACT_ESLINT_10_PLUGINS,
+      }));
+
+      beforeEach(() => {
+        getExtraEslintDependencies.mockClear();
+        mockReactPlugin.getExtraEslintDependencies = getExtraEslintDependencies;
+      });
+
+      afterEach(() => {
+        delete mockReactPlugin.getExtraEslintDependencies;
+      });
+
+      it('declares the set resolved against the tree, not the static ESLint 9 list', async () => {
+        // The static list names `eslint-plugin-import`, whose peer range stops
+        // at ESLint 9 — an ERESOLVE in the ESLint 10 workspace Nx 24.1 creates.
+        await domainGenerator(tree, { ...rnOptions, layers: ['ui'] });
+
+        const devDependencies = readJson(tree, 'package.json').devDependencies;
+        expect(getExtraEslintDependencies).toHaveBeenCalledWith(tree);
+        expect(devDependencies).toEqual(
+          expect.objectContaining(REACT_ESLINT_10_PLUGINS),
+        );
+        expect(devDependencies).not.toHaveProperty('eslint-plugin-import');
+      });
+    });
+
+    it('declares no lint plugins when the workspace does not lint with ESLint', async () => {
+      await domainGenerator(tree, {
+        ...rnOptions,
+        layers: ['ui'],
+        linter: 'none',
+      });
+
+      expect(
+        readJson(tree, 'package.json').devDependencies ?? {},
+      ).not.toHaveProperty('eslint-plugin-import');
+    });
+
     it('defers to a react-native runtime the workspace already manages', async () => {
       updateJson(tree, 'package.json', (json) => {
         json.dependencies = {
@@ -1336,6 +1427,14 @@ describe('domain generator', () => {
       );
     });
 
+    it('declares the ESLint plugins the flat/react lint config loads', async () => {
+      await domainGenerator(tree, reactOptions);
+
+      expect(readJson(tree, 'package.json').devDependencies).toEqual(
+        expect.objectContaining(REACT_ESLINT_PLUGINS),
+      );
+    });
+
     it('scaffolds the same features module and hook as React Native', async () => {
       await domainGenerator(tree, reactOptions);
 
@@ -1402,6 +1501,18 @@ describe('domain generator', () => {
       expect(
         readJson(tree, 'package.json').devDependencies['@babel/preset-env'],
       ).toBe('^7.23.2');
+    });
+
+    it('declares no React lint plugins under the framework-agnostic preset', async () => {
+      await domainGenerator(tree, {
+        ...baseOptions,
+        preset: 'none',
+        layers: ['ui', 'features'],
+      });
+
+      expect(
+        readJson(tree, 'package.json').devDependencies ?? {},
+      ).not.toHaveProperty('eslint-plugin-import');
     });
 
     it('writes no features scaffolding under the framework-agnostic preset', async () => {
