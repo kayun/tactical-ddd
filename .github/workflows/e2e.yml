@@ -46,6 +46,14 @@ jobs:
 
       - run: npm ci
 
+      # The npm 10 bundled with Node 22 crashes while resolving the vitest that
+      # Nx installs into a scaffolded workspace ("Cannot read properties of null
+      # (reading 'edgesOut')"), which fails the vue and lit suites on every Nx
+      # major; npm 11 resolves the same tree. Upgraded after `npm ci`, so the
+      # repository's own install stays on the npm its lock file was written by.
+      - name: Use npm 11 in the scaffolded workspaces
+        run: npm install -g npm@11
+
       - name: Run generator e2e suite (Nx ${{ matrix.E2E_NX_VERSION }})
         run: npx nx run @tactical-ddd/nx-e2e:e2e --skip-nx-cache
         env:
