@@ -17,6 +17,7 @@ import { libraryExists } from '../../utils/library-exist';
 import { info } from '../../utils/logger';
 import { declareDependencies } from '../../utils/declare-dependencies';
 import { applyExportsAwareResolution } from '../../utils/decorator-compiler-options';
+import { applyJestConfigNodeTypes } from '../../utils/jest-config-types';
 import {
   INVERSIFY_PACKAGE,
   inversifyRuntimeDependencies,
@@ -100,6 +101,11 @@ export async function sharedKernelGenerator(
       }),
     );
 
+    // The jest config `@nx/jest` writes is compiled against the library's
+    // `tsconfig.json`, which names no types — TypeScript 6 (Nx 24) then finds no
+    // `module` in it and the test target fails before a spec runs.
+    applyJestConfigNodeTypes(tree, utilsRoot);
+
     tree.delete(`${utilsRoot}/src/lib/shared-utils.ts`);
     tree.delete(`${utilsRoot}/src/lib/shared-utils.spec.ts`);
     tree.write(`${utilsRoot}/src/index.ts`, '');
@@ -130,6 +136,8 @@ export async function sharedKernelGenerator(
         tags: `${LibraryScope.Shared},${LibraryType.Infrastructure}`,
       }),
     );
+
+    applyJestConfigNodeTypes(tree, infrastructureRoot);
 
     tree.delete(`${infrastructureRoot}/src/lib/shared-infrastructure.ts`);
     tree.delete(`${infrastructureRoot}/src/lib/shared-infrastructure.spec.ts`);

@@ -48,6 +48,7 @@ import {
 } from '../../utils/decorator-compiler-options';
 import { applyContainerJestTransform } from '../../utils/jest-container-transform';
 import { litRuntimeDependencies } from '../../utils/lit-runtime';
+import { applyJestConfigNodeTypes } from '../../utils/jest-config-types';
 import { declareDependencies } from '../../utils/declare-dependencies';
 import { workspacePackageRange } from '../../utils/workspace-package-range';
 
@@ -142,6 +143,11 @@ export async function domainGenerator(
       }),
     );
 
+    // The jest config `@nx/jest` writes is compiled against the library's
+    // `tsconfig.json`, which names no types — TypeScript 6 (Nx 24) then finds no
+    // `module` in it and the test target fails before a spec runs.
+    applyJestConfigNodeTypes(tree, coreRoot);
+
     const type = resolveLibraryModuleFormat(tree, coreRoot);
 
     tree.delete(`${coreRoot}/src/lib/${options.name}-core.ts`);
@@ -201,6 +207,7 @@ export async function domainGenerator(
         tags: `${LibraryScope.Domain},${domainTag},${LibraryType.Ui}`,
       }),
     );
+    applyJestConfigNodeTypes(tree, uiRoot);
   }
 
   if (
@@ -214,6 +221,7 @@ export async function domainGenerator(
         tags: `${LibraryScope.Domain},${domainTag},${LibraryType.Features}`,
       }),
     );
+    applyJestConfigNodeTypes(tree, featuresRoot);
 
     const installTransform = scaffoldFeatures(tree, options, {
       root: featuresRoot,

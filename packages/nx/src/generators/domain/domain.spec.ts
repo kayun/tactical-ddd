@@ -439,6 +439,38 @@ describe('domain generator', () => {
     });
   });
 
+  describe('jest config types', () => {
+    // ts-node compiles `jest.config.cts` against the library's `tsconfig.json`;
+    // TypeScript 6 (Nx 24) loads no `@types` package it does not name.
+    it('names the node types in the core tsconfig.json the jest config is compiled against', async () => {
+      await domainGenerator(tree, baseOptions);
+
+      expect(
+        readJson(tree, 'libs/orders/core/tsconfig.json').compilerOptions.types,
+      ).toEqual(['node']);
+    });
+
+    it('names them for a framework-agnostic ui layer tested with jest too', async () => {
+      await domainGenerator(tree, { ...baseOptions, layers: ['ui'] });
+
+      expect(
+        readJson(tree, 'libs/orders/ui/tsconfig.json').compilerOptions.types,
+      ).toEqual(['node']);
+    });
+
+    it('leaves the tsconfig.json of a library without a jest config alone', async () => {
+      await domainGenerator(tree, { ...baseOptions, unitTestRunner: 'none' });
+
+      // contracts never gets a test runner; core gets none here.
+      for (const layer of ['contracts', 'core']) {
+        expect(
+          readJson(tree, `libs/orders/${layer}/tsconfig.json`).compilerOptions
+            ?.types,
+        ).toBeUndefined();
+      }
+    });
+  });
+
   describe('container module (TD-0017)', () => {
     it('generates the core module binding the facade token in singleton scope', async () => {
       await domainGenerator(tree, { ...baseOptions, prefix: '@my-org' });

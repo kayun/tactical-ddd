@@ -210,6 +210,27 @@ describe('shared-kernel generator', () => {
       );
     });
 
+    it('names the node types in the tsconfig.json the jest config is compiled against', async () => {
+      // ts-node compiles `jest.config.cts` against the library's
+      // `tsconfig.json`; TypeScript 6 (Nx 24) loads no `@types` package it does
+      // not name, so `module.exports` would not type-check.
+      await sharedKernelGenerator(tree, {
+        ...baseOptions,
+        unitTestRunner: 'jest',
+      });
+
+      for (const root of ['libs/shared/utils', 'libs/shared/infrastructure']) {
+        expect(
+          readJson(tree, `${root}/tsconfig.json`).compilerOptions.types,
+        ).toEqual(['node']);
+      }
+      // contracts has no jest config, so nothing is named there.
+      expect(
+        readJson(tree, 'libs/shared/contracts/tsconfig.json').compilerOptions
+          ?.types,
+      ).toBeUndefined();
+    });
+
     it('sets up no test runner anywhere when the runner is none', async () => {
       await sharedKernelGenerator(tree, {
         ...baseOptions,
