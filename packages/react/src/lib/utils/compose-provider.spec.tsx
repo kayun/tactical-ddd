@@ -6,7 +6,7 @@ import {
 } from 'react';
 import { render, screen } from '@testing-library/react';
 
-import { createComposeProviders, createProvider } from './compose-provider';
+import { createComposeProviders, createProvider } from './compose-provider.js';
 
 describe('createProvider', () => {
   it('returns an object with the given Component and props', () => {

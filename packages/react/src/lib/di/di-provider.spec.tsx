@@ -2,7 +2,7 @@ import { renderHook } from '@testing-library/react';
 import { Container, type ServiceIdentifier } from 'inversify';
 import type { ReactNode } from 'react';
 
-import { DIProvider, useInjection } from './di-provider';
+import { DIProvider, useInjection } from './di-provider.js';
 
 interface Greeter {
   greet(): string;

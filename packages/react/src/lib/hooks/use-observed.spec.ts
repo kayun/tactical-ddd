@@ -2,7 +2,7 @@ import { act, renderHook } from '@testing-library/react';
 
 import type { Observer, Subscribable, Subscription } from '@tactical-ddd/core';
 
-import { useObserved } from './use-observed';
+import { useObserved } from './use-observed.js';
 
 type Subject<T> = Subscribable<T> & {
   emit(value: T): void;
