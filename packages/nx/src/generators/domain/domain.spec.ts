@@ -492,6 +492,26 @@ describe('domain generator', () => {
     });
   });
 
+  describe('core test environment', () => {
+    // A programmatic call of `@nx/js:library` gets no schema default, and the
+    // Vitest configuration it delegates to then falls back to `jsdom`.
+    it('tests core with Vitest in node — the rules of a domain need no DOM', async () => {
+      await domainGenerator(tree, { ...baseOptions, unitTestRunner: 'vitest' });
+
+      const config = [
+        'vite.config.ts',
+        'vite.config.mts',
+        'vitest.config.ts',
+        'vitest.config.mts',
+      ]
+        .map((file) => tree.read(`libs/orders/core/${file}`, 'utf-8'))
+        .find((content) => content != null);
+
+      expect(config).toContain("environment: 'node'");
+      expect(config).not.toContain('jsdom');
+    });
+  });
+
   describe('container module (TD-0017)', () => {
     it('generates the core module binding the facade token in singleton scope', async () => {
       await domainGenerator(tree, { ...baseOptions, prefix: '@my-org' });

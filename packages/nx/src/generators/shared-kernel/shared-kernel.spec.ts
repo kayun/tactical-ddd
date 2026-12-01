@@ -231,6 +231,29 @@ describe('shared-kernel generator', () => {
       ).toBeUndefined();
     });
 
+    it('tests utils and infrastructure with Vitest in node — the kernel needs no DOM', async () => {
+      // A programmatic call of `@nx/js:library` gets no schema default, and
+      // the Vitest configuration it delegates to then falls back to `jsdom`.
+      await sharedKernelGenerator(tree, {
+        ...baseOptions,
+        unitTestRunner: 'vitest',
+      });
+
+      for (const root of ['libs/shared/utils', 'libs/shared/infrastructure']) {
+        const config = [
+          'vite.config.ts',
+          'vite.config.mts',
+          'vitest.config.ts',
+          'vitest.config.mts',
+        ]
+          .map((file) => tree.read(`${root}/${file}`, 'utf-8'))
+          .find((content) => content != null);
+
+        expect(config).toContain("environment: 'node'");
+        expect(config).not.toContain('jsdom');
+      }
+    });
+
     it('sets up no test runner anywhere when the runner is none', async () => {
       await sharedKernelGenerator(tree, {
         ...baseOptions,

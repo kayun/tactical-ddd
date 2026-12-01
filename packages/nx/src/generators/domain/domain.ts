@@ -137,6 +137,11 @@ export async function domainGenerator(
         directory: coreRoot,
         addPlugin: true,
         unitTestRunner: options.unitTestRunner,
+        // Named, not left to the default: the schema's `node` applies on the
+        // command line only, and a programmatic call without it makes the
+        // Vitest configuration fall back to `jsdom`. The rules of a domain
+        // run without a DOM.
+        testEnvironment: 'node',
         bundler: options.bundler,
         linter: options.linter,
         tags: `${LibraryScope.Domain},${domainTag},${LibraryType.Core}`,

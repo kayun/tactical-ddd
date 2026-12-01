@@ -95,6 +95,10 @@ export async function sharedKernelGenerator(
         directory: utilsRoot,
         addPlugin: true,
         unitTestRunner: options.unitTestRunner,
+        // Named, not left to the default: the schema's `node` applies on the
+        // command line only, and a programmatic call without it makes the
+        // Vitest configuration fall back to `jsdom`. The kernel needs no DOM.
+        testEnvironment: 'node',
         bundler: options.bundler,
         linter: options.linter,
         tags: `${LibraryScope.Shared},${LibraryType.Utils}`,
@@ -131,6 +135,8 @@ export async function sharedKernelGenerator(
         directory: infrastructureRoot,
         addPlugin: true,
         unitTestRunner: options.unitTestRunner,
+        // As for utils: `node`, or Vitest falls back to `jsdom`.
+        testEnvironment: 'node',
         bundler: options.bundler,
         linter: options.linter,
         tags: `${LibraryScope.Shared},${LibraryType.Infrastructure}`,
