@@ -1,3 +1,26 @@
+## 0.4.1 (2026-11-30)
+
+### 🚀 Features
+
+- **docs:** scaffold Astro Starlight documentation application ([d946259](https://github.com/kayun/tactical-ddd/commit/d946259))
+- **lit:** add the Lit bindings package with reactive controllers and the DI context ([3cfa5bc](https://github.com/kayun/tactical-ddd/commit/3cfa5bc))
+- **lit:** export the InjectionHost type ([4d73a34](https://github.com/kayun/tactical-ddd/commit/4d73a34))
+- **nx:** adopt inversify as the container and generate the composition root ([a8fdbed](https://github.com/kayun/tactical-ddd/commit/a8fdbed))
+- **nx:** add the lit preset to the init, domain and composition-root generators ([4c14419](https://github.com/kayun/tactical-ddd/commit/4c14419))
+- **nx:** accept Nx 24 in the supported range ([02a5acf](https://github.com/kayun/tactical-ddd/commit/02a5acf))
+
+### 🩹 Fixes
+
+- **lit:** publish declarations that resolve under nodenext ([e8cffe8](https://github.com/kayun/tactical-ddd/commit/e8cffe8))
+- **nx:** name the node types for the jest config of generated libraries ([91b13d9](https://github.com/kayun/tactical-ddd/commit/91b13d9))
+- **nx:** declare the ESLint plugins a React library lints with ([f522190](https://github.com/kayun/tactical-ddd/commit/f522190))
+- **react:** publish declarations that resolve under nodenext ([fb9c92b](https://github.com/kayun/tactical-ddd/commit/fb9c92b))
+- **vue:** publish declarations that resolve under nodenext ([8fc2c17](https://github.com/kayun/tactical-ddd/commit/8fc2c17))
+
+### ❤️ Thank You
+
+- Artyom Kayun @kayun
+
 ## 0.4.0 (2026-11-01)
 
 ### 🚀 Features
