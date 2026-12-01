@@ -1,3 +1,13 @@
+## 0.4.2 (2026-12-01)
+
+### 🩹 Fixes
+
+- **nx:** generate core and the shared kernel with the node test environment ([dff3820](https://github.com/kayun/tactical-ddd/commit/dff3820))
+
+### ❤️ Thank You
+
+- Artyom Kayun @kayun
+
 ## 0.4.1 (2026-11-30)
 
 ### 🚀 Features
