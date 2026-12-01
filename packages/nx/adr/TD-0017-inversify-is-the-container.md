@@ -1,6 +1,6 @@
 # TD-0017 — inversify is the container, and the application is its composition root
 
-- **Status:** accepted; amended 2026-11-13 (the Lit bridge: `provideContainer` and `InjectionController` from `@tactical-ddd/lit`, wrapped by `<Name>FacadeController`)
+- **Status:** accepted; amended 2026-11-13 (the Lit bridge: `provideContainer` and `InjectionController` from `@tactical-ddd/lit`, wrapped by `<Name>FacadeController`), 2026-12-01 (the framework-agnostic preset scaffolds nothing in `features`, so that library gets no module, no hook and none of the compiler settings)
 - **Date:** 2026-11-05
 - **Scope:** how a domain's classes are registered for dependency injection, what the `core` and `features` barrels export, where the one `Container` lives, and how React, Vue and Lit reach it
 
@@ -129,9 +129,13 @@ the bridge once and resolves `<Name>Facade.$` there: under React and Vue in
 `useWatch`; under Lit in `<Name>FacadeController`, which an element keeps as a
 field before handing the facade to a `WatchController` (TD-0008).
 
-**The compiler, bundler and test-runner settings are part of the shape.** The
-generated `core` and `features` libraries (screen-flow factories are
-`@injectable()` classes too) set `experimentalDecorators` and
+**The compiler, bundler and test-runner settings are part of the shape.** They
+go to the generated `core` library and to a `features` library the generator
+scaffolds — under the `react`, `react-native`, `vue` and `lit` presets. The
+framework-agnostic preset (`none`) scaffolds nothing in `features`: there is
+no bindings package to build the hook on, so the library gets no module, no
+hook and none of the settings below. These libraries (screen-flow factories
+are `@injectable()` classes too) set `experimentalDecorators` and
 `emitDecoratorMetadata` in their `tsconfig.lib.json` and `tsconfig.spec.json`,
 and a `target` below `es2022` is raised to it; an SWC-built library gets
 `jsc.parser.decorators`, `jsc.transform.legacyDecorator` and
@@ -200,7 +204,8 @@ parameter carries `@inject`. Nothing imports `reflect-metadata`.
   teardown.
 - `features/src/index.ts` exports `<name>FeaturesModule` and the hook or
   composable `use<Name>Facade` — under Lit, the controller
-  `<Name>FacadeController`; the module binds no class from `core`.
+  `<Name>FacadeController`; the module binds no class from `core`. Under the
+  `none` preset the generator writes neither.
 - `apps/<app>/src/composition-root.ts` is the only file that imports
   `<name>CoreModule`, `start<Name>`, `<name>FeaturesModule` or an adapter from
   `shared/infrastructure`. A React application mounts `DIProvider` with the
