@@ -1,3 +1,13 @@
+## 0.5.0 (2026-12-10)
+
+### 🚀 Features
+
+- **react,core:** useContainer, and ServiceToken for the tokens the bridges resolve ([9231919](https://github.com/kayun/tactical-ddd/commit/9231919))
+
+### ❤️ Thank You
+
+- Artyom Kayun @kayun
+
 ## 0.4.2 (2026-12-01)
 
 ### 🩹 Fixes
