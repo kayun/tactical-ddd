@@ -11,3 +11,4 @@ export * from './lib/event-bus.js';
 export * from './lib/repository.js';
 export * from './lib/facade.js';
 export * from './lib/resolver.js';
+export * from './lib/service-token.js';

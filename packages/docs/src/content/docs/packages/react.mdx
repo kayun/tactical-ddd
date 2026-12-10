@@ -17,6 +17,7 @@ npm install @tactical-ddd/react @tactical-ddd/core react inversify
 | ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `DIProvider`                                | Provides the application's single Inversify `Container` to the React component tree (TD-0017).                                                                     |
 | `useInjection(token)`                       | Resolves a `ServiceIdentifier<T>` token from the nearest `DIProvider` without repeating generic type arguments (TD-0017).                                          |
+| `useContainer(select?)`                     | Returns the nearest `DIProvider`'s container, or what `select` makes of it, computed once per mount (TD-0017).                                                     |
 | `useWatch(source)`                          | Subscribes to a facade's `Watch<T>` (`Subscribable<Loadable<T>>`) via `useSyncExternalStore`, collapsing "not subscribed yet" into `LoadStatus.Loading` (TD-0008). |
 | `useObserved(source)`                       | Subscribes to any `Subscribable<T>` stream and returns `T \| undefined`.                                                                                           |
 | `createComposeProviders` & `createProvider` | Flattens nested React context providers into a declarative, ordered array.                                                                                         |
@@ -34,6 +35,18 @@ import { OrdersFacade } from '@my-org/orders-contracts';
 // Generated inside libs/orders/features/src/lib/hooks/use-orders-facade.ts:
 export const useOrdersFacade = (): OrdersFacade => useInjection(OrdersFacade.$);
 ```
+
+Where one token does not answer — a value read off a service, or a screen flow's machine built from its factory — `useContainer` hands out the container, or runs a selector over it once per mount:
+
+```tsx
+import { useContainer } from '@tactical-ddd/react';
+
+const machine = useContainer((container) =>
+  container.get(CheckoutMachineFactory).create(),
+);
+```
+
+The selector is not called again on a re-render, so what it reads must not change while the component is mounted.
 
 ---
 

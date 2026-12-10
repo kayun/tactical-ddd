@@ -112,7 +112,7 @@ description: Полный каталог архитектурных записе
 
 ### TD-0017 — inversify — контейнер, а приложение — его Composition Root
 
-- **Последствия для кода:** Inversify (`^8`) выступает DI-контейнером. Классы в `core` помечаются `@injectable()` и `@inject(Token.$)` на каждом параметре конструктора и регистрируются в `.inSingletonScope()` внутри `<name>CoreModule`. `apps/<app>/src/composition-root.ts` (`initAppContainer()`) — единственное место вызова `new Container()`. В React используются `DIProvider` + `useInjection`; во Vue — `diPlugin` + `useInjection`; в Lit — `provideContainer` + `InjectionController`.
+- **Последствия для кода:** Inversify (`^8`) выступает DI-контейнером. Классы в `core` помечаются `@injectable()` и `@inject(Token.$)` на каждом параметре конструктора и регистрируются в `.inSingletonScope()` внутри `<name>CoreModule`. `apps/<app>/src/composition-root.ts` (`initAppContainer()`) — единственное место вызова `new Container()`. В React используются `DIProvider` + `useInjection` (и `useContainer`, где одного токена мало); во Vue — `diPlugin` + `useInjection`; в Lit — `provideContainer` + `InjectionController`.
 - **Признаки нарушения:** `new Container()` вне `composition-root.ts`, `import 'reflect-metadata'`, value-импорт `inversify` в `contracts` или экспорт `Core<Name>Facade` из `core/src/index.ts`.
 
 ### TD-0018 — Только Composition Root зависит от `core` и инфраструктуры, что обеспечивают теги

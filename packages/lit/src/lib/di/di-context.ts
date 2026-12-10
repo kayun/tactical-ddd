@@ -1,5 +1,6 @@
 import { ContextEvent, ContextProvider, createContext } from '@lit/context';
-import type { Container, ServiceIdentifier } from 'inversify';
+import type { ServiceToken } from '@tactical-ddd/core';
+import type { Container } from 'inversify';
 import type { ReactiveController, ReactiveControllerHost } from 'lit';
 
 /**
@@ -55,12 +56,12 @@ export type InjectionHost = ReactiveControllerHost & HTMLElement;
  */
 export class InjectionController<T> implements ReactiveController {
   private readonly host: InjectionHost;
-  private readonly token: ServiceIdentifier<T>;
+  private readonly token: ServiceToken<T>;
 
   // Boxed, so a binding that resolves to `undefined` is not resolved again.
   private resolved: { readonly value: T } | undefined;
 
-  constructor(host: InjectionHost, token: ServiceIdentifier<T>) {
+  constructor(host: InjectionHost, token: ServiceToken<T>) {
     this.host = host;
     this.token = token;
 

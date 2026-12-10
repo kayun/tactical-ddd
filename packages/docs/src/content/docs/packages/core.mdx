@@ -26,6 +26,7 @@ npm install @tactical-ddd/core
 | `Repository<TEntity, TId>` & `KeyValueStore<TValue, TKey>`               | TD-0012                   | Identity-based aggregate persistence (`findById`, `save`, `remove(id)`) vs keyed value persistence (`get`, `set`, `remove(key)`).           |
 | `EventBus`, `DomainEventBus`, `DomainEvent`, `EventTransport`            | TD-0009, TD-0014, TD-0015 | Synchronous in-process and transport-backed fact publication (`publish`, `publishAll`, `on`, `new DomainEventBus({ transport, onError })`). |
 | `Resolver<TInput, TOutput>` & `HttpResolver<TInput, TOutput, TResponse>` | TD-0016                   | Single-endpoint server gateway with `resolve(input)` and optional `map()` transform, without internal caching.                              |
+| `ServiceToken<T>`                                                        | TD-0017                   | The shape of inversify's `ServiceIdentifier<T>` without importing the container: what the React, Vue and Lit bridges resolve.               |
 
 ---
 

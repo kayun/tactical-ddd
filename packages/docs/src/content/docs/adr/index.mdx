@@ -112,7 +112,7 @@ Every workspace scaffolded by `@tactical-ddd/nx` is governed by 18 formal **Arch
 
 ### TD-0017 — inversify is the container, and the application is its composition root
 
-- **Consequences:** Inversify (`^8`) is the DI container. `core` classes use `@injectable()` and `@inject(Token.$)` on every constructor parameter and are bound in `.inSingletonScope()` inside `<name>CoreModule`. `apps/<app>/src/composition-root.ts` (`initAppContainer()`) is the sole place calling `new Container()`. React uses `DIProvider` + `useInjection`; Vue uses `diPlugin` + `useInjection`; Lit uses `provideContainer` + `InjectionController`.
+- **Consequences:** Inversify (`^8`) is the DI container. `core` classes use `@injectable()` and `@inject(Token.$)` on every constructor parameter and are bound in `.inSingletonScope()` inside `<name>CoreModule`. `apps/<app>/src/composition-root.ts` (`initAppContainer()`) is the sole place calling `new Container()`. React uses `DIProvider` + `useInjection` (and `useContainer` where one token does not answer); Vue uses `diPlugin` + `useInjection`; Lit uses `provideContainer` + `InjectionController`.
 - **Violation signals:** `new Container()` outside `composition-root.ts`, `import 'reflect-metadata'`, value imports of `inversify` in `contracts`, or exporting `Core<Name>Facade` from `core/src/index.ts`.
 
 ### TD-0018 — Only the composition root depends on `core` and infrastructure, enforced by tags

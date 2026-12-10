@@ -17,6 +17,7 @@ npm install @tactical-ddd/react @tactical-ddd/core react inversify
 | ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `DIProvider`                                | Передаёт единственный экземпляр `Container` из Inversify в дерево компонентов React (TD-0017).                                                                            |
 | `useInjection(token)`                       | Разрешает токен `ServiceIdentifier<T>` из ближайшего `DIProvider` без дублирования generic-аргументов типа (TD-0017).                                                     |
+| `useContainer(select?)`                     | Возвращает контейнер ближайшего `DIProvider` или результат `select` над ним, вычисленный один раз за монтирование (TD-0017).                                              |
 | `useWatch(source)`                          | Подписывается на `Watch<T>` (`Subscribable<Loadable<T>>`) фасада через `useSyncExternalStore`, объединяя состояние «до первой подписки» с `LoadStatus.Loading` (TD-0008). |
 | `useObserved(source)`                       | Подписывается на произвольный поток `Subscribable<T>` и возвращает `T \| undefined`.                                                                                      |
 | `createComposeProviders` и `createProvider` | Убирает вложенную «пирамиду провайдеров», собирая их в плоский упорядоченный список.                                                                                      |
@@ -34,6 +35,18 @@ import { OrdersFacade } from '@my-org/orders-contracts';
 // Генерируется в libs/orders/features/src/lib/hooks/use-orders-facade.ts:
 export const useOrdersFacade = (): OrdersFacade => useInjection(OrdersFacade.$);
 ```
+
+Там, где одного токена мало — значение, прочитанное у сервиса, или машина экранного сценария, собранная фабрикой, — `useContainer` отдаёт сам контейнер или вызывает над ним селектор один раз за монтирование:
+
+```tsx
+import { useContainer } from '@tactical-ddd/react';
+
+const machine = useContainer((container) =>
+  container.get(CheckoutMachineFactory).create(),
+);
+```
+
+Селектор не вызывается повторно при перерисовке, поэтому то, что он читает, не должно меняться, пока компонент смонтирован.
 
 ---
 

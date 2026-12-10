@@ -1,6 +1,7 @@
 import { inject, type App, type InjectionKey } from 'vue';
 
-import type { Container, ServiceIdentifier } from 'inversify';
+import type { ServiceToken } from '@tactical-ddd/core';
+import type { Container } from 'inversify';
 
 /** The key the application's one container is provided under (TD-0017). */
 export const DI_CONTAINER: InjectionKey<Container> = Symbol('DI_CONTAINER');
@@ -37,7 +38,7 @@ export const diPlugin = {
  *
  * Throws when the plugin is not installed.
  */
-export const useInjection = <T>(token: ServiceIdentifier<T>): T => {
+export const useInjection = <T>(token: ServiceToken<T>): T => {
   const container = inject(DI_CONTAINER);
 
   if (!container) {

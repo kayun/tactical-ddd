@@ -2,7 +2,7 @@ import { renderHook } from '@testing-library/react';
 import { Container, type ServiceIdentifier } from 'inversify';
 import type { ReactNode } from 'react';
 
-import { DIProvider, useInjection } from './di-provider.js';
+import { DIProvider, useContainer, useInjection } from './di-provider.js';
 
 interface Greeter {
   greet(): string;
@@ -60,6 +60,68 @@ describe('DIProvider / useInjection', () => {
   it('throws a contextual error outside the provider', () => {
     expect(() => renderHook(() => useInjection(Greeter.$))).toThrow(
       'useInjection must be used within a DIProvider',
+    );
+  });
+});
+
+describe('useContainer', () => {
+  const makeContainer = () => {
+    const container = new Container();
+
+    container.bind(Greeter.$).toConstantValue({ greet: () => 'hello' });
+
+    return container;
+  };
+
+  const wrapperFor =
+    (container: Container) =>
+    ({ children }: { children: ReactNode }) => (
+      <DIProvider container={container}>{children}</DIProvider>
+    );
+
+  it("hands out the provider's container", () => {
+    const container = makeContainer();
+    const { result } = renderHook(() => useContainer(), {
+      wrapper: wrapperFor(container),
+    });
+
+    expect(result.current).toBe(container);
+  });
+
+  it('returns what the selector makes of the container', () => {
+    const container = makeContainer();
+    const { result } = renderHook(
+      () => useContainer((c) => c.get(Greeter.$).greet()),
+      { wrapper: wrapperFor(container) },
+    );
+
+    expect(result.current).toBe('hello');
+  });
+
+  it('runs the selector once per mount, not once per render', () => {
+    const container = makeContainer();
+    let built = 0;
+    const { result, rerender } = renderHook(
+      () =>
+        useContainer(() => {
+          built += 1;
+
+          return { id: built };
+        }),
+      { wrapper: wrapperFor(container) },
+    );
+    const first = result.current;
+
+    rerender();
+    rerender();
+
+    expect(result.current).toBe(first);
+    expect(built).toBe(1);
+  });
+
+  it('throws a contextual error outside the provider', () => {
+    expect(() => renderHook(() => useContainer())).toThrow(
+      'useContainer must be used within a DIProvider',
     );
   });
 });

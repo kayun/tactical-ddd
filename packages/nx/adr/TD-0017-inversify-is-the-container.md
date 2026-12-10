@@ -1,6 +1,6 @@
 # TD-0017 — inversify is the container, and the application is its composition root
 
-- **Status:** accepted; amended 2026-11-13 (the Lit bridge: `provideContainer` and `InjectionController` from `@tactical-ddd/lit`, wrapped by `<Name>FacadeController`), 2026-12-01 (the framework-agnostic preset scaffolds nothing in `features`, so that library gets no module, no hook and none of the compiler settings)
+- **Status:** accepted; amended 2026-11-13 (the Lit bridge: `provideContainer` and `InjectionController` from `@tactical-ddd/lit`, wrapped by `<Name>FacadeController`), 2026-12-01 (the framework-agnostic preset scaffolds nothing in `features`, so that library gets no module, no hook and none of the compiler settings), 2026-12-10 (`useContainer` in `@tactical-ddd/react`: the container, or what a selector makes of it once per mount; the bridges type their tokens with `ServiceToken<T>` from `@tactical-ddd/core`, the shape of `ServiceIdentifier<T>`)
 - **Date:** 2026-11-05
 - **Scope:** how a domain's classes are registered for dependency injection, what the `core` and `features` barrels export, where the one `Container` lives, and how React, Vue and Lit reach it
 
@@ -116,8 +116,11 @@ writes this file; it never overwrites one that exists.
 
 **The framework bridges are thin and live in the runtime packages.**
 `@tactical-ddd/react` exports `DIProvider` (the container in an immutable
-context) and `useInjection(token)` (resolution memoised on the container and
-the token). `@tactical-ddd/vue` exports `diPlugin` (provides the container
+context), `useInjection(token)` (resolution memoised on the container and
+the token) and `useContainer(select?)` — the container itself, or what
+`select` makes of it, computed once per mount: a value read off a resolved
+service, or a screen flow's machine built from its factory, which no single
+token answers. The selector resolves; it never binds or loads. `@tactical-ddd/vue` exports `diPlugin` (provides the container
 under the `DI_CONTAINER` injection key) and `useInjection(token)`.
 `@tactical-ddd/lit` exports `provideContainer(element, container)` (the
 container as a context for the element and everything below it, across shadow
@@ -233,8 +236,9 @@ parameter carries `@inject`. Nothing imports `reflect-metadata`.
 ## Signals you are violating it
 
 - `new Container(` outside `apps/*/src/composition-root.ts` or a spec.
-- `container.get(`, `container.load(` or `toDynamicValue(` in a `features`
-  library, or `new SomeCoreClass(` outside that class's `core` library.
+- `container.load(` or `toDynamicValue(` in a `features` library,
+  `container.get(` there outside a `useContainer` selector, or
+  `new SomeCoreClass(` outside that class's `core` library.
 - A `core` barrel exporting a `.facade`, `.use-case`, `.port`, `.repository`
   or `.resolver` file.
 - `bind(<Other>Facade.$)` in a module of a different domain.

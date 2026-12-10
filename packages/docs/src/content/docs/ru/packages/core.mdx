@@ -26,6 +26,7 @@ npm install @tactical-ddd/core
 | `Repository<TEntity, TId>` и `KeyValueStore<TValue, TKey>`               | TD-0012                   | Доступ к агрегатам по идентификатору (`findById`, `save`, `remove(id)`) и хранилище по ключу (`get`, `set`, `remove(key)`).                  |
 | `EventBus`, `DomainEventBus`, `DomainEvent`, `EventTransport`            | TD-0009, TD-0014, TD-0015 | Синхронная публикация и подписка на доменные события (`publish`, `publishAll`, `on`, `new DomainEventBus({ transport, onError })`).          |
 | `Resolver<TInput, TOutput>` и `HttpResolver<TInput, TOutput, TResponse>` | TD-0016                   | Шлюз к одному серверному эндпоинту с `resolve(input)` и опциональным `map()`, без внутреннего кэширования.                                   |
+| `ServiceToken<T>`                                                        | TD-0017                   | Форма `ServiceIdentifier<T>` из inversify без импорта контейнера: то, что разрешают мосты React, Vue и Lit.                                  |
 
 ---
 
