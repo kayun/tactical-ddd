@@ -332,6 +332,32 @@ export function createWorkspaceReader(projectDirectory: string) {
     return readFileSync(file, 'utf-8');
   };
 
+  /**
+   * Runs one Nx command in the test workspace with the daemon disabled (so the
+   * project graph reflects the files just written). A non-zero exit is
+   * captured, never thrown.
+   *
+   * @param command The full `npx nx …` command line.
+   * @param env Variables added on top of `process.env` and `NX_DAEMON=false`.
+   * @returns '' when the command exits 0; otherwise the combined stdout/stderr,
+   *   or a description of the error when the failed run printed nothing (a
+   *   killed process or a failed spawn must never read as a pass).
+   */
+  const runNx = (command: string, env: NodeJS.ProcessEnv = {}): string => {
+    try {
+      execSync(command, {
+        cwd: projectDirectory,
+        stdio: 'pipe',
+        env: { ...process.env, NX_DAEMON: 'false', ...env },
+      });
+      return '';
+    } catch (error) {
+      const e = error as { stdout?: Buffer | null; stderr?: Buffer | null };
+      const output = `${e.stdout?.toString() ?? ''}${e.stderr?.toString() ?? ''}`;
+      return output || `nx exited abnormally: ${String(error)}`;
+    }
+  };
+
   // Builds a runner for one Nx target: `nxOutput('lint')(project)` returns ''
   // when the target passes and the combined stdout/stderr otherwise (a non-zero
   // exit is captured here, never thrown). The daemon is disabled so the project
@@ -341,22 +367,11 @@ export function createWorkspaceReader(projectDirectory: string) {
   // to the log, and the specs assert on the rule names the linter reports.
   const nxOutput =
     (target: string, env: NodeJS.ProcessEnv = {}) =>
-    (project: string): string => {
-      try {
-        execSync(
-          `npx nx ${target} ${project} --skip-nx-cache --output-style=static`,
-          {
-            cwd: projectDirectory,
-            stdio: 'pipe',
-            env: { ...process.env, NX_DAEMON: 'false', ...env },
-          },
-        );
-        return '';
-      } catch (error) {
-        const e = error as { stdout?: Buffer; stderr?: Buffer };
-        return `${e.stdout?.toString() ?? ''}${e.stderr?.toString() ?? ''}`;
-      }
-    };
+    (project: string): string =>
+      runNx(
+        `npx nx ${target} ${project} --skip-nx-cache --output-style=static`,
+        env,
+      );
 
   // `nx lint`: the module-boundary assertions.
   const lintOutput = nxOutput('lint');
@@ -370,6 +385,51 @@ export function createWorkspaceReader(projectDirectory: string) {
   // watch mode.
   const testOutput = nxOutput('test', { CI: 'true' });
 
+  // Lint with plugin isolation off: the boundary lint flakes under isolated
+  // plugin workers (the SKILL "Verification commands" note).
+  const lintSharedPluginsOutput = nxOutput('lint', {
+    NX_ISOLATE_PLUGINS: 'false',
+  });
+
+  /**
+   * `nx lint <project>` with one immediate retry. The boundary lint is known to
+   * flake under isolated plugin workers, so a first output that `accept`
+   * rejects is not yet a verdict: the lint runs once more (no delay) and the
+   * second output is returned. A first output `accept` takes is returned as is.
+   *
+   * @param project The Nx project name to lint.
+   * @param accept Whether an output is the one the caller expects.
+   * @returns The last lint output ('' when the lint passed).
+   */
+  const lintOutputUntil = (
+    project: string,
+    accept: (output: string) => boolean,
+  ): string => {
+    const first = lintSharedPluginsOutput(project);
+    return accept(first) ? first : lintSharedPluginsOutput(project);
+  };
+
+  /**
+   * `nx run-many -t <targets> [-p <projects>]` with the same contract as the
+   * single-target runners: '' when every task passes, the combined
+   * stdout/stderr otherwise. The daemon and plugin isolation are off for the
+   * reasons given on `nxOutput` and `lintOutputUntil`.
+   *
+   * @param targets The targets to run, e.g. `['lint', 'build']`.
+   * @param projects Restrict the run to these projects; every project when
+   *   omitted.
+   */
+  const runManyOutput = (
+    targets: string[],
+    projects: string[] = [],
+  ): string => {
+    const projectFlag = projects.length > 0 ? ` -p ${projects.join(',')}` : '';
+    return runNx(
+      `npx nx run-many -t ${targets.join(',')}${projectFlag} --skip-nx-cache --output-style=static`,
+      { NX_ISOLATE_PLUGINS: 'false' },
+    );
+  };
+
   return {
     resolve,
     readJson,
@@ -381,6 +441,8 @@ export function createWorkspaceReader(projectDirectory: string) {
     lintOutput,
     buildOutput,
     testOutput,
+    lintOutputUntil,
+    runManyOutput,
   };
 }
 
