@@ -1,6 +1,6 @@
 # TD-0017 — inversify is the container, and the application is its composition root
 
-- **Status:** accepted; amended 2026-11-13 (the Lit bridge: `provideContainer` and `InjectionController` from `@tactical-ddd/lit`, wrapped by `<Name>FacadeController`), 2026-12-01 (the framework-agnostic preset scaffolds nothing in `features`, so that library gets no module, no hook and none of the compiler settings), 2026-12-10 (`useContainer` in `@tactical-ddd/react`: the container, or what a selector makes of it once per mount; the bridges type their tokens with `ServiceToken<T>` from `@tactical-ddd/core`, the shape of `ServiceIdentifier<T>`)
+- **Status:** accepted; amended 2026-11-13 (the Lit bridge: `provideContainer` and `InjectionController` from `@tactical-ddd/lit`, wrapped by `<Name>FacadeController`), 2026-12-01 (the framework-agnostic preset scaffolds nothing in `features`, so that library gets no module, no hook and none of the compiler settings), 2026-12-10 (`useContainer` in `@tactical-ddd/react`: the container, or what a selector makes of it once per mount; the bridges type their tokens with `ServiceToken<T>` from `@tactical-ddd/core`, the shape of `ServiceIdentifier<T>`), 2026-12-17 (a facade carries no lifecycle: no `initialize`/`start`/`stop`/`shutdown`/`dispose` on a facade interface; that is `start<Name>` and its disposer)
 - **Date:** 2026-11-05
 - **Scope:** how a domain's classes are registered for dependency injection, what the `core` and `features` barrels export, where the one `Container` lives, and how React, Vue and Lit reach it
 
@@ -91,6 +91,17 @@ which let the barrel export `Core<Name>Facade`: with the class bound to the
 token inside the module, no consumer needs it. The article's
 `<name>ContainerModule` was not kept because a domain may have two modules
 (`core` and `features`), and the name must say which.
+
+**A facade carries no lifecycle.** _(Amended 2026-12-17.)_
+Starting, stopping, initialising and disposing a domain belong to
+`start<Name>` and the disposer it returns, which only the composition root
+calls. A facade interface in `contracts` declares no `initialize`, `start`,
+`stop`, `shutdown` or `dispose`: every consumer of the facade could otherwise
+start or stop the domain. A real domain command that sounds like one ("restart
+the device", "end the session") is its own facade command, returning nothing
+or an outcome ([TD-0010](./TD-0010-commands-return-no-data.md)). The facade
+token is never injected with a concrete class type
+(`@inject(OrdersFacade.$) facade: CoreOrdersFacade`) to reach such a method.
 
 **A domain module never binds another domain's token.** It injects
 `OtherFacade.$` from that domain's `contracts` and leaves the binding to the
@@ -250,6 +261,9 @@ parameter carries `@inject`. Nothing imports `reflect-metadata`.
 - `useInjection(` or `new InjectionController(` with an explicit type
   argument: the token already carries it.
 - An `inversify` range below `^8` in a generated `package.json`.
+- `initialize`, `start`, `stop`, `shutdown` or `dispose` declared on a
+  `<Name>Facade` interface in `contracts`, or a facade token injected with a
+  concrete class type. _(Amended 2026-12-17.)_
 
 ## Related
 

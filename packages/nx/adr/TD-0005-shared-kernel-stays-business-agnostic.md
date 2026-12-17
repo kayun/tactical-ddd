@@ -1,6 +1,6 @@
 # TD-0005 — The shared kernel stays business-agnostic and split in three
 
-- **Status:** accepted
+- **Status:** accepted; amended 2026-12-17 (platform variants `shared/infrastructure-<platform>` and `shared/ui-<platform>`, see TD-0020)
 - **Date:** 2026-08-09
 - **Scope:** `libs/shared/{contracts,utils,infrastructure}`
 
@@ -33,6 +33,12 @@ An adapter that needs configuration declares its own **config port** next to
 itself in `shared/infrastructure`, not in `shared/contracts`: the shape is the
 adapter's own, and the application implements the port at the composition root
 (typically one config service implementing several of them).
+
+**Amended 2026-12-17.** The three libraries may gain platform variants:
+`shared/infrastructure-<platform>` for business-agnostic adapters that import a
+platform SDK, with their ports in `shared/contracts`, and `shared/ui-<platform>`
+for a design system with no business language ([TD-0020](./TD-0020-platform-specific-layers-are-separate-libraries.md)). The
+platform-agnostic `shared/infrastructure` barrel never re-exports a variant.
 
 ## Rejected alternatives
 

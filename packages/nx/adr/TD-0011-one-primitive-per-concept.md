@@ -1,6 +1,6 @@
 # TD-0011 — Each domain concept maps to one kernel primitive
 
-- **Status:** accepted
+- **Status:** accepted; amended 2026-12-17 (file names follow the role table of TD-0023)
 - **Date:** 2026-08-11
 - **Scope:** `<domain>/core` — the `domain` and `application` layers
 
@@ -60,6 +60,10 @@ Two boundaries that keep the set honest:
   rule to enforce, behaviour to attach, or a real risk of confusing two values of
   the same primitive type (two ids, an amount and a count). A type alias is the
   honest answer otherwise.
+
+**Amended 2026-12-17.** The file-name rule below is extended to every role by
+[TD-0023](./TD-0023-a-files-role-is-in-its-name.md), which holds the closed table of suffixes and the folder each
+may live in.
 
 ## Rejected alternatives
 

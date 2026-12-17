@@ -1,6 +1,6 @@
 # TD-0016 — One resolver per endpoint, and no cache inside it
 
-- **Status:** accepted
+- **Status:** accepted; amended 2026-12-17 (an interceptor that needs its domain's state lives in that domain's `core`, see TD-0023)
 - **Date:** 2026-09-23
 - **Scope:** remote calls made from `<domain>/core` — their ports in `application`, their adapters in `infrastructure`
 
@@ -76,6 +76,14 @@ The use case that called `resolve` is the one that reads the failure. Which
 status means "wrong password" and which means "try later" is a domain decision,
 and it is made once, in `application`, where it becomes an outcome
 ([TD-0010](./TD-0010-commands-return-no-data.md)).
+
+**Amended 2026-12-17.** An interceptor that needs its own domain's state (a
+session token, a refresh) cannot live in `shared/infrastructure`, which knows no
+domain. It lives in `core/src/lib/infrastructure/interceptors/*.interceptor.ts`
+of that domain, stays out of the `core` barrel, and is attached to the
+transport by the domain's `start<Name>` hook or bound by the composition root
+([TD-0023](./TD-0023-a-files-role-is-in-its-name.md), TD-0017). A business-agnostic interceptor still goes to
+`shared/infrastructure`.
 
 ## Rejected alternatives
 

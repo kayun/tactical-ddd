@@ -1,6 +1,6 @@
 # TD-0018 — Only the application's composition root depends on a domain's core module and on infrastructure adapters, enforced by tags
 
-- **Status:** proposed
+- **Status:** accepted
 - **Date:** 2026-11-05
 - **Scope:** the `depConstraints` the `init` generator writes for `type:core`, `type:features` and the application, the tag the `composition-root` generator gives an application project, and the migration that brings workspaces initialised before this record to the same constraints; amends [TD-0006](./TD-0006-boundaries-enforced-by-tags.md)
 

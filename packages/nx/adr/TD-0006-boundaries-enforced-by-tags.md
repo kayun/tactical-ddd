@@ -1,6 +1,6 @@
 # TD-0006 — Boundaries are enforced at lint time, by two complementary rules
 
-- **Status:** accepted
+- **Status:** accepted; amended 2026-12-17 (the application carries `type:app`; `features` and `core` no longer depend on `core` or `infrastructure`, see TD-0018; Node built-ins in web and native projects are a path rule, platform boundaries are tags, see TD-0021)
 - **Date:** 2026-08-09
 - **Scope:** `project.json` tags and the root ESLint config (between libraries); each `core` library's own ESLint config (inside a library)
 
@@ -38,6 +38,14 @@ what they miss.
 
 `nx lint` is therefore the authority on boundaries in both directions, and the
 documentation describes what the lint configs already enforce.
+
+**Amended 2026-12-17.** [TD-0018](./TD-0018-only-the-composition-root-depends-on-core-and-infrastructure.md) adds `type:app`, the only source tag
+that reaches `type:core` and `type:infrastructure` besides `type:testing`.
+[TD-0021](./TD-0021-platform-boundaries-are-tag-rules.md) adds the `platform:*` tags with `notDependOnLibsWithTags`
+constraints, and the one path rule this record otherwise leaves to layers
+inside a project: a `no-restricted-imports` block for `node:*` in every
+`platform:web` and `platform:native` project, because the boundary rule never
+sees a Node built-in.
 
 ## Rejected alternatives
 

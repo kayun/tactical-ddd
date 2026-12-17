@@ -1,6 +1,6 @@
 # TD-0004 — Inside `core`, dependencies point inward
 
-- **Status:** accepted; amended 2026-11-13 (what `domain/` may import from outside the library is spelled out: the kernel's building blocks, types from `contracts`, pure helpers from the shared `utils`; the lint rules match a layer at any depth)
+- **Status:** accepted; amended 2026-11-13 (what `domain/` may import from outside the library is spelled out: the kernel's building blocks, types from `contracts`, pure helpers from the shared `utils`; the lint rules match a layer at any depth), 2026-12-17 (a port that a platform adapter implements is declared in `contracts`, see TD-0020)
 - **Date:** 2026-08-09
 - **Scope:** `<domain>/core/src/lib/{domain,application,infrastructure}`
 
@@ -53,6 +53,11 @@ entry point wearing an adapter's name, and putting it in `infrastructure/` makes
 that folder lie about what it contains. Note that a driving port is often
 declared elsewhere entirely — in `shared/contracts`, by the transport that wants
 to call in — and its implementation still belongs to the domain's `application`.
+
+**Amended 2026-12-17.** A port that an adapter in an `infrastructure-<platform>`
+library implements is declared in the context's own `contracts`, not in
+`core/src/lib/application/ports/`: that library never imports `core`
+([TD-0020](./TD-0020-platform-specific-layers-are-separate-libraries.md)). Every other port stays where this record puts it.
 
 ## Rejected alternatives
 
