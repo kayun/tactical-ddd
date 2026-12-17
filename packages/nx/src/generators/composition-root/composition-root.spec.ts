@@ -591,6 +591,107 @@ describe('composition-root generator', () => {
     });
   });
 
+  describe('node:* block (TD-0021)', () => {
+    const originalFlatConfig = process.env.ESLINT_USE_FLAT_CONFIG;
+    const APP_CONFIG = 'apps/web/eslint.config.mjs';
+    const APP_CONFIG_TEXT = `import baseConfig from '../../eslint.config.mjs';
+
+export default [...baseConfig];
+`;
+    // The AST helpers write the rule options as JSON, so either quote may appear.
+    const NODE_GROUP = /["']?group["']?: \[\s*["']node:\*["']\s*\]/g;
+
+    const appConfig = (): string => tree.read(APP_CONFIG, 'utf-8') ?? '';
+    const logged = (): string =>
+      log.mock.calls.map((call) => String(call[0])).join('\n');
+
+    beforeEach(() => {
+      process.env.ESLINT_USE_FLAT_CONFIG = 'true';
+      tree.write('eslint.config.mjs', 'export default [];\n');
+      tree.write(APP_CONFIG, APP_CONFIG_TEXT);
+    });
+
+    afterEach(() => {
+      if (originalFlatConfig === undefined) {
+        delete process.env.ESLINT_USE_FLAT_CONFIG;
+      } else {
+        process.env.ESLINT_USE_FLAT_CONFIG = originalFlatConfig;
+      }
+    });
+
+    it('adds the block to the config of a browser app', async () => {
+      tree.write('apps/web/vite.config.ts', 'export default {};\n');
+
+      await compositionRootGenerator(tree, { project: APP });
+
+      expect(appConfig().match(NODE_GROUP)).toHaveLength(1);
+      expect(appConfig()).toContain('(TD-0021)');
+    });
+
+    it('adds the block to the config of a React Native app', async () => {
+      tree.write('apps/web/metro.config.js', 'module.exports = {};\n');
+
+      await compositionRootGenerator(tree, { project: APP });
+
+      expect(appConfig().match(NODE_GROUP)).toHaveLength(1);
+      expect(appConfig()).toContain('(TD-0021)');
+    });
+
+    it('adds the block to an app already tagged platform:web', async () => {
+      updateJson(tree, 'apps/web/project.json', (project) => ({
+        ...project,
+        tags: ['platform:web'],
+      }));
+
+      await compositionRootGenerator(tree, { project: APP });
+
+      expect(appConfig().match(NODE_GROUP)).toHaveLength(1);
+    });
+
+    it('leaves the config of a Node app unchanged', async () => {
+      updateJson(tree, 'apps/web/project.json', (project) => ({
+        ...project,
+        targets: { serve: { executor: '@nx/js:node', options: {} } },
+      }));
+
+      await compositionRootGenerator(tree, { project: APP });
+
+      expect(appConfig()).toBe(APP_CONFIG_TEXT);
+    });
+
+    it('leaves the config of an unclassified app unchanged', async () => {
+      await compositionRootGenerator(tree, { project: APP });
+
+      expect(appConfig()).toBe(APP_CONFIG_TEXT);
+    });
+
+    it('creates no config for a web app without one, and says so', async () => {
+      tree.delete(APP_CONFIG);
+      tree.write('apps/web/vite.config.ts', 'export default {};\n');
+
+      await compositionRootGenerator(tree, { project: APP });
+
+      expect(
+        tree.children('apps/web').filter((f) => f.startsWith('eslint.config')),
+      ).toEqual([]);
+      expect(logged()).toContain(
+        'web has no ESLint config: the TD-0021 node:* block was not added.',
+      );
+    });
+
+    it('changes nothing on a second run', async () => {
+      tree.write('apps/web/vite.config.ts', 'export default {};\n');
+
+      await compositionRootGenerator(tree, { project: APP });
+      const config = appConfig();
+
+      await compositionRootGenerator(tree, { project: APP });
+
+      expect(appConfig()).toBe(config);
+      expect(appConfig().match(NODE_GROUP)).toHaveLength(1);
+    });
+  });
+
   describe('validation', () => {
     it('rejects a project that does not exist', async () => {
       await expect(

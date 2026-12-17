@@ -16,6 +16,7 @@ import { LibraryPlatform, LibraryScope, LibraryType } from '../../types';
 import { classifyAppPlatform } from '../../utils/classify-app-platform';
 import { declaredPackages } from '../../utils/declared-packages';
 import {
+  applyNodeBuiltinsBlock,
   updateDepConstraints,
   type DepConstraint,
 } from '../../utils/eslint-module-boundaries';
@@ -323,14 +324,20 @@ function findLibraryNamePatterns(tree: Tree): Map<string, string[]> {
   return found;
 }
 
+/** A project the `node:*` block of TD-0021 goes into. */
+interface BrowserOrNativeProject {
+  name: string;
+  root: string;
+}
+
 /**
  * The outcome of the TD-0021 step, for the steps that build on it.
- * `browserAndNativeProjects` names every project tagged `platform:web` or
- * `platform:native` after the step (tagged now or before): the projects the
- * `node:*` block of TD-0021 goes into.
+ * `browserAndNativeProjects` holds the name and root of every project tagged
+ * `platform:web` or `platform:native` after the step (tagged now or before):
+ * the projects the `node:*` block of TD-0021 goes into.
  */
 interface PlatformBoundaries {
-  browserAndNativeProjects: string[];
+  browserAndNativeProjects: BrowserOrNativeProject[];
 }
 
 /**
@@ -357,7 +364,7 @@ function applyPlatformBoundaries(tree: Tree): PlatformBoundaries | undefined {
     PLATFORMS.map((platform) => [platform, []]),
   );
   const notClassified: string[] = [];
-  const browserAndNativeProjects: string[] = [];
+  const browserAndNativeProjects: BrowserOrNativeProject[] = [];
 
   for (const [name, project] of getProjects(tree)) {
     const existing = (project.tags ?? []).filter((tag) =>
@@ -378,7 +385,7 @@ function applyPlatformBoundaries(tree: Tree): PlatformBoundaries | undefined {
       platforms.includes(LibraryPlatform.Web) ||
       platforms.includes(LibraryPlatform.Native)
     ) {
-      browserAndNativeProjects.push(name);
+      browserAndNativeProjects.push({ name, root: project.root });
     }
   }
 
@@ -400,15 +407,67 @@ function applyPlatformBoundaries(tree: Tree): PlatformBoundaries | undefined {
 }
 
 /**
+ * The texts of the ESLint config files in a project's own root, flat
+ * (`eslint.config.*`) and legacy (`.eslintrc*`) alike: `applyNodeBuiltinsBlock`
+ * edits whichever of them `@nx/eslint` supports.
+ */
+const ownEslintConfigs = (tree: Tree, root: string): (string | null)[] =>
+  tree
+    .children(root)
+    .filter(
+      (file) =>
+        file.startsWith('eslint.config.') || file.startsWith('.eslintrc'),
+    )
+    .map((file) => tree.read(joinPathFragments(root, file), 'utf-8'));
+
+/**
+ * The last TD-0021 step: the `node:*` `no-restricted-imports` block goes into
+ * the own ESLint config of every web and native project (spec files left out);
+ * a project's own `no-restricted-imports` is kept, with `node:*` joined to it.
+ * Logs the projects that got the block and those that have no ESLint config
+ * and so got nothing; a project that already had it is in neither list.
+ */
+function addNodeBuiltinsBlock(
+  tree: Tree,
+  projects: readonly BrowserOrNativeProject[],
+): void {
+  const added: string[] = [];
+  const skipped: string[] = [];
+
+  for (const { name, root } of projects) {
+    const before = ownEslintConfigs(tree, root);
+    if (!applyNodeBuiltinsBlock(tree, root)) {
+      skipped.push(name);
+      continue;
+    }
+    const after = ownEslintConfigs(tree, root);
+    if (
+      before.length !== after.length ||
+      before.some((text, index) => text !== after[index])
+    ) {
+      added.push(name);
+    }
+  }
+
+  info(
+    `${TD_0021} node:* block added: ${added.length > 0 ? added.join(', ') : 'none'}.`,
+  );
+  info(
+    `${TD_0021} node:* block not added, no ESLint config: ${skipped.length > 0 ? skipped.join(', ') : 'none'}.`,
+  );
+}
+
+/**
  * Brings the module boundaries of a workspace initialised before 0.6.0 in line
  * with the tag-based records, one step per record:
  *
  * - TD-0018: only the application that owns the composition root (`type:app`)
  *   depends on `type:core` and `type:infrastructure`.
- * - TD-0021: platform boundaries are tag rules (`applyPlatformBoundaries`).
- *   Its remaining part, `addNodeBuiltinsBlock` — the `node:*` block in the own
- *   ESLint config of every project in `browserAndNativeProjects` — is added
- *   by a later change and takes that list from the step's result.
+ * - TD-0021: platform boundaries are tag rules (`applyPlatformBoundaries`),
+ *   and every project in its `browserAndNativeProjects` gets the `node:*`
+ *   `no-restricted-imports` block in its own ESLint config, spec files left
+ *   out, its own `no-restricted-imports` kept with `node:*` joined
+ *   (`addNodeBuiltinsBlock`); a project without an ESLint config is logged.
  *
  * Each step decides on skipping by itself; the TD-0021 step runs after the
  * TD-0018 one, so applications already carry `type:app`. The lint hint is
@@ -417,6 +476,9 @@ function applyPlatformBoundaries(tree: Tree): PlatformBoundaries | undefined {
 export default async function boundariesByTags(tree: Tree): Promise<void> {
   const compositionRoot = applyCompositionRootBoundaries(tree);
   const platform = applyPlatformBoundaries(tree);
+  if (platform !== undefined) {
+    addNodeBuiltinsBlock(tree, platform.browserAndNativeProjects);
+  }
   const ran = [compositionRoot, platform !== undefined];
 
   if (ran.some(Boolean)) {

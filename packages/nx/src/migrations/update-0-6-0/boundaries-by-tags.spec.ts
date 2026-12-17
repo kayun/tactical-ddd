@@ -693,5 +693,166 @@ ${flatConfigWith([SHARED, OLD_CORE, OLD_FEATURES])}`,
         expect(entriesOf(`platform:${platform}`)).toHaveLength(1);
       }
     });
+
+    describe('node:* block', () => {
+      // The AST helpers write the rule options as JSON, so either quote may appear.
+      const NODE_GROUP = /["']?group["']?: \[\s*["']node:\*["']\s*\]/g;
+      const ownConfigText = (root: string): string => {
+        const depth = root.split('/').length;
+        return `import baseConfig from '${'../'.repeat(depth)}eslint.config.mjs';
+
+export default [...baseConfig];
+`;
+      };
+      const ownConfig = (root: string): string =>
+        tree.read(`${root}/eslint.config.mjs`, 'utf-8') ?? '';
+      const addLibWithConfig = (name: string, root: string, text?: string) => {
+        addLib(name, root, ['type:ui']);
+        tree.write(`${root}/eslint.config.mjs`, text ?? ownConfigText(root));
+      };
+
+      it('adds the block to web and native projects and lists them', async () => {
+        addLibWithConfig('shared-ui-web', 'libs/shared/ui-web');
+        addLibWithConfig('shared-ui-native', 'libs/shared/ui-native');
+
+        await boundariesByTags(tree);
+
+        for (const root of ['libs/shared/ui-web', 'libs/shared/ui-native']) {
+          expect(ownConfig(root).match(NODE_GROUP)).toHaveLength(1);
+          expect(ownConfig(root)).toContain('(TD-0021)');
+        }
+        expect(output()).toContain(
+          'node:* block added: shared-ui-web, shared-ui-native.',
+        );
+      });
+
+      it('leaves a node project unchanged and does not list it', async () => {
+        addLibWithConfig('shared-ui-node', 'libs/shared/ui-node');
+
+        await boundariesByTags(tree);
+
+        expect(ownConfig('libs/shared/ui-node')).toBe(
+          ownConfigText('libs/shared/ui-node'),
+        );
+        expect(output()).toContain('node:* block added: none.');
+      });
+
+      it("keeps a project's own no-restricted-imports and joins node:* to it", async () => {
+        addLibWithConfig(
+          'shared-ui-web',
+          'libs/shared/ui-web',
+          `import baseConfig from '../../../eslint.config.mjs';
+
+export default [
+  ...baseConfig,
+  {
+    files: ['**/*.ts'],
+    rules: {
+      'no-restricted-imports': ['error', { patterns: [{ group: ['lodash'] }] }],
+    },
+  },
+];
+`,
+        );
+
+        await boundariesByTags(tree);
+
+        const text = ownConfig('libs/shared/ui-web');
+        expect(text).toMatch(/["']lodash["']/);
+        expect(text).toMatch(NODE_GROUP);
+        expect(output()).toContain('node:* block added: shared-ui-web.');
+      });
+
+      it('creates no config for a web project without one and lists it', async () => {
+        addLib('shared-ui-web', 'libs/shared/ui-web', ['type:ui']);
+
+        await boundariesByTags(tree);
+
+        expect(
+          tree
+            .children('libs/shared/ui-web')
+            .filter((file) => file.startsWith('eslint.config')),
+        ).toEqual([]);
+        expect(output()).toContain(
+          'node:* block not added, no ESLint config: shared-ui-web.',
+        );
+      });
+
+      it('adds the block to a legacy .eslintrc.json project and lists it', async () => {
+        process.env.ESLINT_USE_FLAT_CONFIG = 'false';
+        tree.delete('eslint.config.mjs');
+        writeJson(tree, '.eslintrc.json', {
+          root: true,
+          overrides: [
+            {
+              files: ['*.ts'],
+              rules: {
+                [MODULE_BOUNDARIES_RULE]: [
+                  'error',
+                  {
+                    enforceBuildableLibDependency: true,
+                    depConstraints: [SHARED, OLD_CORE, OLD_FEATURES, TESTING],
+                  },
+                ],
+              },
+            },
+          ],
+        });
+        addLib('shared-ui-web', 'libs/shared/ui-web', ['type:ui']);
+        writeJson(tree, 'libs/shared/ui-web/.eslintrc.json', {
+          extends: ['../../../.eslintrc.json'],
+          overrides: [],
+        });
+
+        await boundariesByTags(tree);
+
+        expect(
+          tree.read('libs/shared/ui-web/.eslintrc.json', 'utf-8') ?? '',
+        ).toMatch(NODE_GROUP);
+        expect(output()).toContain('node:* block added: shared-ui-web.');
+        expect(output()).toContain(
+          'node:* block not added, no ESLint config: none.',
+        );
+      });
+
+      it('adds the block to a browser composition-root app', async () => {
+        addApp('shop', true);
+        tree.write('apps/shop/vite.config.ts', 'export default {};\n');
+        tree.write('apps/shop/eslint.config.mjs', ownConfigText('apps/shop'));
+
+        await boundariesByTags(tree);
+
+        expect(ownConfig('apps/shop').match(NODE_GROUP)).toHaveLength(1);
+        expect(output()).toContain('node:* block added: shop.');
+      });
+
+      it('changes nothing on a second run', async () => {
+        addLibWithConfig('shared-ui-web', 'libs/shared/ui-web');
+        addLibWithConfig('shared-ui-native', 'libs/shared/ui-native');
+        addApp('shop', true);
+        tree.write('apps/shop/vite.config.ts', 'export default {};\n');
+        tree.write('apps/shop/eslint.config.mjs', ownConfigText('apps/shop'));
+        const roots = [
+          'libs/shared/ui-web',
+          'libs/shared/ui-native',
+          'apps/shop',
+        ];
+
+        await boundariesByTags(tree);
+        const afterFirst = roots.map(ownConfig);
+        logs = [];
+
+        await boundariesByTags(tree);
+
+        expect(roots.map(ownConfig)).toEqual(afterFirst);
+        for (const root of roots) {
+          expect(ownConfig(root).match(NODE_GROUP)).toHaveLength(1);
+        }
+        expect(output()).toContain('node:* block added: none.');
+        expect(output()).toContain(
+          'node:* block not added, no ESLint config: none.',
+        );
+      });
+    });
   });
 });

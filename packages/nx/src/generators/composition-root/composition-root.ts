@@ -24,6 +24,7 @@ import { classifyAppPlatform } from '../../utils/classify-app-platform';
 import {
   addMissingDepConstraints,
   applyDepConstraints,
+  applyNodeBuiltinsBlock,
 } from '../../utils/eslint-module-boundaries';
 import { info, warning } from '../../utils/logger';
 import { addProjectTags } from '../../utils/project-tags';
@@ -138,7 +139,19 @@ export async function compositionRootGenerator(
     });
   }
 
-  tagApplication(tree, options.project, app, options.preset);
+  const platform = tagApplication(tree, options.project, app, options.preset);
+
+  // A browser or React Native bundle cannot load a Node built-in, so the app's
+  // own ESLint config rejects `node:*` imports (TD-0021). An app without its
+  // own config is allowed: the record asks for the block "with an ESLint config".
+  if (
+    (platform === LibraryPlatform.Web || platform === LibraryPlatform.Native) &&
+    !applyNodeBuiltinsBlock(tree, app.root)
+  ) {
+    info(
+      `${options.project} has no ESLint config: the TD-0021 node:* block was not added.`,
+    );
+  }
 
   // The `type:app` entry is written through the replacing merge, as `init`
   // writes it (TD-0018), so a workspace set up before it gets it too. The
@@ -156,22 +169,26 @@ export async function compositionRootGenerator(
   return runTasksInSerial(...tasks);
 }
 
-const PLATFORM_TAGS: readonly string[] = Object.values(LibraryPlatform);
+const PLATFORMS: readonly LibraryPlatform[] = Object.values(LibraryPlatform);
+const PLATFORM_TAGS: readonly string[] = PLATFORMS;
 
 /**
  * Tags the application `type:app` (TD-0018) and, when it carries no platform
  * tag yet, `platform:<p>` from its configuration or the preset (TD-0021). A
  * tag is never removed: an existing platform tag is kept, and a configuration
  * that reads otherwise is only reported.
+ *
+ * Returns the platform the application carries afterwards — the tag it already
+ * had, else the one just added — or `undefined` when it has none.
  */
 function tagApplication(
   tree: Tree,
   projectName: string,
   app: ProjectConfiguration,
   preset: CompositionRootGeneratorSchema['preset'],
-): void {
+): LibraryPlatform | undefined {
   const current = app.tags ?? [];
-  const existing = current.find((tag) => PLATFORM_TAGS.includes(tag));
+  const existing = PLATFORMS.find((platform) => current.includes(platform));
   const classification = classifyAppPlatform(tree, app, preset);
   const tags: string[] = [LibraryType.App];
 
@@ -202,6 +219,8 @@ function tagApplication(
         : `${projectName} tagged ${added.join(', ')} (${platform} from ${classification.reason}).`,
     );
   }
+
+  return existing ?? classification.platform;
 }
 
 /**
