@@ -50,6 +50,22 @@ export function libraryPlatformFromOption(
   return LIBRARY_PLATFORM_BY_OPTION[option];
 }
 
+const PLATFORM_OPTION_BY_LIBRARY: Record<LibraryPlatform, PlatformOption> = {
+  [LibraryPlatform.Node]: 'node',
+  [LibraryPlatform.Web]: 'web',
+  [LibraryPlatform.Native]: 'native',
+};
+
+/**
+ * Maps a `platform:*` tag to the `--platform` option value that names it, the
+ * inverse of {@link libraryPlatformFromOption}.
+ */
+export function platformOptionFromLibrary(
+  platform: LibraryPlatform,
+): PlatformOption {
+  return PLATFORM_OPTION_BY_LIBRARY[platform];
+}
+
 /**
  * Module system a generated library ships in.
  *

@@ -1,17 +1,55 @@
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import {
   Tree,
+  addProjectConfiguration,
   readJson,
   readProjectConfiguration,
   updateJson,
   writeJson,
 } from '@nx/devkit';
 
+import { lintConfigHasOverride } from '@nx/eslint/internal';
 import { ensureTypescript } from '@nx/js/internal';
 
 import { domainGenerator } from './domain';
 import { DomainGeneratorSchema } from './schema';
-import { LibraryScope, LibraryType } from '../../types';
+import { LibraryPlatform, LibraryScope, LibraryType } from '../../types';
+import { PLATFORM_DEP_CONSTRAINTS } from '../init/module-boundaries';
+import type { DepConstraint } from '../../utils/eslint-module-boundaries';
+
+/** The options the stubbed framework library generators read. */
+interface StubLibraryOptions {
+  name: string;
+  directory: string;
+  tags: string;
+  linter: string;
+}
+
+/**
+ * What a framework library generator leaves behind that the domain generator
+ * reads: the project (with its tags) and, under ESLint, a flat config that
+ * spreads the root one.
+ */
+const writeStubLibrary = (tree: Tree, opts: StubLibraryOptions): void => {
+  addProjectConfiguration(tree, opts.name, {
+    root: opts.directory,
+    tags: opts.tags.split(','),
+  });
+  if (opts.linter === 'eslint') {
+    tree.write(
+      `${opts.directory}/eslint.config.mjs`,
+      "import baseConfig from '../../../eslint.config.mjs';\n\nexport default [...baseConfig];\n",
+    );
+  }
+};
+
+const stubLibraryGenerator = async (
+  tree: Tree,
+  opts: StubLibraryOptions,
+): Promise<() => void> => {
+  writeStubLibrary(tree, opts);
+  return () => undefined;
+};
 
 // Prettier v3 ships as ESM behind a CJS shim whose top-level `import()` throws
 // under jest's VM. The delegated `@nx/js` generator loads it eagerly via
@@ -30,9 +68,10 @@ jest.mock('prettier', () => ({
 // stub it and assert on *how* the domain generator drives it — mirroring how the
 // React web path is left to react-runtime.spec + the e2e suite. The stub returns
 // a no-op install callback, matching the real generator's `GeneratorCallback`.
-const mockReactNativeLibraryGenerator = jest.fn(
-  async (_tree: Tree, _options: unknown) => () => undefined as void,
-);
+const mockReactNativeLibraryGenerator = jest.fn<
+  Promise<() => void>,
+  [Tree, StubLibraryOptions]
+>(stubLibraryGenerator);
 jest.mock('@nx/react-native', () => ({
   __esModule: true,
   reactNativeLibraryGenerator: mockReactNativeLibraryGenerator,
@@ -40,9 +79,10 @@ jest.mock('@nx/react-native', () => ({
 
 // Same treatment for the `vue` preset, which delegates ui/features to
 // `@nx/vue`'s library generator (also loaded on demand via `ensurePackage`).
-const mockVueLibraryGenerator = jest.fn(
-  async (_tree: Tree, _options: unknown) => () => undefined as void,
-);
+const mockVueLibraryGenerator = jest.fn<
+  Promise<() => void>,
+  [Tree, StubLibraryOptions]
+>(stubLibraryGenerator);
 jest.mock('@nx/vue', () => ({
   __esModule: true,
   libraryGenerator: mockVueLibraryGenerator,
@@ -51,9 +91,10 @@ jest.mock('@nx/vue', () => ({
 // And for the `react` (web) preset: the runtime policy is unit-tested against
 // `reactRuntimeDependencies` (react-runtime.spec.ts) and the real generator by
 // the e2e suite; here the stub lets the features scaffolding be asserted.
-const mockReactLibraryGenerator = jest.fn(
-  async (): Promise<() => void> => () => undefined,
-);
+const mockReactLibraryGenerator = jest.fn<
+  Promise<() => void>,
+  [Tree, StubLibraryOptions]
+>(stubLibraryGenerator);
 // The ESLint plugins `@nx/react` pins for the `flat/react` config — the
 // generator reads the list from the plugin, so the stub carries one too.
 const REACT_ESLINT_PLUGINS = {
@@ -115,7 +156,48 @@ describe('domain generator', () => {
     prefix: '',
   };
 
+  const platformTags = (project: string): string[] =>
+    (readProjectConfiguration(tree, project).tags ?? []).filter((tag) =>
+      tag.startsWith('platform:'),
+    );
+
+  const rootDepConstraints = (): DepConstraint[] => {
+    const found: DepConstraint[] = [];
+    lintConfigHasOverride(tree, '', (override) => {
+      const rule = override.rules?.['@nx/enforce-module-boundaries'];
+      if (Array.isArray(rule)) {
+        const options: unknown = rule[1];
+        if (
+          typeof options === 'object' &&
+          options !== null &&
+          'depConstraints' in options &&
+          Array.isArray(options.depConstraints)
+        ) {
+          found.push(...(options.depConstraints as DepConstraint[]));
+        }
+      }
+      return false;
+    });
+    return found;
+  };
+
+  const hasNodeBuiltinsBlock = (root: string): boolean =>
+    lintConfigHasOverride(tree, root, (override) => {
+      const rule = override.rules?.['no-restricted-imports'];
+      return (
+        Array.isArray(rule) &&
+        JSON.stringify(rule[1] ?? null).includes('"group":["node:*"]')
+      );
+    });
+
   beforeEach(() => {
+    // The stubbed framework generators write the project they stand for, so
+    // its tags and ESLint config can be asserted; a test may still override
+    // one call with `mockImplementationOnce`.
+    mockReactLibraryGenerator.mockImplementation(stubLibraryGenerator);
+    mockReactNativeLibraryGenerator.mockImplementation(stubLibraryGenerator);
+    mockVueLibraryGenerator.mockImplementation(stubLibraryGenerator);
+
     tree = createTreeWithEmptyWorkspace();
     tree.write(ESLINT_CONFIG, ROOT_ESLINT_WITH_RULE);
     // Seed the shared kernel so the implicit-existence warning stays quiet
@@ -1548,6 +1630,971 @@ describe('domain generator', () => {
       expect(
         readJson(tree, 'package.json').dependencies ?? {},
       ).not.toHaveProperty('@tactical-ddd/react');
+    });
+  });
+
+  describe('platform validation (TD-0020)', () => {
+    it.each([
+      ['lit', 'native'],
+      ['react', 'node'],
+      ['react-native', 'web'],
+      ['vue', 'native'],
+    ] as const)(
+      'rejects --preset=%s with --platform=%s, naming TD-0020',
+      async (preset, platform) => {
+        await expect(
+          domainGenerator(tree, {
+            ...baseOptions,
+            preset,
+            platform,
+            layers: ['ui'],
+          }),
+        ).rejects.toThrow(/contradicts --preset=.*\(TD-0020\)/);
+
+        expect(tree.children('libs/orders')).toEqual([]);
+      },
+    );
+
+    it('rejects infrastructure with no effective platform, naming TD-0020', async () => {
+      await expect(
+        domainGenerator(tree, {
+          ...baseOptions,
+          preset: 'none',
+          layers: ['contracts', 'infrastructure'],
+        }),
+      ).rejects.toThrow(/infrastructure layer needs a platform.*TD-0020/);
+
+      expect(tree.children('libs/orders')).toEqual([]);
+    });
+
+    it('lets a matching --platform pass validation and writes the suffixed library', async () => {
+      await domainGenerator(tree, {
+        ...baseOptions,
+        preset: 'react',
+        platform: 'web',
+        layers: ['ui'],
+      });
+
+      expect(tree.children('libs/orders')).toEqual(['ui-web']);
+    });
+
+    it('lets infrastructure-node through under a react-native preset: the preset decides only ui and features', async () => {
+      await domainGenerator(tree, {
+        ...baseOptions,
+        preset: 'react-native',
+        platform: 'node',
+        layers: ['infrastructure'],
+      });
+
+      expect(tree.children('libs/orders')).toEqual(['infrastructure-node']);
+    });
+
+    it('still rejects a contradicting --platform when the run also writes features', async () => {
+      await expect(
+        domainGenerator(tree, {
+          ...baseOptions,
+          preset: 'react-native',
+          platform: 'node',
+          layers: ['features', 'infrastructure'],
+        }),
+      ).rejects.toThrow(/contradicts --preset=react-native.*\(TD-0020\)/);
+    });
+
+    it('lets infrastructure with a platform pass validation and writes infrastructure-node', async () => {
+      await domainGenerator(tree, {
+        ...baseOptions,
+        platform: 'node',
+        layers: ['infrastructure'],
+      });
+
+      expect(tree.children('libs/orders')).toEqual(['infrastructure-node']);
+    });
+
+    it('takes the platform of infrastructure from the preset', async () => {
+      await domainGenerator(tree, {
+        ...baseOptions,
+        preset: 'react-native',
+        layers: ['infrastructure'],
+      });
+
+      expect(tree.children('libs/orders')).toEqual(['infrastructure-native']);
+      expect(platformTags('orders-infrastructure-native')).toEqual([
+        LibraryPlatform.Native,
+      ]);
+    });
+
+    it("treats --platform=preset (the prompt's preset choice) like an omitted --platform", async () => {
+      await domainGenerator(tree, {
+        ...baseOptions,
+        preset: 'react',
+        platform: 'preset',
+        layers: ['ui', 'features'],
+      });
+
+      expect(platformTags('orders-ui')).toEqual([LibraryPlatform.Web]);
+      expect(platformTags('orders-features')).toEqual([LibraryPlatform.Web]);
+      expect(hasNodeBuiltinsBlock('libs/orders/ui')).toBe(true);
+    });
+
+    it('rejects infrastructure under --platform=preset with the framework-agnostic preset', async () => {
+      await expect(
+        domainGenerator(tree, {
+          ...baseOptions,
+          preset: 'none',
+          platform: 'preset',
+          layers: ['infrastructure'],
+        }),
+      ).rejects.toThrow(/infrastructure layer needs a platform.*TD-0020/);
+    });
+
+    it('accepts --platform with contracts and core only and tags neither', async () => {
+      await domainGenerator(tree, {
+        ...baseOptions,
+        platform: 'node',
+        layers: ['contracts', 'core'],
+      });
+
+      for (const project of ['orders-contracts', 'orders-core']) {
+        expect(platformTags(project)).toEqual([]);
+      }
+    });
+  });
+
+  describe('preset platform tag (TD-0020, TD-0021)', () => {
+    const allLayers = ['contracts', 'core', 'ui', 'features'];
+
+    it.each([
+      ['react', LibraryPlatform.Web],
+      ['vue', LibraryPlatform.Web],
+      ['lit', LibraryPlatform.Web],
+      ['react-native', LibraryPlatform.Native],
+    ] as const)(
+      'tags the unsuffixed ui and features of --preset=%s with %s',
+      async (preset, platform) => {
+        await domainGenerator(tree, {
+          ...baseOptions,
+          preset,
+          layers: allLayers,
+        });
+
+        expect(platformTags('orders-ui')).toEqual([platform]);
+        expect(platformTags('orders-features')).toEqual([platform]);
+        expect(platformTags('orders-contracts')).toEqual([]);
+        expect(platformTags('orders-core')).toEqual([]);
+      },
+    );
+
+    it('writes no platform tag under the framework-agnostic preset', async () => {
+      await domainGenerator(tree, {
+        ...baseOptions,
+        preset: 'none',
+        layers: allLayers,
+      });
+
+      for (const project of [
+        'orders-contracts',
+        'orders-core',
+        'orders-ui',
+        'orders-features',
+      ]) {
+        expect(platformTags(project)).toEqual([]);
+      }
+    });
+  });
+
+  describe('platform constraints (TD-0021)', () => {
+    it('adds the three platform constraints to the root config after a react run', async () => {
+      await domainGenerator(tree, {
+        ...baseOptions,
+        preset: 'react',
+        layers: ['ui'],
+      });
+
+      const constraints = rootDepConstraints();
+      for (const entry of PLATFORM_DEP_CONSTRAINTS) {
+        expect(constraints).toContainEqual(entry);
+      }
+    });
+
+    it('adds no platform constraint under the framework-agnostic preset', async () => {
+      await domainGenerator(tree, {
+        ...baseOptions,
+        preset: 'none',
+        layers: ['ui', 'features'],
+      });
+
+      expect(
+        rootDepConstraints().filter((entry) =>
+          entry.sourceTag.startsWith('platform:'),
+        ),
+      ).toEqual([]);
+    });
+
+    it('keeps a workspace platform:web entry as written and adds the missing ones', async () => {
+      const workspaceWeb = {
+        sourceTag: 'platform:web',
+        notDependOnLibsWithTags: ['platform:node'],
+        bannedExternalImports: ['react-native'],
+      };
+      tree.write(
+        ESLINT_CONFIG,
+        ROOT_ESLINT_WITH_RULE.replace(
+          'depConstraints: []',
+          `depConstraints: [${JSON.stringify(workspaceWeb)}]`,
+        ),
+      );
+
+      await domainGenerator(tree, {
+        ...baseOptions,
+        preset: 'react',
+        layers: ['ui'],
+      });
+
+      const constraints = rootDepConstraints();
+      expect(
+        constraints.filter((entry) => entry.sourceTag === 'platform:web'),
+      ).toEqual([workspaceWeb]);
+      for (const entry of PLATFORM_DEP_CONSTRAINTS.filter(
+        (constraint) => constraint.sourceTag !== 'platform:web',
+      )) {
+        expect(constraints).toContainEqual(entry);
+      }
+    });
+  });
+
+  describe('node:* block (TD-0021)', () => {
+    it.each(['react', 'vue', 'lit', 'react-native'] as const)(
+      'writes the node:* block into the ui and features configs of --preset=%s',
+      async (preset) => {
+        await domainGenerator(tree, {
+          ...baseOptions,
+          preset,
+          layers: ['ui', 'features'],
+        });
+
+        expect(hasNodeBuiltinsBlock('libs/orders/ui')).toBe(true);
+        expect(hasNodeBuiltinsBlock('libs/orders/features')).toBe(true);
+      },
+    );
+
+    it('writes no node:* block under the framework-agnostic preset', async () => {
+      await domainGenerator(tree, {
+        ...baseOptions,
+        preset: 'none',
+        layers: ['ui', 'features'],
+      });
+
+      expect(hasNodeBuiltinsBlock('libs/orders/ui')).toBe(false);
+      expect(hasNodeBuiltinsBlock('libs/orders/features')).toBe(false);
+    });
+  });
+
+  describe('missing library ESLint config (TD-0021)', () => {
+    const writeProjectOnly = async (
+      t: Tree,
+      opts: StubLibraryOptions,
+    ): Promise<() => void> => {
+      writeStubLibrary(t, { ...opts, linter: 'none' });
+      return () => undefined;
+    };
+
+    it('warns that the node:* block was not added when the ui library has no ESLint config', async () => {
+      mockReactLibraryGenerator.mockImplementationOnce(writeProjectOnly);
+      const warn = jest
+        .spyOn(console, 'warn')
+        .mockImplementation(() => undefined);
+
+      await domainGenerator(tree, {
+        ...baseOptions,
+        preset: 'react',
+        linter: 'eslint',
+        layers: ['ui'],
+      });
+
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringContaining('No ESLint config found in libs/orders/ui'),
+      );
+      warn.mockRestore();
+    });
+
+    it('does not warn about the node:* block under linter none', async () => {
+      const warn = jest
+        .spyOn(console, 'warn')
+        .mockImplementation(() => undefined);
+
+      await domainGenerator(tree, {
+        ...baseOptions,
+        preset: 'react',
+        linter: 'none',
+        layers: ['ui'],
+      });
+
+      expect(warn).not.toHaveBeenCalledWith(
+        expect.stringContaining('No ESLint config found'),
+      );
+      warn.mockRestore();
+    });
+  });
+
+  describe('platform idempotency (TD-0020, TD-0021)', () => {
+    it('changes nothing on a second react run', async () => {
+      const options: DomainGeneratorSchema = {
+        ...baseOptions,
+        preset: 'react',
+        layers: ['contracts', 'core', 'ui', 'features'],
+      };
+      const configs = [
+        ESLINT_CONFIG,
+        `libs/orders/ui/${ESLINT_CONFIG}`,
+        `libs/orders/features/${ESLINT_CONFIG}`,
+      ];
+
+      await domainGenerator(tree, options);
+      const first = configs.map((file) => tree.read(file, 'utf-8'));
+      await domainGenerator(tree, options);
+
+      expect(configs.map((file) => tree.read(file, 'utf-8'))).toEqual(first);
+      for (const { sourceTag } of PLATFORM_DEP_CONSTRAINTS) {
+        expect(
+          rootDepConstraints().filter((entry) => entry.sourceTag === sourceTag),
+        ).toHaveLength(1);
+      }
+      for (const file of configs.slice(1)) {
+        expect((tree.read(file, 'utf-8') ?? '').split('node:*')).toHaveLength(
+          2,
+        );
+      }
+      expect(platformTags('orders-ui')).toEqual([LibraryPlatform.Web]);
+    });
+  });
+
+  describe('suffixed platform libraries (TD-0020)', () => {
+    const sortedTags = (project: string): string[] =>
+      [...(readProjectConfiguration(tree, project).tags ?? [])].sort();
+
+    const suffixedTags = (layer: 'ui' | 'features', platform: string) =>
+      [
+        LibraryScope.Domain,
+        'domain:orders',
+        layer === 'ui' ? LibraryType.Ui : LibraryType.Features,
+        platform,
+      ].sort();
+
+    /** Every file under `root`, by path, with its content. */
+    const filesUnder = (root: string): Record<string, string> => {
+      const files: Record<string, string> = {};
+      const walk = (dir: string): void => {
+        for (const child of tree.children(dir)) {
+          const path = `${dir}/${child}`;
+          if (tree.isFile(path)) {
+            files[path] = tree.read(path, 'utf-8') ?? '';
+          } else {
+            walk(path);
+          }
+        }
+      };
+      walk(root);
+      return files;
+    };
+
+    const nativeOptions: DomainGeneratorSchema = {
+      ...baseOptions,
+      preset: 'react-native',
+      platform: 'native',
+      layers: ['features', 'ui'],
+    };
+
+    let warn: jest.SpyInstance;
+
+    beforeEach(() => {
+      mockReactNativeLibraryGenerator.mockClear();
+      mockReactLibraryGenerator.mockClear();
+      warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    });
+
+    afterEach(() => {
+      warn.mockRestore();
+    });
+
+    const td0020Warnings = (): unknown[] =>
+      warn.mock.calls
+        .map(([message]) => message)
+        .filter(
+          (message) =>
+            typeof message === 'string' && message.includes('TD-0020'),
+        );
+
+    describe('names, roots and tags', () => {
+      it('writes features-native and ui-native, never the unsuffixed libraries', async () => {
+        await domainGenerator(tree, nativeOptions);
+
+        expect(tree.exists('libs/orders/features-native/project.json')).toBe(
+          true,
+        );
+        expect(tree.exists('libs/orders/ui-native/project.json')).toBe(true);
+        expect(tree.exists('libs/orders/features')).toBe(false);
+        expect(tree.exists('libs/orders/ui')).toBe(false);
+        expect(mockReactNativeLibraryGenerator).toHaveBeenCalledWith(
+          tree,
+          expect.objectContaining({
+            name: 'orders-features-native',
+            directory: 'libs/orders/features-native',
+          }),
+        );
+        expect(mockReactNativeLibraryGenerator).toHaveBeenCalledWith(
+          tree,
+          expect.objectContaining({
+            name: 'orders-ui-native',
+            directory: 'libs/orders/ui-native',
+          }),
+        );
+      });
+
+      it('tags each suffixed library with exactly the four TD-0020 tags', async () => {
+        await domainGenerator(tree, {
+          ...nativeOptions,
+          layers: ['contracts', 'core', 'features', 'ui'],
+        });
+
+        expect(sortedTags('orders-features-native')).toEqual(
+          suffixedTags('features', LibraryPlatform.Native),
+        );
+        expect(sortedTags('orders-ui-native')).toEqual(
+          suffixedTags('ui', LibraryPlatform.Native),
+        );
+        expect(platformTags('orders-contracts')).toEqual([]);
+        expect(platformTags('orders-core')).toEqual([]);
+      });
+
+      it('applies the organization prefix to the suffixed project name', async () => {
+        await domainGenerator(tree, { ...nativeOptions, prefix: '@acme' });
+
+        expect(
+          readProjectConfiguration(tree, '@acme/orders-features-native').root,
+        ).toBe('libs/orders/features-native');
+        expect(
+          readProjectConfiguration(tree, '@acme/orders-ui-native').root,
+        ).toBe('libs/orders/ui-native');
+      });
+
+      it('writes ui-web through @nx/js under the framework-agnostic preset', async () => {
+        await domainGenerator(tree, {
+          ...baseOptions,
+          preset: 'none',
+          platform: 'web',
+          layers: ['ui'],
+        });
+
+        expect(sortedTags('orders-ui-web')).toEqual(
+          suffixedTags('ui', LibraryPlatform.Web),
+        );
+        expect(
+          readJson(tree, 'libs/orders/ui-web/tsconfig.lib.json').compilerOptions
+            .lib,
+        ).toContain('DOM');
+      });
+    });
+
+    describe('features scaffolding on a suffixed root', () => {
+      it('writes the lit module and controller into features-web and removes the @nx/js sample', async () => {
+        await domainGenerator(tree, {
+          ...baseOptions,
+          preset: 'lit',
+          platform: 'web',
+          unitTestRunner: 'vitest',
+          layers: ['contracts', 'features'],
+        });
+
+        const root = 'libs/orders/features-web';
+        expect(tree.exists(`${root}/src/lib/orders-features.module.ts`)).toBe(
+          true,
+        );
+        expect(
+          tree.exists(
+            `${root}/src/lib/controllers/orders-facade.controller.ts`,
+          ),
+        ).toBe(true);
+        expect(tree.exists(`${root}/src/lib/orders-features-web.ts`)).toBe(
+          false,
+        );
+        expect(tree.exists(`${root}/src/lib/orders-features-web.spec.ts`)).toBe(
+          false,
+        );
+        expect(
+          readJson(tree, `${root}/package.json`).dependencies?.[
+            'orders-contracts'
+          ],
+        ).toBeDefined();
+      });
+
+      it('writes the react hook into features-web', async () => {
+        await domainGenerator(tree, {
+          ...baseOptions,
+          preset: 'react',
+          platform: 'web',
+          layers: ['features'],
+        });
+
+        expect(
+          tree.exists(
+            'libs/orders/features-web/src/lib/hooks/use-orders-facade.ts',
+          ),
+        ).toBe(true);
+        expect(
+          tree.exists(
+            'libs/orders/features-web/src/lib/orders-features.module.ts',
+          ),
+        ).toBe(true);
+      });
+    });
+
+    describe('at most one library per context, layer and platform', () => {
+      it('skips --platform=native when the unsuffixed native features exists, with a warning', async () => {
+        await domainGenerator(tree, {
+          ...baseOptions,
+          preset: 'react-native',
+          layers: ['contracts', 'core', 'features'],
+        });
+        const before = filesUnder('libs/orders');
+
+        await domainGenerator(tree, {
+          ...baseOptions,
+          preset: 'react-native',
+          platform: 'native',
+          layers: ['features'],
+        });
+
+        expect(tree.exists('libs/orders/features-native')).toBe(false);
+        expect(filesUnder('libs/orders')).toEqual(before);
+        expect(warn).toHaveBeenCalledWith(
+          expect.stringMatching(
+            /Skipped orders-features-native: orders-features \(libs\/orders\/features\).*\(TD-0020\)/,
+          ),
+        );
+      });
+
+      it('skips the unsuffixed features when features-native already exists', async () => {
+        await domainGenerator(tree, { ...nativeOptions, layers: ['features'] });
+
+        await domainGenerator(tree, {
+          ...baseOptions,
+          preset: 'react-native',
+          layers: ['features'],
+        });
+
+        expect(tree.exists('libs/orders/features')).toBe(false);
+        expect(warn).toHaveBeenCalledWith(
+          expect.stringContaining('orders-features-native'),
+        );
+        expect(td0020Warnings()).toHaveLength(1);
+      });
+
+      it('reads the tags from the project configuration, wherever the library lives', async () => {
+        addProjectConfiguration(tree, 'orders-mobile', {
+          root: 'libs/orders/mobile',
+          tags: suffixedTags('features', LibraryPlatform.Native),
+        });
+
+        await domainGenerator(tree, { ...nativeOptions, layers: ['features'] });
+
+        expect(tree.exists('libs/orders/features-native')).toBe(false);
+        expect(mockReactNativeLibraryGenerator).not.toHaveBeenCalled();
+        expect(warn).toHaveBeenCalledWith(
+          expect.stringContaining('orders-mobile (libs/orders/mobile)'),
+        );
+      });
+    });
+
+    describe('a second platform on an existing context', () => {
+      it('adds only features-web and leaves everything else byte-identical', async () => {
+        await domainGenerator(tree, {
+          ...nativeOptions,
+          layers: ['contracts', 'core', 'features', 'ui'],
+        });
+        const roots = ['contracts', 'core', 'features-native', 'ui-native'].map(
+          (layer) => `libs/orders/${layer}`,
+        );
+        const before = roots.map(filesUnder);
+        const rootConfig = tree.read(ESLINT_CONFIG, 'utf-8');
+        const projectsBefore = tree.children('libs/orders');
+
+        await domainGenerator(tree, {
+          ...baseOptions,
+          preset: 'react',
+          platform: 'web',
+          layers: ['features'],
+        });
+
+        expect(
+          tree
+            .children('libs/orders')
+            .filter((child) => !projectsBefore.includes(child)),
+        ).toEqual(['features-web']);
+        expect(sortedTags('orders-features-web')).toEqual(
+          suffixedTags('features', LibraryPlatform.Web),
+        );
+        expect(roots.map(filesUnder)).toEqual(before);
+        expect(tree.read(ESLINT_CONFIG, 'utf-8')).toBe(rootConfig);
+        expect(
+          rootDepConstraints().filter(
+            (entry) => entry.sourceTag === 'domain:orders',
+          ),
+        ).toHaveLength(1);
+        for (const { sourceTag } of PLATFORM_DEP_CONSTRAINTS) {
+          expect(
+            rootDepConstraints().filter(
+              (entry) => entry.sourceTag === sourceTag,
+            ),
+          ).toHaveLength(1);
+        }
+        expect(td0020Warnings()).toEqual([]);
+      });
+    });
+
+    describe('TD-0021 on suffixed libraries', () => {
+      it('writes the node:* block into every suffixed web and native config', async () => {
+        await domainGenerator(tree, nativeOptions);
+        await domainGenerator(tree, {
+          ...baseOptions,
+          preset: 'react',
+          platform: 'web',
+          layers: ['features'],
+        });
+
+        expect(hasNodeBuiltinsBlock('libs/orders/features-native')).toBe(true);
+        expect(hasNodeBuiltinsBlock('libs/orders/ui-native')).toBe(true);
+        expect(hasNodeBuiltinsBlock('libs/orders/features-web')).toBe(true);
+      });
+
+      it('adds the three platform constraints after a suffixed-only run', async () => {
+        await domainGenerator(tree, nativeOptions);
+
+        const constraints = rootDepConstraints();
+        for (const entry of PLATFORM_DEP_CONSTRAINTS) {
+          expect(constraints).toContainEqual(entry);
+        }
+      });
+
+      it('writes no node:* block into ui-node, but still adds the constraints', async () => {
+        await domainGenerator(tree, {
+          ...baseOptions,
+          preset: 'none',
+          platform: 'node',
+          layers: ['ui'],
+        });
+
+        expect(platformTags('orders-ui-node')).toEqual([LibraryPlatform.Node]);
+        expect(hasNodeBuiltinsBlock('libs/orders/ui-node')).toBe(false);
+        const constraints = rootDepConstraints();
+        for (const entry of PLATFORM_DEP_CONSTRAINTS) {
+          expect(constraints).toContainEqual(entry);
+        }
+      });
+    });
+
+    describe('idempotency', () => {
+      it('changes nothing on a second identical run and warns about no duplicate', async () => {
+        const options: DomainGeneratorSchema = {
+          ...nativeOptions,
+          layers: ['contracts', 'core', 'features', 'ui'],
+        };
+
+        await domainGenerator(tree, options);
+        const files = filesUnder('libs/orders');
+        const rootConfig = tree.read(ESLINT_CONFIG, 'utf-8');
+        await domainGenerator(tree, options);
+
+        expect(filesUnder('libs/orders')).toEqual(files);
+        expect(tree.read(ESLINT_CONFIG, 'utf-8')).toBe(rootConfig);
+        for (const root of ['features-native', 'ui-native']) {
+          expect(
+            (
+              tree.read(`libs/orders/${root}/${ESLINT_CONFIG}`, 'utf-8') ?? ''
+            ).split('node:*'),
+          ).toHaveLength(2);
+        }
+        expect(td0020Warnings()).toEqual([]);
+      });
+    });
+
+    describe('infrastructure-<platform> library (TD-0020)', () => {
+      const infraRoot = 'libs/orders/infrastructure-node';
+
+      const infraTags = (platform: LibraryPlatform): string[] =>
+        [
+          LibraryScope.Domain,
+          'domain:orders',
+          LibraryType.Infrastructure,
+          platform,
+        ].sort();
+
+      const contractsWarnings = (): unknown[] =>
+        warn.mock.calls
+          .map(([message]) => message)
+          .filter(
+            (message) =>
+              typeof message === 'string' &&
+              message.includes('No contracts library at libs/orders/contracts'),
+          );
+
+      const nodeOptions: DomainGeneratorSchema = {
+        ...baseOptions,
+        platform: 'node',
+        layers: ['infrastructure'],
+      };
+
+      it('adds only infrastructure-node to an existing context and leaves contracts and core byte-identical', async () => {
+        await domainGenerator(tree, baseOptions);
+        const before = ['contracts', 'core'].map((layer) =>
+          filesUnder(`libs/orders/${layer}`),
+        );
+
+        await domainGenerator(tree, nodeOptions);
+
+        expect(tree.children('libs/orders')).toEqual([
+          'contracts',
+          'core',
+          'infrastructure-node',
+        ]);
+        expect(
+          ['contracts', 'core'].map((layer) =>
+            filesUnder(`libs/orders/${layer}`),
+          ),
+        ).toEqual(before);
+        expect(tree.exists('libs/orders/infrastructure')).toBe(false);
+      });
+
+      it('tags the library with scope, domain, type and platform', async () => {
+        await domainGenerator(tree, nodeOptions);
+
+        expect(sortedTags('orders-infrastructure-node')).toEqual(
+          infraTags(LibraryPlatform.Node),
+        );
+        // The project is named after the option; `@nx/js` scopes the package
+        // of an unprefixed library with the workspace's own npm scope.
+        expect(
+          readProjectConfiguration(tree, 'orders-infrastructure-node').root,
+        ).toBe(infraRoot);
+      });
+
+      it('applies the organization prefix to the project and package name', async () => {
+        await domainGenerator(tree, { ...nodeOptions, prefix: '@acme' });
+
+        expect(readJson(tree, `${infraRoot}/package.json`).name).toBe(
+          '@acme/orders-infrastructure-node',
+        );
+        expect(sortedTags('@acme/orders-infrastructure-node')).toEqual(
+          infraTags(LibraryPlatform.Node),
+        );
+      });
+
+      it('writes exactly the barrel and the module, with role suffixes (TD-0023)', async () => {
+        await domainGenerator(tree, nodeOptions);
+
+        const sources = Object.keys(filesUnder(`${infraRoot}/src`)).sort();
+
+        expect(sources).toEqual([
+          `${infraRoot}/src/index.ts`,
+          `${infraRoot}/src/lib/orders-infrastructure-node.module.ts`,
+        ]);
+        for (const path of sources) {
+          expect(path).toMatch(/(\/index\.ts|\.module\.ts)$/);
+        }
+      });
+
+      it('exports the one ContainerModule from the barrel and nothing else', async () => {
+        await domainGenerator(tree, nodeOptions);
+
+        expect(tree.read(`${infraRoot}/src/index.ts`, 'utf-8')).toBe(
+          "export * from './lib/orders-infrastructure-node.module';\n",
+        );
+
+        const module =
+          tree.read(
+            `${infraRoot}/src/lib/orders-infrastructure-node.module.ts`,
+            'utf-8',
+          ) ?? '';
+        expect(module).toContain(
+          'export const ordersNodeInfrastructureModule = new ContainerModule(',
+        );
+        expect(module).toContain('.interface.ts');
+        // A repository over platform storage stays in core (TD-0020).
+        expect(module).not.toContain('.repository.ts');
+        expect(module).toContain('a repository stays in `core`');
+        expect(module.match(/^export /gm)).toHaveLength(1);
+      });
+
+      it('writes the .js extension into the barrel of an ES module library', async () => {
+        // A TS-solution workspace: `@nx/js` gives the library `"type":
+        // "module"`, so the barrel needs the extension `nodenext` resolves.
+        writeJson(tree, 'tsconfig.base.json', {
+          compilerOptions: {
+            composite: true,
+            declarationMap: true,
+            emitDeclarationOnly: true,
+            module: 'nodenext',
+            moduleResolution: 'nodenext',
+            strict: true,
+            target: 'es2022',
+          },
+        });
+        writeJson(tree, 'tsconfig.json', {
+          extends: './tsconfig.base.json',
+          files: [],
+          references: [],
+        });
+        updateJson(tree, 'package.json', (pkg) => ({
+          ...pkg,
+          workspaces: ['libs/*/*'],
+        }));
+
+        await domainGenerator(tree, nodeOptions);
+
+        expect(readJson(tree, `${infraRoot}/package.json`).type).toBe('module');
+        expect(tree.read(`${infraRoot}/src/index.ts`, 'utf-8')).toBe(
+          "export * from './lib/orders-infrastructure-node.module.js';\n",
+        );
+      });
+
+      it('imports neither core nor the kernel in any written file', async () => {
+        await domainGenerator(tree, nodeOptions);
+
+        for (const content of Object.values(filesUnder(infraRoot))) {
+          expect(content).not.toMatch(/orders-core['"]/);
+          expect(content).not.toContain('@tactical-ddd/core');
+        }
+      });
+
+      it('declares the container and nothing it does not import', async () => {
+        await domainGenerator(tree, nodeOptions);
+
+        const dependencies =
+          readJson(tree, `${infraRoot}/package.json`).dependencies ?? {};
+
+        expect(dependencies).toHaveProperty('inversify');
+        expect(dependencies).not.toHaveProperty('orders-contracts');
+        expect(dependencies).not.toHaveProperty('@tactical-ddd/core');
+        expect(readJson(tree, 'package.json').dependencies.inversify).toBe(
+          '^8.0.0',
+        );
+      });
+
+      it('turns on decorators and the container jest transform as for core', async () => {
+        await domainGenerator(tree, nodeOptions);
+
+        const { compilerOptions } = readJson(
+          tree,
+          `${infraRoot}/tsconfig.lib.json`,
+        );
+        expect(compilerOptions.experimentalDecorators).toBe(true);
+        expect(compilerOptions.emitDecoratorMetadata).toBe(true);
+        expect(tree.read('jest.preset.js', 'utf-8')).toContain(
+          "transformIgnorePatterns: ['node_modules/(?!(inversify|@inversifyjs)/)']",
+        );
+        expect(tree.read(`${infraRoot}/jest.config.cts`, 'utf-8')).toContain(
+          "preset: '../../../jest.preset.js'",
+        );
+      });
+
+      it.each([
+        ['web', LibraryPlatform.Web, true],
+        ['native', LibraryPlatform.Native, true],
+        ['node', LibraryPlatform.Node, false],
+      ] as const)(
+        'with --platform=%s carries the platform tag, node:* block %s, and the platform constraints once',
+        async (platform, tag, blocked) => {
+          await domainGenerator(tree, {
+            ...baseOptions,
+            platform,
+            layers: ['infrastructure'],
+          });
+
+          const root = `libs/orders/infrastructure-${platform}`;
+          expect(platformTags(`orders-infrastructure-${platform}`)).toEqual([
+            tag,
+          ]);
+          expect(hasNodeBuiltinsBlock(root)).toBe(blocked);
+          for (const { sourceTag } of PLATFORM_DEP_CONSTRAINTS) {
+            expect(
+              rootDepConstraints().filter(
+                (entry) => entry.sourceTag === sourceTag,
+              ),
+            ).toHaveLength(1);
+          }
+        },
+      );
+
+      it('warns once when the context has no contracts library', async () => {
+        await domainGenerator(tree, nodeOptions);
+
+        expect(contractsWarnings()).toHaveLength(1);
+        expect(contractsWarnings()[0]).toEqual(
+          expect.stringContaining('.interface.ts (TD-0020, TD-0023)'),
+        );
+      });
+
+      it('does not warn when the contracts library exists or is created in the same run', async () => {
+        await domainGenerator(tree, {
+          ...nodeOptions,
+          layers: ['contracts', 'infrastructure'],
+        });
+
+        expect(contractsWarnings()).toEqual([]);
+      });
+
+      it('skips with the TD-0020 warning when another project already is the node infrastructure library', async () => {
+        addProjectConfiguration(tree, 'orders-adapters', {
+          root: 'libs/orders/adapters',
+          tags: infraTags(LibraryPlatform.Node),
+        });
+        const before = filesUnder('libs/orders');
+
+        await domainGenerator(tree, nodeOptions);
+
+        expect(tree.exists(infraRoot)).toBe(false);
+        expect(filesUnder('libs/orders')).toEqual(before);
+        expect(warn).toHaveBeenCalledWith(
+          expect.stringMatching(
+            /Skipped orders-infrastructure-node: orders-adapters \(libs\/orders\/adapters\).*\(TD-0020\)/,
+          ),
+        );
+      });
+
+      it('changes nothing on a second identical run', async () => {
+        const options: DomainGeneratorSchema = {
+          ...nodeOptions,
+          layers: ['contracts', 'core', 'infrastructure'],
+        };
+
+        await domainGenerator(tree, options);
+        const files = filesUnder('libs/orders');
+        const rootConfig = tree.read(ESLINT_CONFIG, 'utf-8');
+        await domainGenerator(tree, options);
+
+        expect(filesUnder('libs/orders')).toEqual(files);
+        expect(tree.read(ESLINT_CONFIG, 'utf-8')).toBe(rootConfig);
+        expect(td0020Warnings()).toEqual([]);
+      });
+
+      it('sits next to features-native under the react-native preset', async () => {
+        await domainGenerator(tree, {
+          ...baseOptions,
+          preset: 'react-native',
+          platform: 'native',
+          layers: ['infrastructure', 'features'],
+        });
+
+        expect(tree.children('libs/orders').sort()).toEqual([
+          'features-native',
+          'infrastructure-native',
+        ]);
+        expect(sortedTags('orders-infrastructure-native')).toEqual(
+          infraTags(LibraryPlatform.Native),
+        );
+        expect(hasNodeBuiltinsBlock('libs/orders/infrastructure-native')).toBe(
+          true,
+        );
+      });
     });
   });
 

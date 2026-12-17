@@ -3,13 +3,13 @@ import {
   ensurePackage,
   formatFiles,
   generateFiles,
+  getProjects,
   names,
   NX_VERSION,
   OverwriteStrategy,
   runTasksInSerial,
   type GeneratorCallback,
   type Tree,
-  updateJson,
 } from '@nx/devkit';
 import { libraryGenerator as jsLibraryGenerator } from '@nx/js';
 import { resolve } from 'path';
@@ -17,11 +17,23 @@ import { resolve } from 'path';
 import type { DomainGeneratorSchema } from './schema';
 import { libraryExists } from '../../utils/library-exist';
 import {
+  addMissingDepConstraints,
   applyCleanArchitectureBoundaries,
   applyDepConstraints,
+  applyNodeBuiltinsBlock,
 } from '../../utils/eslint-module-boundaries';
 import { warning } from '../../utils/logger';
-import { LibraryScope, LibraryType, ModuleFormat } from '../../types';
+import {
+  LibraryPlatform,
+  libraryPlatformFromOption,
+  LibraryScope,
+  LibraryType,
+  ModuleFormat,
+  PlatformOption,
+  platformOptionFromLibrary,
+} from '../../types';
+import { platformFromPreset } from '../../utils/classify-app-platform';
+import { PLATFORM_DEP_CONSTRAINTS } from '../init/module-boundaries';
 import { resolveLibraryModuleFormat } from '../../utils/resolve-module-format';
 import {
   reactNativeRuntimeDependencies,
@@ -50,15 +62,46 @@ import { applyContainerJestTransform } from '../../utils/jest-container-transfor
 import { litRuntimeDependencies } from '../../utils/lit-runtime';
 import { applyJestConfigNodeTypes } from '../../utils/jest-config-types';
 import { declareDependencies } from '../../utils/declare-dependencies';
+import { addDomLibToTsConfig } from '../../utils/dom-lib';
 import { workspacePackageRange } from '../../utils/workspace-package-range';
 
 /** Conventional location of the shared kernel's contracts library. */
 const SHARED_CONTRACTS_ROOT = 'libs/shared/contracts';
 
+/**
+ * The options after `--platform=preset` (the prompt's "use the preset's
+ * platform" answer) is folded into an omitted `--platform`.
+ */
+type NormalizedDomainOptions = Omit<DomainGeneratorSchema, 'platform'> & {
+  platform?: PlatformOption;
+};
+
+/** The layers whose library is bound to a platform (TD-0020). */
+type PlatformLayer = 'ui' | 'features' | 'infrastructure';
+
+const LIBRARY_TYPE_BY_PLATFORM_LAYER: Record<PlatformLayer, LibraryType> = {
+  ui: LibraryType.Ui,
+  features: LibraryType.Features,
+  infrastructure: LibraryType.Infrastructure,
+};
+
 export async function domainGenerator(
   tree: Tree,
-  options: DomainGeneratorSchema,
+  schema: DomainGeneratorSchema,
 ): Promise<GeneratorCallback> {
+  const options = normalizeOptions(schema);
+
+  // TD-0020: validated before anything is written, so a rejected run leaves
+  // the tree as it found it.
+  //
+  // The effective platform tags this run's ui/features: an unsuffixed library
+  // carries the preset's, a suffixed one (`--platform`) the option's. `none`
+  // without `--platform` writes no framework code, so it writes no platform
+  // tag.
+  const platform = resolvePlatform(options);
+  const platformTagSuffix = platform ? `,${platform}` : '';
+  let wrotePlatformProject = false;
+
   // Implicit existence check (CLAUDE.md 7.3.1): domain libraries depend on the
   // shared kernel, so warn if it has not been generated yet rather than
   // producing libraries whose boundary constraints reference tags nothing
@@ -71,8 +114,19 @@ export async function domainGenerator(
 
   const contractsRoot = `${options.directory}/contracts`;
   const coreRoot = `${options.directory}/core`;
-  const uiRoot = `${options.directory}/ui`;
-  const featuresRoot = `${options.directory}/features`;
+  // ADR-0005: the suffix follows the option, never what the tree holds.
+  const uiRoot = layerRoot(options, 'ui', options.platform);
+  const featuresRoot = layerRoot(options, 'features', options.platform);
+  // TD-0020: a context has no unsuffixed `infrastructure`, so its suffix is
+  // the effective platform, whether `--platform` or the preset named it.
+  const infrastructurePlatform = platform
+    ? platformOptionFromLibrary(platform)
+    : undefined;
+  const infrastructureRoot = layerRoot(
+    options,
+    'infrastructure',
+    infrastructurePlatform,
+  );
   const domainTag = `domain:${options.name}`;
   const domainNames = names(options.name);
   const facadeDomainInterfaceVariants = names(`${options.name}Facade`);
@@ -204,33 +258,55 @@ export async function domainGenerator(
     applyCleanArchitectureBoundaries(tree, coreRoot, options.prefix);
   }
 
-  if (!libraryExists(tree, uiRoot) && options.layers.includes('ui')) {
+  if (
+    shouldCreatePlatformLayer(
+      tree,
+      options,
+      'ui',
+      { root: uiRoot, name: layerName(options, 'ui', options.platform) },
+      platform,
+    )
+  ) {
     tasks.push(
       await generateLayerLibrary(tree, options, {
         root: uiRoot,
-        name: layerName(options, 'ui'),
-        tags: `${LibraryScope.Domain},${domainTag},${LibraryType.Ui}`,
+        name: layerName(options, 'ui', options.platform),
+        tags: `${LibraryScope.Domain},${domainTag},${LibraryType.Ui}${platformTagSuffix}`,
       }),
     );
     applyJestConfigNodeTypes(tree, uiRoot);
+    if (applyPlatformLintRules(tree, options, uiRoot, platform)) {
+      wrotePlatformProject = true;
+    }
   }
 
   if (
-    !libraryExists(tree, featuresRoot) &&
-    options.layers.includes('features')
+    shouldCreatePlatformLayer(
+      tree,
+      options,
+      'features',
+      {
+        root: featuresRoot,
+        name: layerName(options, 'features', options.platform),
+      },
+      platform,
+    )
   ) {
     tasks.push(
       await generateLayerLibrary(tree, options, {
         root: featuresRoot,
-        name: layerName(options, 'features'),
-        tags: `${LibraryScope.Domain},${domainTag},${LibraryType.Features}`,
+        name: layerName(options, 'features', options.platform),
+        tags: `${LibraryScope.Domain},${domainTag},${LibraryType.Features}${platformTagSuffix}`,
       }),
     );
     applyJestConfigNodeTypes(tree, featuresRoot);
+    if (applyPlatformLintRules(tree, options, featuresRoot, platform)) {
+      wrotePlatformProject = true;
+    }
 
     const installTransform = scaffoldFeatures(tree, options, {
       root: featuresRoot,
-      name: layerName(options, 'features'),
+      baseName: layerBaseName(options, 'features', options.platform),
       contractsPackage,
       contractsRoot,
       interfaceName: facadeDomainInterfaceVariants.className,
@@ -239,6 +315,96 @@ export async function domainGenerator(
     });
     if (installTransform) {
       tasks.push(installTransform);
+    }
+  }
+
+  const infrastructureName = layerName(
+    options,
+    'infrastructure',
+    infrastructurePlatform,
+  );
+
+  if (
+    platform &&
+    infrastructurePlatform &&
+    shouldCreatePlatformLayer(
+      tree,
+      options,
+      'infrastructure',
+      { root: infrastructureRoot, name: infrastructureName },
+      platform,
+    )
+  ) {
+    tasks.push(
+      await jsLibraryGenerator(tree, {
+        name: infrastructureName,
+        directory: infrastructureRoot,
+        addPlugin: true,
+        unitTestRunner: options.unitTestRunner,
+        // As for core: the schema's `node` applies on the command line only.
+        testEnvironment: 'node',
+        bundler: options.bundler,
+        linter: options.linter,
+        tags: `${LibraryScope.Domain},${domainTag},${LibraryType.Infrastructure},${platform}`,
+      }),
+    );
+    applyJestConfigNodeTypes(tree, infrastructureRoot);
+
+    const type = resolveLibraryModuleFormat(tree, infrastructureRoot);
+    const sample = layerBaseName(
+      options,
+      'infrastructure',
+      infrastructurePlatform,
+    );
+
+    tree.delete(`${infrastructureRoot}/src/lib/${sample}.ts`);
+    tree.delete(`${infrastructureRoot}/src/lib/${sample}.spec.ts`);
+    tree.write(`${infrastructureRoot}/src/index.ts`, '');
+
+    // One `ContainerModule` and a barrel that exports it (TD-0020, TD-0023).
+    // The module binds nothing yet and imports neither `core` (TD-0018) nor the
+    // contracts: the adapters that will implement the contracts' ports bring
+    // those imports with them.
+    generateFiles(
+      tree,
+      resolve(__dirname, 'files/infrastructure'),
+      infrastructureRoot,
+      {
+        name: options.name,
+        propertyName: domainNames.propertyName,
+        platform: infrastructurePlatform,
+        platformClassName: names(infrastructurePlatform).className,
+        contractsPackage,
+        corePackage: layerName(options, 'core'),
+        esm: type === ModuleFormat.EsModule,
+      },
+      { overwriteStrategy: OverwriteStrategy.Overwrite },
+    );
+
+    // The module imports the container and nothing else, so that is the one
+    // dependency `@nx/dependency-checks` expects declared (TD-0017).
+    declareDependencies(tree, infrastructureRoot, {
+      [INVERSIFY_PACKAGE]: inversifyVersion(tree),
+    });
+    applyDecoratorCompilerOptions(tree, infrastructureRoot);
+    const installTransform = applyContainerJestTransform(
+      tree,
+      infrastructureRoot,
+    );
+    if (installTransform) {
+      tasks.push(installTransform);
+    }
+
+    if (applyPlatformLintRules(tree, options, infrastructureRoot, platform)) {
+      wrotePlatformProject = true;
+    }
+
+    // Checked after the contracts step, so a contracts library this run
+    // created counts.
+    if (!libraryExists(tree, contractsRoot)) {
+      warning(
+        `No contracts library at ${contractsRoot}: the ports ${infrastructureName} implements are declared there as contracts/src/lib/interfaces/<x>.interface.ts (TD-0020, TD-0023). Run domain with --layers=contracts.`,
+      );
     }
   }
 
@@ -269,14 +435,15 @@ export async function domainGenerator(
     }
   }
 
-  // The token cast, the `@injectable()` facade, the core module and the
-  // features module are all written against the container (TD-0017). Same
+  // The token cast, the `@injectable()` facade, the core, features and
+  // infrastructure modules are all written against the container (TD-0017). Same
   // terms as the kernel: added only when the workspace manages no version yet,
   // so a pinned range is never bumped (a range below the supported major is
   // reported, not rewritten).
   if (
     options.layers.includes('contracts') ||
     options.layers.includes('core') ||
+    options.layers.includes('infrastructure') ||
     (options.layers.includes('features') && featuresTemplateGroup(options))
   ) {
     const container = inversifyRuntimeDependencies(tree);
@@ -344,9 +511,168 @@ export async function domainGenerator(
     },
   ]);
 
+  // TD-0021: a run that wrote a `platform:*` project makes sure the three
+  // platform constraints exist. Added only when their source tag is missing,
+  // never through the replacing merge above, so a workspace's own extension of
+  // an entry (e.g. `bannedExternalImports`) survives.
+  if (wrotePlatformProject) {
+    addMissingDepConstraints(tree, PLATFORM_DEP_CONSTRAINTS);
+  }
+
   await formatFiles(tree);
 
   return runTasksInSerial(...tasks);
+}
+
+/**
+ * `--platform=preset` means the same as an omitted `--platform`: the preset's
+ * platform and the unsuffixed ui/features libraries (TD-0020). The value
+ * exists so an interactive run, which Nx always prompts, can choose it.
+ */
+function normalizeOptions(
+  schema: DomainGeneratorSchema,
+): NormalizedDomainOptions {
+  const { platform, ...rest } = schema;
+  return platform === 'preset' ? rest : { ...rest, platform };
+}
+
+/**
+ * The effective platform of this run (TD-0020): `--platform`, else the
+ * preset's. Throws, naming TD-0020, when `--platform` contradicts the preset
+ * in a run that writes `ui` or `features` (`react`, `vue`, `lit` build for
+ * web; `react-native` for native) or when the
+ * `infrastructure` layer is asked for with no effective platform.
+ */
+function resolvePlatform(
+  options: NormalizedDomainOptions,
+): LibraryPlatform | undefined {
+  const presetPlatform = platformFromPreset(options.preset);
+  const explicit = options.platform
+    ? libraryPlatformFromOption(options.platform)
+    : undefined;
+
+  // The preset decides only the framework of `ui` and `features`: a run that
+  // writes neither (`--layers=infrastructure --platform=node` in a
+  // react-native workspace) cannot contradict it.
+  const writesPresetLayers = options.layers.some(
+    (layer) => layer === 'ui' || layer === 'features',
+  );
+
+  if (
+    explicit &&
+    presetPlatform &&
+    explicit !== presetPlatform &&
+    writesPresetLayers
+  ) {
+    throw new Error(
+      `--platform=${options.platform} contradicts --preset=${options.preset}, which builds for ${presetPlatform} (TD-0020).`,
+    );
+  }
+
+  const effective = explicit ?? presetPlatform;
+
+  if (options.layers.includes('infrastructure') && !effective) {
+    throw new Error(
+      'The infrastructure layer needs a platform: pass --platform=node|web|native (TD-0020).',
+    );
+  }
+
+  return effective;
+}
+
+/**
+ * Whether this run creates its `ui`, `features` or `infrastructure-<platform>`
+ * library at `library.root` (TD-0020):
+ * not when the layer was not asked for, nor when the library already exists
+ * there (a re-run only adds what is missing). Not either when another project
+ * of the context already is that layer's library for the effective platform —
+ * a context has at most one library per layer and platform — which is skipped
+ * with a warning naming TD-0020 instead of writing a second one.
+ */
+function shouldCreatePlatformLayer(
+  tree: Tree,
+  options: NormalizedDomainOptions,
+  layer: PlatformLayer,
+  library: { root: string; name: string },
+  platform: LibraryPlatform | undefined,
+): boolean {
+  if (!options.layers.includes(layer) || libraryExists(tree, library.root)) {
+    return false;
+  }
+
+  const existing = platform
+    ? findPlatformLibrary(tree, options.name, layer, platform)
+    : undefined;
+
+  if (existing) {
+    warning(
+      `Skipped ${library.name}: ${existing.project} (${existing.root}) is already the ${platform} ${layer} library of ${options.name}; a context has at most one library per layer and platform (TD-0020).`,
+    );
+    return false;
+  }
+
+  return true;
+}
+
+/**
+ * The project already tagged as the `<layer>` library of context `name` for
+ * `platform` (`domain:<name>`, `type:<layer>`, `platform:<p>`), read from the
+ * project configurations so a hand-made library counts as well as a generated
+ * one, wherever it lives. It enforces "at most one library per context, layer
+ * and platform" (TD-0020) and decides only whether to skip a layer; it never
+ * chooses the suffix, which follows `--platform` alone for ui and features
+ * (ADR-0005) and the effective platform for infrastructure.
+ */
+function findPlatformLibrary(
+  tree: Tree,
+  name: string,
+  layer: PlatformLayer,
+  platform: LibraryPlatform,
+): { project: string; root: string } | undefined {
+  const typeTag = LIBRARY_TYPE_BY_PLATFORM_LAYER[layer];
+
+  for (const [project, config] of getProjects(tree)) {
+    const tags = config.tags ?? [];
+
+    if (
+      tags.includes(`domain:${name}`) &&
+      tags.includes(typeTag) &&
+      tags.includes(platform)
+    ) {
+      return { project, root: config.root };
+    }
+  }
+
+  return undefined;
+}
+
+/**
+ * Applies the TD-0021 lint rules a freshly created `platform:*` library needs:
+ * the `node:*` block in its own ESLint config for `platform:web` and
+ * `platform:native`. Returns whether the library carries a platform tag, so
+ * the caller adds the platform constraints once.
+ */
+function applyPlatformLintRules(
+  tree: Tree,
+  options: NormalizedDomainOptions,
+  root: string,
+  platform: LibraryPlatform | undefined,
+): boolean {
+  if (!platform) {
+    return false;
+  }
+
+  if (
+    (platform === LibraryPlatform.Web || platform === LibraryPlatform.Native) &&
+    !applyNodeBuiltinsBlock(tree, root) &&
+    options.linter === 'eslint'
+  ) {
+    warning(
+      `No ESLint config found in ${root}: the TD-0021 block rejecting node:* imports was not added. Add it by hand.`,
+    );
+  }
+
+  return true;
 }
 
 /** The ESLint plugin set `@nx/react` declares for a React library. */
@@ -397,7 +723,7 @@ function resolvesLintPluginsForEslint(
  */
 function reactLintDependencies(
   tree: Tree,
-  options: DomainGeneratorSchema,
+  options: NormalizedDomainOptions,
 ): Record<string, string> {
   const isReactPreset =
     options.preset === 'react' || options.preset === 'react-native';
@@ -424,7 +750,7 @@ function reactLintDependencies(
  * `use<Name>Facade` on.
  */
 function featuresTemplateGroup(
-  options: DomainGeneratorSchema,
+  options: NormalizedDomainOptions,
 ): 'react' | 'vue' | 'lit' | undefined {
   switch (options.preset) {
     case 'react':
@@ -449,10 +775,11 @@ function featuresTemplateGroup(
  */
 function scaffoldFeatures(
   tree: Tree,
-  options: DomainGeneratorSchema,
+  options: NormalizedDomainOptions,
   layer: {
     root: string;
-    name: string;
+    /** The library's name without the prefix: `<name>-features[-<platform>]`. */
+    baseName: string;
     contractsPackage: string;
     contractsRoot: string;
     interfaceName: string;
@@ -471,8 +798,8 @@ function scaffoldFeatures(
   // below, so the sample would be dead code — and its spec would still import
   // it — hence both go. `@nx/js` (the `lit` preset) writes a plain `.ts`
   // sample, which the feature module's own `.module.ts` name does not collide
-  // with.
-  const sample = names(`${options.name}-features`).fileName;
+  // with. The templates keep their names in a suffixed library.
+  const sample = names(layer.baseName).fileName;
   for (const extension of [
     '.tsx',
     '.spec.tsx',
@@ -516,10 +843,44 @@ function scaffoldFeatures(
   return applyContainerJestTransform(tree, layer.root);
 }
 
+/**
+ * A layer library's name without the prefix: `<name>-<layer>`, or
+ * `<name>-<layer>-<platform>` for a suffixed library (TD-0020).
+ */
+function layerBaseName(
+  options: NormalizedDomainOptions,
+  layer: string,
+  platform?: PlatformOption,
+): string {
+  return `${options.name}-${layer}${layerSuffix(platform)}`;
+}
+
+/** The `-<platform>` suffix of a platform-bound library, or none (TD-0020). */
+function layerSuffix(platform: PlatformOption | undefined): string {
+  return platform ? `-${platform}` : '';
+}
+
 /** Composes a layer library name, applying the optional organization prefix. */
-function layerName(options: DomainGeneratorSchema, layer: string): string {
-  const base = `${options.name}-${layer}`;
+function layerName(
+  options: NormalizedDomainOptions,
+  layer: string,
+  platform?: PlatformOption,
+): string {
+  const base = layerBaseName(options, layer, platform);
   return options.prefix ? `${options.prefix}/${base}` : base;
+}
+
+/**
+ * Where a platform-bound library lives: `<directory>/<layer>`, or
+ * `<directory>/<layer>-<platform>` when a platform is passed (TD-0020): ui and
+ * features pass `--platform`, infrastructure the effective platform.
+ */
+function layerRoot(
+  options: NormalizedDomainOptions,
+  layer: PlatformLayer,
+  platform: PlatformOption | undefined,
+): string {
+  return `${options.directory}/${layer}${layerSuffix(platform)}`;
 }
 
 /**
@@ -542,7 +903,7 @@ function layerName(options: DomainGeneratorSchema, layer: string): string {
  */
 async function generateLayerLibrary(
   tree: Tree,
-  options: DomainGeneratorSchema,
+  options: NormalizedDomainOptions,
   layer: { root: string; name: string; tags: string },
 ): Promise<GeneratorCallback> {
   if (options.preset === 'react') {
@@ -662,34 +1023,6 @@ async function generateLayerLibrary(
   });
   addDomLibToTsConfig(tree, layer.root);
   return task;
-}
-
-/**
- * Adds the `DOM` lib to a library's tsconfigs — `tsconfig.lib.json` unless told
- * otherwise; a file the library does not have is skipped (idempotent).
- */
-function addDomLibToTsConfig(
-  tree: Tree,
-  root: string,
-  files: string[] = ['tsconfig.lib.json'],
-) {
-  for (const file of files) {
-    const path = `${root}/${file}`;
-
-    if (!tree.exists(path)) {
-      continue;
-    }
-
-    updateJson(tree, path, (json) => {
-      json.compilerOptions ??= {};
-      if (!json.compilerOptions.lib) {
-        json.compilerOptions.lib = ['ESNext', 'DOM'];
-      } else if (!json.compilerOptions.lib.includes('DOM')) {
-        json.compilerOptions.lib.push('DOM');
-      }
-      return json;
-    });
-  }
 }
 
 export default domainGenerator;

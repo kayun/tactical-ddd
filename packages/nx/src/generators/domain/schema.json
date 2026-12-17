@@ -25,10 +25,10 @@
     },
     "layers": {
       "type": "array",
-      "description": "Select the architectural layers to generate for this domain",
+      "description": "Select the architectural layers to generate for this domain. 'infrastructure' is a platform adapter library and needs a platform: --platform, or the preset's (TD-0020).",
       "items": {
         "type": "string",
-        "enum": ["contracts", "core", "ui", "features"]
+        "enum": ["contracts", "core", "ui", "features", "infrastructure"]
       },
       "default": ["contracts", "core"],
       "x-prompt": "Select the architectural layers to generate for this domain"
@@ -59,6 +59,24 @@
             "value": "lit",
             "label": "Lit (@tactical-ddd/lit + the Lit runtime)"
           }
+        ]
+      }
+    },
+    "platform": {
+      "type": "string",
+      "enum": ["preset", "node", "web", "native"],
+      "description": "Run-time platform of this run's ui, features and infrastructure libraries (TD-0020). Omitted or preset: the preset's platform, with unsuffixed ui and features libraries (react, vue, lit -> web; react-native -> native; none -> no platform). node, web, native: suffixed <layer>-<platform> ui and features libraries, tagged with that platform. infrastructure is always written as infrastructure-<platform> with the effective platform, never unsuffixed. A value that contradicts the preset is rejected.",
+      "x-prompt": {
+        "message": "Which run-time platform are the ui, features and infrastructure libraries for?",
+        "type": "list",
+        "items": [
+          {
+            "value": "preset",
+            "label": "The preset's platform (unsuffixed ui and features)"
+          },
+          { "value": "node", "label": "Node.js (server, CLI, worker)" },
+          { "value": "web", "label": "Web (browser, web components)" },
+          { "value": "native", "label": "Native (React Native)" }
         ]
       }
     },
