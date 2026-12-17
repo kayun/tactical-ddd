@@ -1,11 +1,13 @@
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import { Tree, readJson, writeJson } from '@nx/devkit';
+import { lintConfigHasOverride } from '@nx/eslint/internal';
 import { Linter } from 'eslint';
 
 import {
   addMissingDepConstraints,
   applyCleanArchitectureBoundaries,
   applyDepConstraints,
+  applyNodeBuiltinsBlock,
   MODULE_BOUNDARIES_RULE,
   updateDepConstraints,
   type DepConstraint,
@@ -724,5 +726,374 @@ describe('applyCleanArchitectureBoundaries', () => {
         expect(isBlocked(groupsFor('application'), specifier)).toBe(false);
       });
     });
+  });
+});
+
+describe('applyNodeBuiltinsBlock', () => {
+  let tree: Tree;
+  const originalFlatConfig = process.env.ESLINT_USE_FLAT_CONFIG;
+  const PROJECT = 'libs/shop/features-web';
+  const MESSAGE =
+    'Node built-in: not available in a browser or React Native bundle (TD-0021).';
+  const PROJECT_CONFIG =
+    "import baseConfig from '../../../eslint.config.mjs';\n\nexport default [...baseConfig];\n";
+
+  beforeEach(() => {
+    tree = createTreeWithEmptyWorkspace();
+    process.env.ESLINT_USE_FLAT_CONFIG = 'true';
+    tree.write('eslint.config.mjs', 'export default [];\n');
+    tree.write(`${PROJECT}/eslint.config.mjs`, PROJECT_CONFIG);
+  });
+
+  afterEach(() => {
+    restoreFlatConfigEnv(originalFlatConfig);
+  });
+
+  const readConfig = (file = 'eslint.config.mjs'): string =>
+    tree.read(`${PROJECT}/${file}`, 'utf-8') ?? '';
+
+  const count = (text: string, needle: string): number =>
+    text.split(needle).length - 1;
+
+  it('writes the TD-0021 block into the project config', () => {
+    expect(applyNodeBuiltinsBlock(tree, PROJECT)).toBe(true);
+
+    const config = compact(readConfig());
+    expect(config).toContain(
+      'files:["**/*.ts","**/*.tsx","**/*.js","**/*.jsx"]',
+    );
+    expect(config).toContain('ignores:["**/*.spec.*","**/*.test.*"]');
+    expect(config).toContain('"no-restricted-imports":["error"');
+    expect(config).toContain('group:["node:*"]');
+    expect(readConfig()).toContain(MESSAGE);
+  });
+
+  it('writes a block the AST helpers read back as one node:* pattern', () => {
+    applyNodeBuiltinsBlock(tree, PROJECT);
+
+    const rules: unknown[] = [];
+    lintConfigHasOverride(tree, PROJECT, (override) => {
+      const rule = override.rules?.['no-restricted-imports'];
+      if (rule !== undefined) {
+        rules.push(rule);
+      }
+      return false;
+    });
+
+    expect(rules).toEqual([
+      ['error', { patterns: [{ group: ['node:*'], message: MESSAGE }] }],
+    ]);
+  });
+
+  it('adds no bare built-in and no library-name pattern', () => {
+    applyNodeBuiltinsBlock(tree, PROJECT);
+
+    const config = readConfig();
+    expect(config).not.toMatch(/["'](fs|crypto|buffer)["']/);
+    expect(config).not.toContain('-node');
+  });
+
+  it('leaves the root ESLint config untouched', () => {
+    const before = tree.read('eslint.config.mjs', 'utf-8');
+
+    applyNodeBuiltinsBlock(tree, PROJECT);
+
+    expect(tree.read('eslint.config.mjs', 'utf-8')).toBe(before);
+  });
+
+  it('adds no second block on a second call', () => {
+    applyNodeBuiltinsBlock(tree, PROJECT);
+    const first = readConfig();
+
+    expect(applyNodeBuiltinsBlock(tree, PROJECT)).toBe(true);
+
+    expect(readConfig()).toBe(first);
+    expect(count(first, '"node:*"')).toBe(1);
+  });
+
+  it('counts a hand-written block over the same sources that lists node:* as present', () => {
+    tree.write(
+      `${PROJECT}/eslint.config.mjs`,
+      [
+        "import baseConfig from '../../../eslint.config.mjs';",
+        '',
+        'export default [',
+        '  ...baseConfig,',
+        '  {',
+        "    files: ['**/*.ts', '**/*.tsx', '**/*.js', '**/*.jsx'],",
+        '    rules: {',
+        "      'no-restricted-imports': ['error', { patterns: [{ group: ['@acme/*-node', 'node:*'], message: 'no' }] }],",
+        '    },',
+        '  },',
+        '];',
+        '',
+      ].join('\n'),
+    );
+    const before = readConfig();
+
+    expect(applyNodeBuiltinsBlock(tree, PROJECT)).toBe(true);
+
+    expect(readConfig()).toBe(before);
+  });
+
+  const projectConfigWith = (rule: string, files = "['**/*.ts']"): string =>
+    [
+      "import baseConfig from '../../../eslint.config.mjs';",
+      '',
+      'export default [',
+      '  ...baseConfig,',
+      '  {',
+      `    files: ${files},`,
+      '    rules: {',
+      `      'no-restricted-imports': ${rule},`,
+      '    },',
+      '  },',
+      '];',
+      '',
+    ].join('\n');
+
+  const restrictedImportRules = (): Linter.RuleEntry[] => {
+    const rules: Linter.RuleEntry[] = [];
+    lintConfigHasOverride(tree, PROJECT, (override) => {
+      const rule = override.rules?.['no-restricted-imports'];
+      if (rule !== undefined) {
+        rules.push(rule);
+      }
+      return false;
+    });
+    return rules;
+  };
+
+  const rejectedBy = (rule: Linter.RuleEntry, specifier: string): boolean =>
+    new Linter({ configType: 'flat' })
+      .verify(`import { a } from '${specifier}';`, {
+        languageOptions: { ecmaVersion: 'latest', sourceType: 'module' },
+        rules: { 'no-restricted-imports': rule },
+      })
+      .some((message) => message.ruleId === 'no-restricted-imports');
+
+  it('joins node:* to a project rule without it and keeps its restrictions', () => {
+    tree.write(
+      `${PROJECT}/eslint.config.mjs`,
+      projectConfigWith("['error', { paths: ['lodash'], patterns: ['../*'] }]"),
+    );
+
+    expect(applyNodeBuiltinsBlock(tree, PROJECT)).toBe(true);
+
+    const rules = restrictedImportRules();
+    expect(rules).toHaveLength(2);
+    const [, rule] = rules;
+    expect(rules[0]).toEqual([
+      'error',
+      { patterns: [{ group: ['node:*'], message: MESSAGE }] },
+    ]);
+    expect(rule).toEqual([
+      'error',
+      {
+        paths: ['lodash'],
+        patterns: [
+          { group: ['../*'] },
+          { group: ['node:*'], message: MESSAGE },
+        ],
+      },
+    ]);
+    expect(rejectedBy(rule, 'lodash')).toBe(true);
+    expect(rejectedBy(rule, '../x')).toBe(true);
+    expect(rejectedBy(rule, 'node:fs')).toBe(true);
+    expect(rejectedBy(rule, '@acme/shop-contracts')).toBe(false);
+  });
+
+  it('adds nothing more on a second call after joining node:*', () => {
+    tree.write(
+      `${PROJECT}/eslint.config.mjs`,
+      projectConfigWith("['error', { paths: ['lodash'] }]"),
+    );
+    applyNodeBuiltinsBlock(tree, PROJECT);
+    const first = readConfig();
+
+    expect(applyNodeBuiltinsBlock(tree, PROJECT)).toBe(true);
+
+    expect(readConfig()).toBe(first);
+    expect(count(first, '"node:*"')).toBe(2);
+  });
+
+  it('turns a bare severity or a path list into the object form', () => {
+    tree.write(
+      `${PROJECT}/eslint.config.mjs`,
+      projectConfigWith("['warn', 'lodash', { name: 'moment' }]"),
+    );
+
+    applyNodeBuiltinsBlock(tree, PROJECT);
+
+    const [, rule] = restrictedImportRules();
+    expect(rule).toEqual([
+      'warn',
+      {
+        paths: ['lodash', { name: 'moment' }],
+        patterns: [{ group: ['node:*'], message: MESSAGE }],
+      },
+    ]);
+    expect(rejectedBy(rule, 'moment')).toBe(true);
+    expect(rejectedBy(rule, 'node:path')).toBe(true);
+  });
+
+  it('puts its block first and leaves a rule switched off for specs alone', () => {
+    tree.write(
+      `${PROJECT}/eslint.config.mjs`,
+      projectConfigWith("'off'", "['**/*.spec.ts']"),
+    );
+
+    applyNodeBuiltinsBlock(tree, PROJECT);
+
+    expect(restrictedImportRules()).toEqual([
+      ['error', { patterns: [{ group: ['node:*'], message: MESSAGE }] }],
+      'off',
+    ]);
+  });
+
+  it('does not join node:* to a block that targets specs only', () => {
+    tree.write(
+      `${PROJECT}/eslint.config.mjs`,
+      projectConfigWith("['error', { paths: ['lodash'] }]", "['**/*.spec.ts']"),
+    );
+
+    applyNodeBuiltinsBlock(tree, PROJECT);
+
+    expect(restrictedImportRules()[1]).toEqual([
+      'error',
+      { paths: ['lodash'] },
+    ]);
+  });
+
+  /** The project's blocks, in order, as ESLint's flat config would apply them. */
+  const projectFlatConfig = (): Linter.Config[] => {
+    const blocks: Linter.Config[] = [];
+    lintConfigHasOverride(tree, PROJECT, (override) => {
+      const block = override as Linter.Config & { excludedFiles?: string[] };
+      const ignores = block.ignores ?? block.excludedFiles;
+      blocks.push({
+        files: block.files,
+        ...(ignores === undefined ? {} : { ignores }),
+        rules: block.rules,
+      });
+      return false;
+    });
+    return blocks;
+  };
+
+  const rejectedIn = (file: string, specifier: string): boolean =>
+    new Linter({ configType: 'flat' })
+      .verify(
+        `import { a } from '${specifier}';`,
+        [
+          {
+            languageOptions: { ecmaVersion: 'latest', sourceType: 'module' },
+          },
+          ...projectFlatConfig(),
+        ],
+        file,
+      )
+      .some((message) => message.ruleId === 'no-restricted-imports');
+
+  it('keeps the project restrictions and rejects node:* in files inside and outside its block', () => {
+    tree.write(
+      `${PROJECT}/eslint.config.mjs`,
+      projectConfigWith(
+        "['error', { paths: ['lodash'], patterns: ['../*'] }]",
+        "['src/lib/screens/**/*.ts']",
+      ),
+    );
+
+    applyNodeBuiltinsBlock(tree, PROJECT);
+
+    const inside = 'src/lib/screens/home.ts';
+    const outside = 'src/lib/hooks/use-home.ts';
+    expect(rejectedIn(inside, 'lodash')).toBe(true);
+    expect(rejectedIn(inside, '../x')).toBe(true);
+    expect(rejectedIn(inside, 'node:fs')).toBe(true);
+    expect(rejectedIn(outside, 'node:fs')).toBe(true);
+    expect(rejectedIn(outside, 'lodash')).toBe(false);
+    expect(rejectedIn('src/lib/hooks/use-home.spec.ts', 'node:fs')).toBe(false);
+  });
+
+  it('warns when the root config turns the rule on without node:*', () => {
+    tree.write(
+      'eslint.config.mjs',
+      "export default [{ files: ['**/*.ts'], rules: { 'no-restricted-imports': ['error', { paths: ['lodash'] }] } }];\n",
+    );
+    const warn = spyOnWarn();
+
+    applyNodeBuiltinsBlock(tree, PROJECT);
+
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining('replaces the TD-0021 block'),
+    );
+    warn.mockRestore();
+  });
+
+  it('returns false and creates no config when the project has none', () => {
+    const root = 'libs/shop/ui-web';
+
+    expect(applyNodeBuiltinsBlock(tree, root)).toBe(false);
+
+    expect(
+      tree
+        .listChanges()
+        .some((change) => change.path.startsWith(`${root}/eslint`)),
+    ).toBe(false);
+  });
+
+  it('writes the same block into an eslint.config.cjs', () => {
+    tree.delete(`${PROJECT}/eslint.config.mjs`);
+    tree.write(
+      `${PROJECT}/eslint.config.cjs`,
+      "const baseConfig = require('../../../eslint.config.cjs');\n\nmodule.exports = [...baseConfig];\n",
+    );
+
+    expect(applyNodeBuiltinsBlock(tree, PROJECT)).toBe(true);
+
+    const config = compact(readConfig('eslint.config.cjs'));
+    expect(config).toContain('ignores:["**/*.spec.*","**/*.test.*"]');
+    expect(config).toContain('group:["node:*"]');
+    expect(readConfig('eslint.config.cjs')).toContain(MESSAGE);
+  });
+
+  describe('the pattern as ESLint reads it', () => {
+    const isBlocked = (specifier: string): boolean => {
+      const groups = [
+        ...readConfig().matchAll(/group:\s*\[([^\]]*)\]/g),
+      ].flatMap(([, body]) =>
+        [...body.matchAll(/["']([^"']+)["']/g)].map(([, pattern]) => pattern),
+      );
+      return new Linter({ configType: 'flat' })
+        .verify(`import { a } from '${specifier}';`, {
+          languageOptions: { ecmaVersion: 'latest', sourceType: 'module' },
+          rules: {
+            'no-restricted-imports': [
+              'error',
+              { patterns: [{ group: groups, message: MESSAGE }] },
+            ],
+          },
+        })
+        .some((message) => message.ruleId === 'no-restricted-imports');
+    };
+
+    beforeEach(() => {
+      applyNodeBuiltinsBlock(tree, PROJECT);
+    });
+
+    it.each(['node:fs', 'node:crypto', 'node:fs/promises'])(
+      'rejects %s',
+      (specifier) => {
+        expect(isBlocked(specifier)).toBe(true);
+      },
+    );
+
+    it.each(['fs', 'buffer', 'node-fetch', '@acme/shop-contracts'])(
+      'leaves %s alone',
+      (specifier) => {
+        expect(isBlocked(specifier)).toBe(false);
+      },
+    );
   });
 });

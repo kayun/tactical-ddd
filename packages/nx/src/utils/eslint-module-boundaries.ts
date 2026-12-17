@@ -380,3 +380,245 @@ export function applyCleanArchitectureBoundaries(
 
   return true;
 }
+
+/** The ESLint core rule that carries the TD-0021 Node built-ins block. */
+const RESTRICTED_IMPORTS_RULE = 'no-restricted-imports';
+
+/** The one pattern the TD-0021 block rejects: every `node:` specifier. */
+const NODE_BUILTINS_GROUP = 'node:*';
+
+/** The violation message of the TD-0021 block, verbatim from the record. */
+const NODE_BUILTINS_MESSAGE =
+  'Node built-in: not available in a browser or React Native bundle (TD-0021).';
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+/**
+ * Whether one entry of a `no-restricted-imports` `patterns` list rejects
+ * `node:*`: the bare string form, or an object form whose `group` lists it.
+ * `regex` entries are not read.
+ */
+const patternRejectsNodeBuiltins = (pattern: unknown): boolean =>
+  pattern === NODE_BUILTINS_GROUP ||
+  (isRecord(pattern) &&
+    Array.isArray(pattern.group) &&
+    pattern.group.includes(NODE_BUILTINS_GROUP));
+
+/**
+ * Whether `override` already carries a `no-restricted-imports` rule with a
+ * `node:*` pattern — the "no such block yet" test of TD-0021. A hand-written
+ * group that lists `node:*` next to other patterns counts as present. A bare
+ * severity or a `paths`-only option rejects no built-in and does not count.
+ */
+function hasNodeBuiltinsPattern(override: LintOverride): boolean {
+  const rule: unknown = override.rules?.[RESTRICTED_IMPORTS_RULE];
+  if (!Array.isArray(rule)) {
+    return false;
+  }
+  return rule
+    .slice(1)
+    .some(
+      (option: unknown) =>
+        isRecord(option) &&
+        Array.isArray(option.patterns) &&
+        option.patterns.some(patternRejectsNodeBuiltins),
+    );
+}
+
+const isRuleSeverity = (value: unknown): value is Linter.RuleSeverity =>
+  value === 0 ||
+  value === 1 ||
+  value === 2 ||
+  value === 'off' ||
+  value === 'warn' ||
+  value === 'error';
+
+/**
+ * Whether `override` turns `no-restricted-imports` on (any severity but
+ * `off`/`0`). A block that switches the rule off — typically for specs — is
+ * left alone.
+ */
+function hasActiveRestrictedImports(override: LintOverride): boolean {
+  const rule: unknown = override.rules?.[RESTRICTED_IMPORTS_RULE];
+  const severity: unknown = Array.isArray(rule) ? rule[0] : rule;
+  return isRuleSeverity(severity) && severity !== 'off' && severity !== 0;
+}
+
+/**
+ * The TD-0021 group joined to the `patterns` of an existing
+ * `no-restricted-imports` entry, keeping its severity, `paths` and patterns.
+ *
+ * ESLint takes either one `{ paths, patterns }` object or a list of path
+ * names/objects; the list form becomes `{ paths: <list> }`. A `patterns` list
+ * may not mix strings and objects, so string patterns are kept together as
+ * one `{ group }` object — a group is matched as one gitignore set, exactly as
+ * the string list was.
+ */
+function withNodeBuiltinsGroup(rule: unknown): Linter.RuleEntry {
+  const nodeGroup: RestrictedImportPattern = {
+    group: [NODE_BUILTINS_GROUP],
+    message: NODE_BUILTINS_MESSAGE,
+  };
+  const severity: Linter.RuleSeverity = Array.isArray(rule)
+    ? isRuleSeverity(rule[0])
+      ? rule[0]
+      : 'error'
+    : isRuleSeverity(rule)
+      ? rule
+      : 'error';
+  const options: unknown[] = Array.isArray(rule) ? rule.slice(1) : [];
+  const [first] = options;
+  const objectForm =
+    options.length === 1 &&
+    isRecord(first) &&
+    ('paths' in first || 'patterns' in first);
+  const base: Record<string, unknown> = objectForm
+    ? first
+    : options.length > 0
+      ? { paths: options }
+      : {};
+
+  const existing: unknown[] = Array.isArray(base.patterns) ? base.patterns : [];
+  const strings = existing.filter(
+    (pattern): pattern is string => typeof pattern === 'string',
+  );
+  const objects = existing.filter((pattern) => typeof pattern !== 'string');
+  const patterns: unknown[] = [
+    ...(strings.length > 0 ? [{ group: strings }] : []),
+    ...objects,
+    nodeGroup,
+  ];
+
+  return [severity, { ...base, patterns }];
+}
+
+/** The sources the TD-0021 block covers, specs and tests excepted. */
+const NODE_BUILTINS_FILES = ['**/*.ts', '**/*.tsx', '**/*.js', '**/*.jsx'];
+const NODE_BUILTINS_IGNORES = ['**/*.spec.*', '**/*.test.*'];
+
+const asList = (value: unknown): unknown[] =>
+  Array.isArray(value) ? value : value === undefined ? [] : [value];
+
+/** Whether `override` is the TD-0021 block itself: its files and a `node:*` pattern. */
+function isNodeBuiltinsBlock(override: LintOverride): boolean {
+  const files = asList(override.files);
+  return (
+    hasNodeBuiltinsPattern(override) &&
+    NODE_BUILTINS_FILES.every((glob) => files.includes(glob))
+  );
+}
+
+/** Whether every glob of `override` names specs or tests only — they run in Node. */
+const targetsSpecsOnly = (override: LintOverride): boolean => {
+  const files = asList(override.files);
+  return (
+    files.length > 0 &&
+    files.every(
+      (glob) =>
+        typeof glob === 'string' &&
+        (glob.includes('.spec.') || glob.includes('.test.')),
+    )
+  );
+};
+
+/**
+ * A project block that turns `no-restricted-imports` on for sources and does
+ * not reject `node:*` yet: in flat config it replaces the TD-0021 block's
+ * options for the files both match, so it needs the group in its own options.
+ */
+const needsNodeBuiltinsGroup = (override: LintOverride): boolean =>
+  hasActiveRestrictedImports(override) &&
+  !hasNodeBuiltinsPattern(override) &&
+  !targetsSpecsOnly(override);
+
+/**
+ * Adds the TD-0021 Node built-ins block to the project's **own** flat ESLint
+ * config (`<projectRoot>/eslint.config.*`), through the `@nx/eslint` AST
+ * helpers: every `node:*` import is rejected in the project's sources, specs
+ * and tests excepted. Meant for a `platform:web` or `platform:native` project.
+ *
+ * Bare built-in names (`fs`, `crypto`, `buffer`) are left out — bundlers alias
+ * them to polyfills — and no library-name pattern is written: every boundary
+ * between projects stays a tag rule (TD-0006). Nothing goes to the root config.
+ *
+ * In flat config the last block that sets a rule for a file wins, options and
+ * all. So the block goes **first** in the project's array, and every project
+ * block that already turns `no-restricted-imports` on for sources gets the
+ * `node:*` group joined to its own options (TD-0021, Consequences): a file such
+ * a block matches keeps the project's restrictions and gains `node:*`; a file
+ * it does not match is covered by the TD-0021 block. Neither the project's
+ * restrictions nor the built-ins are dropped, whatever the blocks' `files`.
+ *
+ * A root config that turns the rule on for the same files would still win over
+ * a block placed before its spread; that case is reported with a warning.
+ *
+ * Idempotent: a second call finds the block and every joined group and writes
+ * nothing. No-op returning `false` when the project has no ESLint config (e.g.
+ * it was generated with `linter: none`); the caller decides whether to log.
+ */
+export function applyNodeBuiltinsBlock(
+  tree: Tree,
+  projectRoot: string,
+): boolean {
+  if (!isEslintConfigSupported(tree, projectRoot)) {
+    return false;
+  }
+
+  if (lintConfigHasOverride(tree, projectRoot, needsNodeBuiltinsGroup)) {
+    updateOverrideInLintConfig(
+      tree,
+      projectRoot,
+      needsNodeBuiltinsGroup,
+      (override) => ({
+        ...override,
+        rules: {
+          ...override.rules,
+          [RESTRICTED_IMPORTS_RULE]: withNodeBuiltinsGroup(
+            override.rules?.[RESTRICTED_IMPORTS_RULE],
+          ),
+        },
+      }),
+    );
+  }
+
+  if (!lintConfigHasOverride(tree, projectRoot, isNodeBuiltinsBlock)) {
+    // `excludedFiles` is the typed key of an override; `@nx/eslint` writes it
+    // as `ignores` in a flat config (the globs already hold a `/`, so unchanged).
+    addOverrideToLintConfig(
+      tree,
+      projectRoot,
+      {
+        files: NODE_BUILTINS_FILES,
+        excludedFiles: NODE_BUILTINS_IGNORES,
+        rules: {
+          [RESTRICTED_IMPORTS_RULE]: [
+            'error',
+            {
+              patterns: [
+                {
+                  group: [NODE_BUILTINS_GROUP],
+                  message: NODE_BUILTINS_MESSAGE,
+                },
+              ],
+            },
+          ],
+        },
+      },
+      { insertAtTheEnd: false },
+    );
+  }
+
+  if (
+    isEslintConfigSupported(tree) &&
+    lintConfigHasOverride(tree, '', needsNodeBuiltinsGroup)
+  ) {
+    warning(
+      `The root ESLint config turns "no-restricted-imports" on without "node:*"; ` +
+        `for the files it matches it replaces the TD-0021 block of ${projectRoot}. ` +
+        `Add { group: ['node:*'] } to its patterns or narrow its files.`,
+    );
+  }
+
+  return true;
+}

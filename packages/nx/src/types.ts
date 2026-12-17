@@ -31,6 +31,26 @@ export enum LibraryPlatform {
 }
 
 /**
+ * The value a generator's `--platform` option takes. It names a
+ * {@link LibraryPlatform} without the `platform:` prefix and adds no tag value
+ * of its own (TD-0020, TD-0021).
+ */
+export type PlatformOption = 'node' | 'web' | 'native';
+
+const LIBRARY_PLATFORM_BY_OPTION: Record<PlatformOption, LibraryPlatform> = {
+  node: LibraryPlatform.Node,
+  web: LibraryPlatform.Web,
+  native: LibraryPlatform.Native,
+};
+
+/** Maps a `--platform` option value to the `platform:*` tag it stands for. */
+export function libraryPlatformFromOption(
+  option: PlatformOption,
+): LibraryPlatform {
+  return LIBRARY_PLATFORM_BY_OPTION[option];
+}
+
+/**
  * Module system a generated library ships in.
  *
  * Resolved in priority order (most direct signal first):

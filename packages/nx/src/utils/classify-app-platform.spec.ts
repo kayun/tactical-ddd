@@ -8,7 +8,10 @@ import {
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 
 import { LibraryPlatform } from '../types';
-import { classifyAppPlatform } from './classify-app-platform';
+import {
+  classifyAppPlatform,
+  platformFromPreset,
+} from './classify-app-platform';
 
 const ROOT = 'apps/app';
 
@@ -259,4 +262,22 @@ describe('classifyAppPlatform', () => {
       expect(tree.listChanges()).toEqual(before);
     });
   });
+});
+
+describe('platformFromPreset', () => {
+  it.each([
+    ['react', LibraryPlatform.Web],
+    ['vue', LibraryPlatform.Web],
+    ['lit', LibraryPlatform.Web],
+    ['react-native', LibraryPlatform.Native],
+  ])('maps the %s preset to %s', (preset, platform) => {
+    expect(platformFromPreset(preset)).toBe(platform);
+  });
+
+  it.each([['none'], [undefined], ['angular']])(
+    'maps %s to no platform',
+    (preset) => {
+      expect(platformFromPreset(preset)).toBeUndefined();
+    },
+  );
 });

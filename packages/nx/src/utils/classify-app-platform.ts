@@ -104,7 +104,13 @@ function detectWeb(tree: Tree, project: AppProject): string | undefined {
   );
 }
 
-function platformFromPreset(
+/**
+ * The platform a workspace `--preset` implies (TD-0021): `react`, `vue` and
+ * `lit` → `platform:web`; `react-native` → `platform:native`; `none`, an
+ * unknown value or no preset → no platform tag (`undefined`). Shared by the
+ * application classifier and the library generators.
+ */
+export function platformFromPreset(
   preset: string | undefined,
 ): LibraryPlatform | undefined {
   switch (preset) {
