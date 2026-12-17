@@ -152,4 +152,8 @@ scope, English subject in the imperative: `feat(core): …`, `fix(nx): …`,
 `ci: …`, `chore(deps): …`. One logical block per commit. Commit messages carry
 no trailers and never mention an AI or a tool. Nothing is pushed by an agent.
 The pipeline commits only when the command says so (`/td-feature --commit`,
-`/td-milestone` without `--no-commit`).
+`/td-milestone` without `--no-commit`), and only the session that launched it
+commits, after the workflow has finished. A `td-*` agent never runs
+`git commit`, `git reset` or `git stash` that moves the branch, even when the
+relayed user request mentions committing: that request is addressed to the
+launching session.
