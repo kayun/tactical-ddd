@@ -41,18 +41,28 @@ function pluginVersionRange(): string {
  *
  * Prefers whatever the workspace already declares, so a library's dependency
  * never disagrees with the version actually installed.
+ *
+ * `declared` is the workspace's manifest view when the caller already read it.
  */
-export function coreVersion(tree: Tree): string {
-  return declaredPackages(tree)[CORE_PACKAGE] ?? pluginVersionRange();
+export function coreVersion(
+  tree: Tree,
+  declared: Record<string, string> = declaredPackages(tree),
+): string {
+  return declared[CORE_PACKAGE] ?? pluginVersionRange();
 }
 
 /**
  * The kernel dependency a generator should add to the *workspace*: absent when
  * it is already declared, so a pinned version is never bumped — the same
  * presence check the framework runtimes use.
+ *
+ * `declared` is the workspace's manifest view when the caller already read it.
  */
-export function coreRuntimeDependencies(tree: Tree): Record<string, string> {
-  if (CORE_PACKAGE in declaredPackages(tree)) {
+export function coreRuntimeDependencies(
+  tree: Tree,
+  declared: Record<string, string> = declaredPackages(tree),
+): Record<string, string> {
+  if (CORE_PACKAGE in declared) {
     return {};
   }
 

@@ -1,15 +1,19 @@
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import {
   addProjectConfiguration,
+  getProjects,
   readJson,
+  removeProjectConfiguration,
   Tree,
   updateJson,
   writeJson,
 } from '@nx/devkit';
 
 import { compositionRootGenerator } from './composition-root';
+import { CORE_PACKAGE, coreVersion } from '../../utils/core-runtime';
 import { APP_DEP_CONSTRAINT } from '../init/module-boundaries';
 import { domainGenerator } from '../domain/domain';
+import { sharedKernelGenerator } from '../shared-kernel/shared-kernel';
 import { DomainGeneratorSchema } from '../domain/schema';
 import * as publicApi from '../../index';
 
@@ -47,6 +51,7 @@ jest.mock('@nx/react', () => ({
 
 const APP = 'web';
 const ROOT_FILE = 'apps/web/src/composition-root.ts';
+const SHARED_CONTRACTS_MANIFEST = 'libs/shared/contracts/package.json';
 
 describe('composition-root generator', () => {
   let tree: Tree;
@@ -67,19 +72,39 @@ describe('composition-root generator', () => {
 
   const read = () => tree.read(ROOT_FILE, 'utf-8') ?? '';
 
-  beforeEach(() => {
+  /** The import path of the shared contracts library the kernel generated. */
+  const sharedContracts = (): string =>
+    readJson<{ name: string }>(tree, SHARED_CONTRACTS_MANIFEST).name;
+
+  /** Unregisters the shared contracts project, whatever the kernel named it. */
+  const removeSharedContracts = (): void => {
+    for (const [name, project] of getProjects(tree)) {
+      if (project.root === 'libs/shared/contracts') {
+        removeProjectConfiguration(tree, name);
+      }
+    }
+  };
+
+  beforeEach(async () => {
     tree = createTreeWithEmptyWorkspace();
-    tree.write(
-      'libs/shared/contracts/package.json',
-      JSON.stringify({ name: '@proj/shared-contracts' }),
-    );
+    log = jest.spyOn(console, 'log').mockImplementation(() => undefined);
+    warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    // The workspace a composition root is generated into has the shared
+    // kernel (CLAUDE §7): the bus token lives in its contracts (TD-0022).
+    await sharedKernelGenerator(tree, {
+      directory: 'libs/shared',
+      prefix: '@proj',
+      linter: 'none',
+      unitTestRunner: 'none',
+      bundler: 'tsc',
+    });
     addProjectConfiguration(tree, APP, {
       root: 'apps/web',
       sourceRoot: 'apps/web/src',
       projectType: 'application',
     });
-    log = jest.spyOn(console, 'log').mockImplementation(() => undefined);
-    warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    log.mockClear();
+    warn.mockClear();
   });
 
   afterEach(() => {
@@ -107,7 +132,7 @@ describe('composition-root generator', () => {
       // prettier is stubbed to the identity here, so this is the template's
       // own output: one import per line, no blank line inside the block.
       expect(read()).toMatch(
-        /^import \{ Container \} from 'inversify';\nimport \{ billingCoreModule, startBilling \} from '@proj\/billing-core';\nimport \{ ordersCoreModule, startOrders \} from '@proj\/orders-core';\nimport \{ ordersFeaturesModule \} from '@proj\/orders-features';\n\nexport type AppContainer/,
+        /^import \{ Container \} from 'inversify';\nimport \{ DomainEventBus, type DomainEvent \} from '@tactical-ddd\/core';\nimport \{ EventBus \} from '[^']+';\nimport \{ billingCoreModule, startBilling \} from '@proj\/billing-core';\nimport \{ ordersCoreModule, startOrders \} from '@proj\/orders-core';\nimport \{ ordersFeaturesModule \} from '@proj\/orders-features';\n\n\/\*\*/,
       );
     });
 
@@ -168,6 +193,12 @@ describe('composition-root generator', () => {
       expect(dependencies['@proj/orders-core']).toBe('workspace:*');
       expect(dependencies['@proj/orders-features']).toBe('workspace:*');
       expect(dependencies['@proj/billing-core']).toBe('workspace:*');
+      // The bus lines import the kernel and the shared contracts (TD-0022).
+      expect(dependencies[CORE_PACKAGE]).toBe(coreVersion(tree));
+      expect(dependencies[sharedContracts()]).toBe('workspace:*');
+      expect(dependencies[sharedContracts()]).not.toBe(
+        readJson<{ version?: string }>(tree, SHARED_CONTRACTS_MANIFEST).version,
+      );
     });
 
     it('declares the loaded packages as any version under npm, which has no workspace protocol', async () => {
@@ -186,6 +217,225 @@ describe('composition-root generator', () => {
 
       expect(dependencies['@proj/orders-core']).toBe('*');
       expect(dependencies['@proj/billing-core']).toBe('*');
+      expect(dependencies[CORE_PACKAGE]).toBe(coreVersion(tree));
+      expect(dependencies[sharedContracts()]).toBe('*');
+      expect(dependencies[sharedContracts()]).not.toBe(
+        readJson<{ version?: string }>(tree, SHARED_CONTRACTS_MANIFEST).version,
+      );
+    });
+  });
+
+  describe('the event bus (TD-0022)', () => {
+    const BINDING = 'container.bind(EventBus.$).toConstantValue(bus);';
+
+    beforeEach(async () => {
+      await domain('orders');
+    });
+
+    describe('with the shared contracts library', () => {
+      beforeEach(async () => {
+        await compositionRootGenerator(tree, { project: APP });
+      });
+
+      it('declares the union of delivered facts, empty until a first bus.on(', () => {
+        expect(read()).toContain('export type AppEvent = never;');
+      });
+
+      it('creates exactly one bus over AppEvent', () => {
+        expect(read().match(/new DomainEventBus<AppEvent>\(/g)).toHaveLength(1);
+        expect(read().match(/new DomainEventBus\b/g)).toHaveLength(1);
+      });
+
+      it('reports a failed handler with the event type and the error', () => {
+        const onError = /onError: \(([^)]*)\) => \{([^}]*)\}/.exec(read());
+
+        expect(onError).not.toBeNull();
+        // The kernel calls onError(error, event).
+        expect(onError?.[1]).toMatch(/^error: unknown, event: DomainEvent$/);
+        expect(onError?.[2]).toContain('eventType: event.type');
+        expect(onError?.[2]).toContain('error');
+      });
+
+      it('binds the bus once, without a cast, before any module loads', () => {
+        const content = read();
+
+        expect(content.split(BINDING)).toHaveLength(2);
+        expect(content.match(/bind\(EventBus\.\$\)/g)).toHaveLength(1);
+        expect(content.indexOf(BINDING)).toBeGreaterThan(-1);
+        expect(content.indexOf(BINDING)).toBeLessThan(
+          content.indexOf('container.load('),
+        );
+        expect(content).not.toContain('as EventBus');
+      });
+
+      it('imports the token from the shared contracts library and the bus from the kernel', () => {
+        expect(read()).toContain(
+          `import { EventBus } from '${sharedContracts()}';`,
+        );
+        expect(read()).toContain(
+          `import { DomainEventBus, type DomainEvent } from '@tactical-ddd/core';`,
+        );
+      });
+
+      it('does not warn about the shared contracts library', () => {
+        expect(warn).not.toHaveBeenCalledWith(
+          expect.stringContaining('libs/shared/contracts'),
+        );
+      });
+
+      it('leaves the generated root byte-identical on a second run, with no bus hint', async () => {
+        const first = read();
+        warn.mockClear();
+
+        await compositionRootGenerator(tree, { project: APP });
+
+        expect(read()).toBe(first);
+        expect(warn).not.toHaveBeenCalledWith(
+          expect.stringContaining('Bind the event bus by hand'),
+        );
+      });
+    });
+
+    it('follows a shared contracts library that is not under libs/shared/contracts', async () => {
+      removeSharedContracts();
+      addProjectConfiguration(tree, 'kernel-contracts', {
+        root: 'libs/kernel/contracts',
+        sourceRoot: 'libs/kernel/contracts/src',
+        projectType: 'library',
+        tags: ['scope:shared', 'type:contracts'],
+      });
+      writeJson(tree, 'libs/kernel/contracts/package.json', {
+        name: '@acme/kernel-contracts',
+      });
+
+      await compositionRootGenerator(tree, { project: APP });
+
+      expect(read()).toContain(
+        `import { EventBus } from '@acme/kernel-contracts';`,
+      );
+    });
+
+    it('prefers libs/shared/contracts over another shared contracts library', async () => {
+      // `libs/a/contracts` sorts first by root; the standard root still wins.
+      addProjectConfiguration(tree, 'a-contracts', {
+        root: 'libs/a/contracts',
+        sourceRoot: 'libs/a/contracts/src',
+        projectType: 'library',
+        tags: ['scope:shared', 'type:contracts'],
+      });
+      writeJson(tree, 'libs/a/contracts/package.json', {
+        name: '@acme/a-contracts',
+      });
+
+      await compositionRootGenerator(tree, { project: APP });
+
+      expect(read()).toContain(
+        `import { EventBus } from '${sharedContracts()}';`,
+      );
+      expect(read()).not.toContain('@acme/a-contracts');
+    });
+
+    it('takes the first by root among non-standard shared contracts libraries', async () => {
+      removeSharedContracts();
+      // Registered in reverse order, so the choice does not follow insertion.
+      for (const dir of ['libs/kernel/contracts', 'libs/base/contracts']) {
+        const name = dir.split('/')[1];
+        addProjectConfiguration(tree, `${name}-contracts`, {
+          root: dir,
+          sourceRoot: `${dir}/src`,
+          projectType: 'library',
+          tags: ['scope:shared', 'type:contracts'],
+        });
+        writeJson(tree, `${dir}/package.json`, {
+          name: `@acme/${name}-contracts`,
+        });
+      }
+
+      await compositionRootGenerator(tree, { project: APP });
+
+      expect(read()).toContain(
+        `import { EventBus } from '@acme/base-contracts';`,
+      );
+      expect(read()).not.toContain('@acme/kernel-contracts');
+    });
+
+    it('declares neither the kernel nor a contracts library in the app manifest without one', async () => {
+      removeSharedContracts();
+      tree.write('pnpm-lock.yaml', '');
+      addProjectConfiguration(tree, 'admin', {
+        root: 'apps/admin',
+        sourceRoot: 'apps/admin/src',
+        projectType: 'application',
+      });
+      writeJson(tree, 'apps/admin/package.json', { name: 'admin' });
+
+      await compositionRootGenerator(tree, { project: 'admin' });
+
+      const dependencies =
+        readJson(tree, 'apps/admin/package.json').dependencies ?? {};
+
+      expect(dependencies[CORE_PACKAGE]).toBeUndefined();
+      expect(dependencies['@proj/orders-core']).toBe('workspace:*');
+    });
+
+    describe('without the shared contracts library', () => {
+      beforeEach(async () => {
+        removeSharedContracts();
+        await compositionRootGenerator(tree, { project: APP });
+      });
+
+      it('warns that libs/shared/contracts is missing (CLAUDE §7.3)', () => {
+        expect(warn).toHaveBeenCalledWith(
+          expect.stringContaining('libs/shared/contracts'),
+        );
+      });
+
+      it('writes the bus commented out, so the root still compiles', () => {
+        const content = read();
+        const live = content
+          .split('\n')
+          .filter((line) => !line.trimStart().startsWith('//'))
+          .join('\n');
+
+        expect(content).toContain(
+          '// const bus = new DomainEventBus<AppEvent>(',
+        );
+        expect(content).toContain(`// ${BINDING}`);
+        expect(content).toContain('export type AppEvent = never;');
+        expect(live).not.toContain('DomainEventBus');
+        expect(live).not.toContain('EventBus.$');
+        expect(live).not.toContain('import { EventBus }');
+      });
+    });
+
+    describe('an existing root', () => {
+      it('is left byte-identical, with a hint to bind the bus when it has none', async () => {
+        const mine = 'export const initAppContainer = () => 1; // mine\n';
+        tree.write(ROOT_FILE, mine);
+
+        await compositionRootGenerator(tree, { project: APP });
+
+        expect(read()).toBe(mine);
+        expect(warn).toHaveBeenCalledWith(
+          expect.stringContaining('container.bind(EventBus.$)'),
+        );
+      });
+
+      it('gets no bus hint when it binds EventBus.$ already', async () => {
+        const mine =
+          'container.bind(EventBus.$).toConstantValue(bus); ordersCoreModule;\n';
+        tree.write(ROOT_FILE, mine);
+
+        await compositionRootGenerator(tree, { project: APP });
+
+        expect(read()).toBe(mine);
+        expect(warn).toHaveBeenCalledWith(
+          expect.stringContaining('already exists and was left untouched'),
+        );
+        expect(warn).not.toHaveBeenCalledWith(
+          expect.stringContaining('Bind the event bus by hand'),
+        );
+      });
     });
   });
 
@@ -213,6 +463,108 @@ describe('composition-root generator', () => {
       expect(readJson(tree, 'package.json').dependencies.inversify).toBe(
         '8.1.0',
       );
+    });
+  });
+
+  describe('the kernel in the manifests (TD-0022)', () => {
+    const ADMIN_MANIFEST = 'apps/admin/package.json';
+
+    /** An application with its own manifest (package-manager workspace). */
+    const addAdmin = (
+      manifest: Record<string, unknown> = { name: 'admin' },
+    ) => {
+      addProjectConfiguration(tree, 'admin', {
+        root: 'apps/admin',
+        sourceRoot: 'apps/admin/src',
+        projectType: 'application',
+      });
+      writeJson(tree, ADMIN_MANIFEST, manifest);
+    };
+
+    /** Removes the kernel from the workspace manifest. */
+    const removeWorkspaceKernel = (): void => {
+      updateJson(tree, 'package.json', (pkg) => {
+        delete pkg.dependencies?.[CORE_PACKAGE];
+        delete pkg.devDependencies?.[CORE_PACKAGE];
+        return pkg;
+      });
+    };
+
+    const adminDependencies = (): Record<string, string> =>
+      readJson(tree, ADMIN_MANIFEST).dependencies ?? {};
+
+    beforeEach(async () => {
+      await domain('orders');
+    });
+
+    it('keeps a pinned kernel in the workspace and the app manifest', async () => {
+      updateJson(tree, 'package.json', (pkg) => {
+        pkg.dependencies = { ...pkg.dependencies, [CORE_PACKAGE]: '0.5.1' };
+        return pkg;
+      });
+      addAdmin();
+
+      await compositionRootGenerator(tree, { project: 'admin' });
+
+      expect(adminDependencies()[CORE_PACKAGE]).toBe('0.5.1');
+      expect(readJson(tree, 'package.json').dependencies[CORE_PACKAGE]).toBe(
+        '0.5.1',
+      );
+    });
+
+    it('adds an absent kernel to the workspace', async () => {
+      removeWorkspaceKernel();
+      const expected = coreVersion(tree);
+
+      await compositionRootGenerator(tree, { project: APP });
+
+      expect(readJson(tree, 'package.json').dependencies[CORE_PACKAGE]).toBe(
+        expected,
+      );
+    });
+
+    it('adds no kernel and declares no contracts without a shared contracts library', async () => {
+      const contracts = sharedContracts();
+      removeSharedContracts();
+      removeWorkspaceKernel();
+      addAdmin();
+
+      await expect(
+        compositionRootGenerator(tree, { project: 'admin' }),
+      ).resolves.toBeDefined();
+
+      const root = readJson(tree, 'package.json');
+      expect(root.dependencies?.[CORE_PACKAGE]).toBeUndefined();
+      expect(root.devDependencies?.[CORE_PACKAGE]).toBeUndefined();
+      expect(adminDependencies()[CORE_PACKAGE]).toBeUndefined();
+      expect(adminDependencies()[contracts]).toBeUndefined();
+    });
+
+    it('declares both packages in the app manifest when the root already exists', async () => {
+      const mine = '// mine\n';
+      addAdmin();
+      tree.write('apps/admin/src/composition-root.ts', mine);
+
+      await compositionRootGenerator(tree, { project: 'admin' });
+
+      expect(tree.read('apps/admin/src/composition-root.ts', 'utf-8')).toBe(
+        mine,
+      );
+      expect(adminDependencies()[CORE_PACKAGE]).toBe(coreVersion(tree));
+      expect(adminDependencies()[sharedContracts()]).toBeDefined();
+    });
+
+    it('updates the app manifest idempotently on a second run', async () => {
+      tree.write('pnpm-lock.yaml', '');
+      addAdmin({ name: 'admin', dependencies: { lodash: '^4.17.21' } });
+
+      await compositionRootGenerator(tree, { project: 'admin' });
+      const first = readJson(tree, ADMIN_MANIFEST);
+      await compositionRootGenerator(tree, { project: 'admin' });
+
+      expect(readJson(tree, ADMIN_MANIFEST)).toEqual(first);
+      expect(first.dependencies.lodash).toBe('^4.17.21');
+      expect(first.dependencies[sharedContracts()]).toBe('workspace:*');
     });
   });
 

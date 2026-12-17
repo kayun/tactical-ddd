@@ -19,7 +19,7 @@ import {
   APP_DEP_CONSTRAINT,
   PLATFORM_DEP_CONSTRAINTS,
 } from '../init/module-boundaries';
-import { LibraryPlatform, LibraryType } from '../../types';
+import { LibraryPlatform, LibraryScope, LibraryType } from '../../types';
 import { classifyAppPlatform } from '../../utils/classify-app-platform';
 import {
   addMissingDepConstraints,
@@ -28,6 +28,11 @@ import {
 } from '../../utils/eslint-module-boundaries';
 import { info, warning } from '../../utils/logger';
 import { addProjectTags } from '../../utils/project-tags';
+import {
+  CORE_PACKAGE,
+  coreRuntimeDependencies,
+  coreVersion,
+} from '../../utils/core-runtime';
 import { declaredPackages } from '../../utils/declared-packages';
 import {
   INVERSIFY_PACKAGE,
@@ -69,6 +74,7 @@ export async function compositionRootGenerator(
   }
 
   const domains = discoverDomains(tree, projects);
+  const sharedContractsPackage = discoverSharedContracts(tree, projects);
   const target = joinPathFragments(
     app.sourceRoot ?? joinPathFragments(app.root, 'src'),
     'composition-root.ts',
@@ -88,32 +94,54 @@ export async function compositionRootGenerator(
     // would load that this one does not, so a new domain is not forgotten.
     const content = tree.read(target, 'utf-8') ?? '';
     const missing = modules.filter((module) => !content.includes(module));
+    // A root written before TD-0022 has no bus; it is not rewritten, so the
+    // record's three lines are named for the user to add.
+    const busHint = content.includes('EventBus.$')
+      ? ''
+      : ` Bind the event bus by hand: one DomainEventBus<AppEvent> with onError, container.bind(EventBus.$).toConstantValue(bus) before container.load (TD-0022).`;
 
     warning(
       missing.length > 0
-        ? `${target} already exists and was left untouched. It does not load: ${missing.join(', ')}. Add the missing modules (and their start hooks) by hand.`
-        : `${target} already exists and was left untouched.`,
+        ? `${target} already exists and was left untouched. It does not load: ${missing.join(', ')}. Add the missing modules (and their start hooks) by hand.${busHint}`
+        : `${target} already exists and was left untouched.${busHint}`,
     );
   } else {
+    if (sharedContractsPackage === undefined) {
+      // CLAUDE §7.3: the bus token lives in the shared contracts library. The
+      // bus lines are written commented out so the root still compiles.
+      warning(
+        `libs/shared/contracts (a project tagged ${LibraryScope.Shared}, ${LibraryType.Contracts}) was not found: the event bus in ${target} is commented out. Run the shared-kernel generator, then uncomment it (TD-0022).`,
+      );
+    }
+
     // Written next to the sources, whatever the project's `sourceRoot` is —
     // the same path the existence check above looks at.
     generateFiles(tree, resolve(__dirname, 'files/src'), dirname(target), {
       domains,
       modules,
       startHooks,
+      sharedContractsPackage: sharedContractsPackage ?? '',
     });
   }
 
   const tasks: GeneratorCallback[] = [];
 
-  // The workspace manifest is read once for both decisions below.
+  // The workspace manifest is read once for every decision below.
   const declared = declaredPackages(tree);
 
   // The root creates the one `Container`, so the workspace needs the package —
   // on the same terms as everywhere else: only when it manages no version yet.
-  const container = inversifyRuntimeDependencies(tree, declared);
-  if (Object.keys(container).length > 0) {
-    tasks.push(addDependenciesToPackageJson(tree, container, {}));
+  // The kernel is added the same way, only when it is absent so a pinned range
+  // is never bumped (TD-0017), and only when the bus is live: without a shared
+  // contracts library the root's kernel import is commented out (TD-0022).
+  const workspaceDependencies = {
+    ...inversifyRuntimeDependencies(tree, declared),
+    ...(sharedContractsPackage !== undefined
+      ? coreRuntimeDependencies(tree, declared)
+      : {}),
+  };
+  if (Object.keys(workspaceDependencies).length > 0) {
+    tasks.push(addDependenciesToPackageJson(tree, workspaceDependencies, {}));
   }
 
   // An application manifest (package-manager workspaces) lists what the root
@@ -126,6 +154,13 @@ export async function compositionRootGenerator(
     const dependencies: Record<string, string> = {
       [INVERSIFY_PACKAGE]: inversifyVersion(tree, declared),
     };
+    // The bus is live only with a shared contracts library; the root then
+    // imports `DomainEventBus` from the kernel and `EventBus` from the
+    // contracts (TD-0022), so both are declared as TD-0017 declares the others.
+    if (sharedContractsPackage !== undefined) {
+      dependencies[CORE_PACKAGE] = coreVersion(tree, declared);
+      dependencies[sharedContractsPackage] = range;
+    }
     for (const domain of domains) {
       for (const pkg of [domain.corePackage, domain.featuresPackage]) {
         if (pkg) {
@@ -256,10 +291,7 @@ export function discoverDomains(
     }
 
     const name = domainTag.slice('domain:'.length);
-    const barrel = joinPathFragments(
-      project.sourceRoot ?? joinPathFragments(project.root, 'src'),
-      'index.ts',
-    );
+    const barrel = barrelOf(project);
     const exportsModule = (tree.read(barrel, 'utf-8') ?? '').includes(
       `-${layer}.module`,
     );
@@ -275,8 +307,7 @@ export function discoverDomains(
       startHook: `start${variants.className}`,
       featuresModule: `${variants.propertyName}FeaturesModule`,
     };
-    const importPath =
-      packageName(tree, project) ?? aliases.get(barrel) ?? projectName;
+    const importPath = importPathOf(tree, projectName, project, aliases);
 
     if (layer === 'core') {
       entry.corePackage = importPath;
@@ -288,6 +319,64 @@ export function discoverDomains(
   }
 
   return [...byDomain.values()].sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/**
+ * The import path of the shared contracts library — the project tagged
+ * `scope:shared` and `type:contracts` (CLAUDE §7), which holds the
+ * `EventBus.$` token (TD-0022) — or `undefined` when the workspace has none.
+ * When several carry both tags, `libs/shared/contracts` wins, else the first
+ * by root, so the choice does not depend on the order projects are read in.
+ */
+export function discoverSharedContracts(
+  tree: Tree,
+  projects: Map<string, ProjectConfiguration>,
+): string | undefined {
+  const candidates = [...projects]
+    .filter(([, project]) => {
+      const tags = project.tags ?? [];
+      return (
+        tags.includes(LibraryScope.Shared) &&
+        tags.includes(LibraryType.Contracts)
+      );
+    })
+    .sort(([, a], [, b]) => a.root.localeCompare(b.root));
+  const chosen =
+    candidates.find(([, project]) => project.root === SHARED_CONTRACTS_ROOT) ??
+    candidates[0];
+
+  if (!chosen) {
+    return undefined;
+  }
+
+  const [projectName, project] = chosen;
+  return importPathOf(tree, projectName, project, pathAliases(tree));
+}
+
+/** Where the shared-kernel generator puts the shared contracts (CLAUDE §7). */
+const SHARED_CONTRACTS_ROOT = 'libs/shared/contracts';
+
+/** The barrel file of a library: `<sourceRoot>/index.ts`. */
+function barrelOf(project: ProjectConfiguration): string {
+  return joinPathFragments(
+    project.sourceRoot ?? joinPathFragments(project.root, 'src'),
+    'index.ts',
+  );
+}
+
+/**
+ * What the application imports a library by: its manifest name, else the root
+ * tsconfig alias of its barrel, else the project name.
+ */
+function importPathOf(
+  tree: Tree,
+  projectName: string,
+  project: ProjectConfiguration,
+  aliases: Map<string, string>,
+): string {
+  return (
+    packageName(tree, project) ?? aliases.get(barrelOf(project)) ?? projectName
+  );
 }
 
 /**

@@ -1,4 +1,12 @@
 import { Container } from 'inversify';
+<% if (sharedContractsPackage) { -%>
+import { DomainEventBus, type DomainEvent } from '@tactical-ddd/core';
+import { EventBus } from '<%= sharedContractsPackage %>';
+<% } else { -%>
+// libs/shared/contracts was not found: uncomment the event bus once it exists (TD-0022).
+// import { DomainEventBus, type DomainEvent } from '@tactical-ddd/core';
+// import { EventBus } from '<shared contracts>';
+<% } -%>
 <% domains.forEach(function (domain) { -%>
 <% if (domain.corePackage) { -%>
 import { <%= domain.coreModule %>, <%= domain.startHook %> } from '<%= domain.corePackage %>';
@@ -7,6 +15,12 @@ import { <%= domain.coreModule %>, <%= domain.startHook %> } from '<%= domain.co
 import { <%= domain.featuresModule %> } from '<%= domain.featuresPackage %>';
 <% } -%>
 <% }) -%>
+
+/**
+ * Every fact delivered in this application (TD-0022). Each publisher's fact
+ * union is added here in the change that adds its first `bus.on(`.
+ */
+export type AppEvent = never;
 
 export type AppContainer = {
   container: Container;
@@ -22,8 +36,28 @@ export type AppContainer = {
 export const initAppContainer = (): AppContainer => {
   const container = new Container();
 
-  // 1. Shared infrastructure adapters and the config ports the domains declare
-  //    in their contracts, each in singleton scope:
+  // 1. Shared infrastructure, bound before any module loads. First the
+  //    application's one event bus (TD-0022):
+<% if (sharedContractsPackage) { -%>
+  const bus = new DomainEventBus<AppEvent>({
+    onError: (error: unknown, event: DomainEvent) => {
+      // Switch to the application's logger once it has one (TD-0022).
+      console.error({ eventType: event.type, error });
+    },
+  });
+  container.bind(EventBus.$).toConstantValue(bus);
+<% } else { -%>
+  // const bus = new DomainEventBus<AppEvent>({
+  //   onError: (error: unknown, event: DomainEvent) => {
+  //     // Switch to the application's logger once it has one (TD-0022).
+  //     console.error({ eventType: event.type, error });
+  //   },
+  // });
+  // container.bind(EventBus.$).toConstantValue(bus);
+<% } -%>
+
+  //    Then the infrastructure adapters and the config ports the domains
+  //    declare in their contracts, each in singleton scope:
   //    container.bind(HttpClient.$).to(FetchHttpClient).inSingletonScope();
   //    container.bind(<Domain>ConfigPort.$).toConstantValue(config);
 
