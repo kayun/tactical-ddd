@@ -33,9 +33,15 @@ export interface EventBus<TEvent extends DomainEvent = DomainEvent> {
    * payload needs no casting.
    *
    * Returns the way to stop listening; calling it twice is safe.
+   *
+   * `TType` is bounded by `string` and the parameter by `TEvent['type']`, rather
+   * than `TType extends TEvent['type']`: a bus over a union of facts must still
+   * be assignable to the plain `EventBus` a composition root binds on its token.
+   * Callers see no difference — an unknown type is still rejected and the
+   * handler is still narrowed.
    */
-  on<TType extends TEvent['type']>(
-    type: TType,
+  on<TType extends string>(
+    type: TType & TEvent['type'],
     handler: EventHandler<Extract<TEvent, { type: TType }>>,
   ): Unsubscribe;
 }
@@ -111,8 +117,8 @@ export class DomainEventBus<
     events.forEach((event) => this.transport.send(event));
   }
 
-  on<TType extends TEvent['type']>(
-    type: TType,
+  on<TType extends string>(
+    type: TType & TEvent['type'],
     handler: EventHandler<Extract<TEvent, { type: TType }>>,
   ): Unsubscribe {
     const forType = this.handlers.get(type) ?? new Set<EventHandler<TEvent>>();

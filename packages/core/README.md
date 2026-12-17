@@ -517,8 +517,8 @@ Domains that must not know about each other still have to react to each other. A
 export interface EventBus<TEvent extends DomainEvent = DomainEvent> {
   publish(event: TEvent): void;
   publishAll(events: readonly TEvent[]): void;
-  on<TType extends TEvent['type']>(
-    type: TType,
+  on<TType extends string>(
+    type: TType & TEvent['type'],
     handler: EventHandler<Extract<TEvent, { type: TType }>>,
   ): Unsubscribe;
 }

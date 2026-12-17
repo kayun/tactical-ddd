@@ -1,6 +1,6 @@
 # TD-0014 — The bus carries facts, and never fails loudly
 
-- **Status:** accepted
+- **Status:** accepted; amended 2026-12-17 (the port's `on` bounds its type parameter by `string`, so a bus over a union is assignable to the plain `EventBus`; where the bus is bound, see TD-0022)
 - **Date:** 2026-08-12
 - **Scope:** the event bus in `@tactical-ddd/core`, and every publisher or subscriber in a workspace
 
@@ -42,8 +42,8 @@ guarantees stated as part of the contract.
 export interface EventBus<TEvent extends DomainEvent = DomainEvent> {
   publish(event: TEvent): void;
   publishAll(events: readonly TEvent[]): void;
-  on<TType extends TEvent['type']>(
-    type: TType,
+  on<TType extends string>(
+    type: TType & TEvent['type'],
     handler: EventHandler<Extract<TEvent, { type: TType }>>,
   ): Unsubscribe;
 }
@@ -86,6 +86,13 @@ process boundary is crossed, carries only data that survives serialisation.
 `reflect-metadata`, no metadata written onto prototypes: those need a polyfill in
 React Native, break tree-shaking, hide registration from the reader, and tie a
 class to one channel forever.
+
+**Amended 2026-12-17.** `on` takes `TType extends string` and a `type` of
+`TType & TEvent['type']`, rather than `TType extends TEvent['type']`. Callers
+see the same checks — an unknown type is rejected and the handler is narrowed —
+but an `EventBus<AppEvent>` is now assignable to the plain `EventBus`, so the
+composition root binds its bus on the shared token without a cast. Where the
+token lives and who binds the one instance is [TD-0022](./TD-0022-one-event-bus-per-composition-root.md).
 
 ## Rejected alternatives
 

@@ -1,5 +1,5 @@
 import type { DomainEvent } from './aggregate-root.js';
-import { DomainEventBus } from './event-bus.js';
+import { DomainEventBus, type EventBus } from './event-bus.js';
 
 type BeneficiaryAdded = DomainEvent<'BeneficiaryAdded', { id: string }>;
 type BeneficiaryRemoved = DomainEvent<'BeneficiaryRemoved', { id: string }>;
@@ -48,6 +48,29 @@ describe('DomainEventBus', () => {
     bus.publish(removed('7'));
 
     expect(ids).toEqual(['7']);
+  });
+
+  it('is assignable to the plain EventBus a composition root binds', () => {
+    // A root types its bus by the union of the facts it carries and binds it on
+    // a token typed `EventBus` — with no cast, even while the union is `never`.
+    const plain: EventBus = bus;
+    const idle: EventBus = new DomainEventBus<never>();
+    const seen: string[] = [];
+
+    plain.on('BeneficiaryAdded', () => void seen.push('added'));
+    bus.publish(added('1'));
+
+    expect(seen).toEqual(['added']);
+    expect(idle).toBeInstanceOf(DomainEventBus);
+  });
+
+  it('rejects a type outside the union and a wrong payload', () => {
+    // @ts-expect-error not a fact this bus carries
+    bus.on('BeneficiaryRenamed', () => undefined);
+    // @ts-expect-error the handler is narrowed to BeneficiaryAdded
+    bus.on('BeneficiaryAdded', (event: BeneficiaryRemoved) => void event);
+    // @ts-expect-error not a fact this bus carries
+    expect(() => bus.publish({ type: 'BeneficiaryRenamed' })).not.toThrow();
   });
 
   it('publishes a batch in order', () => {
