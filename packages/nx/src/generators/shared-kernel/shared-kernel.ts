@@ -2,6 +2,7 @@ import {
   addDependenciesToPackageJson,
   formatFiles,
   generateFiles,
+  names,
   OverwriteStrategy,
   runTasksInSerial,
   type GeneratorCallback,
@@ -11,13 +12,29 @@ import { libraryGenerator } from '@nx/js';
 import { resolve } from 'path';
 
 import type { SharedKernelGeneratorSchema } from './schema';
-import { LibraryScope, LibraryType, ModuleFormat } from '../../types';
+import {
+  LibraryScope,
+  LibraryType,
+  libraryPlatformFromOption,
+  ModuleFormat,
+  type PlatformOption,
+} from '../../types';
 import { resolveLibraryModuleFormat } from '../../utils/resolve-module-format';
 import { libraryExists } from '../../utils/library-exist';
-import { info } from '../../utils/logger';
+import { info, warning } from '../../utils/logger';
 import { declareDependencies } from '../../utils/declare-dependencies';
-import { applyExportsAwareResolution } from '../../utils/decorator-compiler-options';
+import {
+  applyDecoratorCompilerOptions,
+  applyExportsAwareResolution,
+} from '../../utils/decorator-compiler-options';
 import { applyJestConfigNodeTypes } from '../../utils/jest-config-types';
+import { applyContainerJestTransform } from '../../utils/jest-container-transform';
+import {
+  addMissingDepConstraints,
+  applyNodeBuiltinsBlock,
+} from '../../utils/eslint-module-boundaries';
+import { addDomLibToTsConfig } from '../../utils/dom-lib';
+import { PLATFORM_DEP_CONSTRAINTS } from '../init/module-boundaries';
 import {
   INVERSIFY_PACKAGE,
   inversifyRuntimeDependencies,
@@ -159,6 +176,39 @@ export async function sharedKernelGenerator(
     info(`Infrastructure library already exists at ${infrastructureRoot}`);
   }
 
+  // TD-0020: the platform variants of `infrastructure` (every platform) and
+  // `ui` (web and native). The base `infrastructure` library and its barrel are
+  // never touched here — it re-exports no variant.
+  let wrotePlatformProject = false;
+
+  for (const platform of normalizePlatforms(options.platforms)) {
+    if (
+      await generateInfrastructurePlatform(
+        tree,
+        options,
+        contractsRoot,
+        platform,
+        tasks,
+      )
+    ) {
+      wrotePlatformProject = true;
+    }
+
+    if (
+      platform !== 'node' &&
+      (await generateUiPlatform(tree, options, platform, tasks))
+    ) {
+      wrotePlatformProject = true;
+    }
+  }
+
+  // TD-0021: a run that wrote a `platform:*` project makes sure the three
+  // platform constraints exist — added only when their source tag is missing,
+  // so a workspace's own extension of an entry survives.
+  if (wrotePlatformProject) {
+    addMissingDepConstraints(tree, PLATFORM_DEP_CONSTRAINTS);
+  }
+
   // The workspace needs the container the tokens are typed for — on the same
   // terms as the domain generator: only when it manages no version yet, so a
   // pinned range is never bumped.
@@ -170,6 +220,177 @@ export async function sharedKernelGenerator(
   await formatFiles(tree);
 
   return runTasksInSerial(...tasks);
+}
+
+/** The requested platforms, unique and in the order given (TD-0020). */
+function normalizePlatforms(
+  platforms: PlatformOption[] | undefined,
+): PlatformOption[] {
+  return [...new Set(platforms ?? [])];
+}
+
+/** `<prefix>/shared-<base>`, or `shared-<base>` without a prefix. */
+function sharedLibraryName(
+  options: SharedKernelGeneratorSchema,
+  base: string,
+): string {
+  return options.prefix ? `${options.prefix}/shared-${base}` : `shared-${base}`;
+}
+
+/**
+ * Writes `<directory>/infrastructure-<platform>` (TD-0020): one business-agnostic
+ * `ContainerModule` and a barrel that exports it. Returns whether the library
+ * was created by this call; an existing one is left alone.
+ */
+async function generateInfrastructurePlatform(
+  tree: Tree,
+  options: SharedKernelGeneratorSchema,
+  contractsRoot: string,
+  platform: PlatformOption,
+  tasks: GeneratorCallback[],
+): Promise<boolean> {
+  const root = `${options.directory}/infrastructure-${platform}`;
+  const base = `infrastructure-${platform}`;
+
+  if (libraryExists(tree, root)) {
+    info(`Infrastructure library for ${platform} already exists at ${root}`);
+    return false;
+  }
+
+  info(`Creating infrastructure library for ${platform} at ${root}...`);
+
+  tasks.push(
+    await libraryGenerator(tree, {
+      name: sharedLibraryName(options, base),
+      directory: root,
+      addPlugin: true,
+      unitTestRunner: options.unitTestRunner,
+      // As for utils: `node`, or Vitest falls back to `jsdom`.
+      testEnvironment: 'node',
+      bundler: options.bundler,
+      linter: options.linter,
+      tags: `${LibraryScope.Shared},${LibraryType.Infrastructure},${libraryPlatformFromOption(platform)}`,
+    }),
+  );
+  applyJestConfigNodeTypes(tree, root);
+
+  const type = resolveLibraryModuleFormat(tree, root);
+
+  tree.delete(`${root}/src/lib/shared-${base}.ts`);
+  tree.delete(`${root}/src/lib/shared-${base}.spec.ts`);
+  generateFiles(
+    tree,
+    resolve(__dirname, 'files/infrastructure-platform'),
+    root,
+    {
+      platform,
+      platformClassName: names(platform).className,
+      contractsPackage: sharedLibraryName(options, 'contracts'),
+      prefix: options.prefix ?? '',
+      esm: type === ModuleFormat.EsModule,
+    },
+    { overwriteStrategy: OverwriteStrategy.Overwrite },
+  );
+
+  // The module imports the container and nothing else, so that is the one
+  // dependency `@nx/dependency-checks` expects declared (TD-0017).
+  declareDependencies(tree, root, {
+    [INVERSIFY_PACKAGE]: inversifyVersion(tree),
+  });
+  applyDecoratorCompilerOptions(tree, root);
+  const installTransform = applyContainerJestTransform(tree, root);
+  if (installTransform) {
+    tasks.push(installTransform);
+  }
+
+  applyPlatformLintRules(tree, options, root, platform);
+
+  if (!libraryExists(tree, contractsRoot)) {
+    warning(
+      `No contracts library at ${contractsRoot}: the ports ${sharedLibraryName(options, base)} implements are declared there (TD-0005, TD-0020).`,
+    );
+  }
+
+  return true;
+}
+
+/**
+ * Writes `<directory>/ui-<platform>` for `web` or `native` (TD-0020): a design
+ * system with an empty barrel, on `@nx/js` with no framework plugin; the web
+ * one compiles against the DOM lib. Returns whether the library was created by
+ * this call; an existing one is left alone.
+ */
+async function generateUiPlatform(
+  tree: Tree,
+  options: SharedKernelGeneratorSchema,
+  platform: Exclude<PlatformOption, 'node'>,
+  tasks: GeneratorCallback[],
+): Promise<boolean> {
+  const root = `${options.directory}/ui-${platform}`;
+  const base = `ui-${platform}`;
+
+  if (libraryExists(tree, root)) {
+    info(`UI library for ${platform} already exists at ${root}`);
+    return false;
+  }
+
+  info(`Creating UI library for ${platform} at ${root}...`);
+
+  tasks.push(
+    await libraryGenerator(tree, {
+      name: sharedLibraryName(options, base),
+      directory: root,
+      addPlugin: true,
+      unitTestRunner: options.unitTestRunner,
+      // A web design system reads the DOM in its specs; a native one does not.
+      testEnvironment: platform === 'web' ? 'jsdom' : 'node',
+      bundler: options.bundler,
+      linter: options.linter,
+      tags: `${LibraryScope.Shared},${LibraryType.Ui},${libraryPlatformFromOption(platform)}`,
+    }),
+  );
+  applyJestConfigNodeTypes(tree, root);
+
+  tree.delete(`${root}/src/lib/shared-${base}.ts`);
+  tree.delete(`${root}/src/lib/shared-${base}.spec.ts`);
+  tree.write(`${root}/src/index.ts`, '');
+  generateFiles(
+    tree,
+    resolve(__dirname, 'files/ui-platform'),
+    root,
+    { platform, prefix: options.prefix ?? '' },
+    { overwriteStrategy: OverwriteStrategy.Overwrite },
+  );
+
+  if (platform === 'web') {
+    addDomLibToTsConfig(tree, root);
+  }
+
+  applyPlatformLintRules(tree, options, root, platform);
+
+  return true;
+}
+
+/**
+ * Writes the TD-0021 `node:*` block into the ESLint config of a freshly created
+ * `platform:web` or `platform:native` library; warns when an ESLint run left
+ * the library without a config the block could go into.
+ */
+function applyPlatformLintRules(
+  tree: Tree,
+  options: SharedKernelGeneratorSchema,
+  root: string,
+  platform: PlatformOption,
+): void {
+  if (
+    platform !== 'node' &&
+    !applyNodeBuiltinsBlock(tree, root) &&
+    options.linter === 'eslint'
+  ) {
+    warning(
+      `No ESLint config found in ${root}: the TD-0021 block rejecting node:* imports was not added. Add it by hand.`,
+    );
+  }
 }
 
 export default sharedKernelGenerator;

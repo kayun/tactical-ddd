@@ -8,11 +8,14 @@ import {
   writeJson,
 } from '@nx/devkit';
 
+import { lintConfigHasOverride } from '@nx/eslint/internal';
 import { ensureTypescript } from '@nx/js/internal';
 
 import { sharedKernelGenerator } from './shared-kernel';
 import { SharedKernelGeneratorSchema } from './schema';
-import { LibraryScope, LibraryType } from '../../types';
+import { LibraryPlatform, LibraryScope, LibraryType } from '../../types';
+import { PLATFORM_DEP_CONSTRAINTS } from '../init/module-boundaries';
+import type { DepConstraint } from '../../utils/eslint-module-boundaries';
 
 // Prettier v3 ships as ESM behind a CJS shim whose top-level `import()` throws
 // under jest's VM ("dynamic import callback was invoked without
@@ -648,6 +651,399 @@ describe('shared-kernel generator', () => {
         'libs/shared/contracts',
       );
       expect(tree.exists('libs/shared/contracts/src/index.ts')).toBe(true);
+    });
+  });
+  describe('platforms option (TD-0020, TD-0021)', () => {
+    const ESLINT_CONFIG = 'eslint.config.mjs';
+
+    const tagsOf = (project: string): string[] =>
+      readProjectConfiguration(tree, project).tags ?? [];
+
+    const rootDepConstraints = (): DepConstraint[] => {
+      const found: DepConstraint[] = [];
+      lintConfigHasOverride(tree, '', (override) => {
+        const rule = override.rules?.['@nx/enforce-module-boundaries'];
+        if (Array.isArray(rule)) {
+          const options: unknown = rule[1];
+          if (
+            typeof options === 'object' &&
+            options !== null &&
+            'depConstraints' in options &&
+            Array.isArray(options.depConstraints)
+          ) {
+            found.push(...(options.depConstraints as DepConstraint[]));
+          }
+        }
+        return false;
+      });
+      return found;
+    };
+
+    const platformConstraints = (): DepConstraint[] =>
+      rootDepConstraints().filter((entry) =>
+        entry.sourceTag.startsWith('platform:'),
+      );
+
+    const hasNodeBuiltinsBlock = (root: string): boolean =>
+      lintConfigHasOverride(tree, root, (override) => {
+        const rule = override.rules?.['no-restricted-imports'];
+        return (
+          Array.isArray(rule) &&
+          JSON.stringify(rule[1] ?? null).includes('"group":["node:*"]')
+        );
+      });
+
+    /** Every file in the tree, path to content. */
+    const snapshot = (): Map<string, string> =>
+      new Map(
+        tree
+          .listChanges()
+          .filter((change) => change.type !== 'DELETE')
+          .map((change) => [
+            change.path,
+            tree.read(change.path, 'utf-8') ?? '',
+          ]),
+      );
+
+    describe('infrastructure-<platform>', () => {
+      beforeEach(async () => {
+        await sharedKernelGenerator(tree, {
+          ...baseOptions,
+          platforms: ['node'],
+        });
+      });
+
+      it('creates libs/shared/infrastructure-node with exactly the three tags', () => {
+        const config = readProjectConfiguration(
+          tree,
+          'shared-infrastructure-node',
+        );
+
+        expect(config.root).toBe('libs/shared/infrastructure-node');
+        expect([...(config.tags ?? [])].sort()).toEqual(
+          [
+            LibraryScope.Shared,
+            LibraryType.Infrastructure,
+            LibraryPlatform.Node,
+          ].sort(),
+        );
+      });
+
+      it('writes one ContainerModule and a barrel exporting only it', () => {
+        const root = 'libs/shared/infrastructure-node';
+
+        expect(tree.children(`${root}/src/lib`)).toEqual([
+          'shared-infrastructure-node.module.ts',
+        ]);
+        expect(tree.read(`${root}/src/index.ts`, 'utf-8')).toBe(
+          "export * from './lib/shared-infrastructure-node.module';\n",
+        );
+
+        const module =
+          tree.read(
+            `${root}/src/lib/shared-infrastructure-node.module.ts`,
+            'utf-8',
+          ) ?? '';
+        expect(module).toContain(
+          "import { ContainerModule } from 'inversify';",
+        );
+        expect(module.match(/^export /gm)).toHaveLength(1);
+        expect(module).toContain(
+          'export const sharedNodeInfrastructureModule = new ContainerModule(',
+        );
+      });
+
+      it('uses no layer name of a domain in a file name or an export', () => {
+        const root = 'libs/shared/infrastructure-node';
+        const names = [
+          ...tree.children(`${root}/src/lib`),
+          tree.read(`${root}/src/index.ts`, 'utf-8') ?? '',
+        ].join('\n');
+
+        expect(names).not.toMatch(/contracts|core|features/);
+      });
+
+      it('writes no ui library for node', () => {
+        expect(tree.exists('libs/shared/ui-node')).toBe(false);
+        expect(getProjects(tree).has('shared-ui-node')).toBe(false);
+      });
+
+      it('writes no node:* block into the node config', () => {
+        expect(hasNodeBuiltinsBlock('libs/shared/infrastructure-node')).toBe(
+          false,
+        );
+      });
+
+      it('adds the three platform constraints to the root config', () => {
+        for (const entry of PLATFORM_DEP_CONSTRAINTS) {
+          expect(rootDepConstraints()).toContainEqual(entry);
+        }
+      });
+    });
+
+    it('declares the container in the manifest of a platform infrastructure library', async () => {
+      await sharedKernelGenerator(tree, {
+        ...baseOptions,
+        bundler: 'tsc',
+        platforms: ['node'],
+      });
+
+      expect(
+        readJson(tree, 'libs/shared/infrastructure-node/package.json')
+          .dependencies?.inversify,
+      ).toBe('^8.0.0');
+    });
+
+    it('leaves the base infrastructure barrel as a run without platforms writes it', async () => {
+      const plain = createTreeWithEmptyWorkspace();
+      await sharedKernelGenerator(plain, baseOptions);
+
+      await sharedKernelGenerator(tree, {
+        ...baseOptions,
+        platforms: ['node', 'web', 'native'],
+      });
+
+      expect(
+        tree.read('libs/shared/infrastructure/src/index.ts', 'utf-8'),
+      ).toBe(plain.read('libs/shared/infrastructure/src/index.ts', 'utf-8'));
+    });
+
+    it.each([[[]], [['node', 'web', 'native']]] as const)(
+      'tags none of the three base libraries with a platform (platforms: %j)',
+      async (platforms) => {
+        await sharedKernelGenerator(tree, {
+          ...baseOptions,
+          platforms: [...platforms],
+        });
+
+        for (const { project } of LAYERS) {
+          expect(
+            tagsOf(project).filter((tag) => tag.startsWith('platform:')),
+          ).toEqual([]);
+        }
+      },
+    );
+
+    describe('web and native', () => {
+      beforeEach(async () => {
+        await sharedKernelGenerator(tree, {
+          ...baseOptions,
+          platforms: ['web', 'native'],
+        });
+      });
+
+      it.each([
+        ['web', LibraryPlatform.Web],
+        ['native', LibraryPlatform.Native],
+      ] as const)(
+        'creates infrastructure-%s and ui-%s with their tags',
+        (platform, tag) => {
+          expect(
+            readProjectConfiguration(tree, `shared-infrastructure-${platform}`)
+              .root,
+          ).toBe(`libs/shared/infrastructure-${platform}`);
+          expect(
+            [...tagsOf(`shared-infrastructure-${platform}`)].sort(),
+          ).toEqual(
+            [LibraryScope.Shared, LibraryType.Infrastructure, tag].sort(),
+          );
+
+          expect(
+            readProjectConfiguration(tree, `shared-ui-${platform}`).root,
+          ).toBe(`libs/shared/ui-${platform}`);
+          expect([...tagsOf(`shared-ui-${platform}`)].sort()).toEqual(
+            [LibraryScope.Shared, LibraryType.Ui, tag].sort(),
+          );
+        },
+      );
+
+      it.each(['web', 'native'])(
+        'leaves the ui-%s barrel empty',
+        (platform) => {
+          expect(
+            tree.read(`libs/shared/ui-${platform}/src/index.ts`, 'utf-8'),
+          ).toBe('');
+          expect(
+            tree.exists(
+              `libs/shared/ui-${platform}/src/lib/shared-ui-${platform}.ts`,
+            ),
+          ).toBe(false);
+        },
+      );
+
+      it('compiles ui-web against the DOM lib, and ui-native without it', () => {
+        expect(
+          readJson(tree, 'libs/shared/ui-web/tsconfig.lib.json').compilerOptions
+            .lib,
+        ).toContain('DOM');
+        expect(
+          readJson(tree, 'libs/shared/ui-native/tsconfig.lib.json')
+            .compilerOptions.lib ?? [],
+        ).not.toContain('DOM');
+      });
+
+      it('exports the platform-named module from each infrastructure barrel', () => {
+        expect(
+          tree.read(
+            'libs/shared/infrastructure-web/src/lib/shared-infrastructure-web.module.ts',
+            'utf-8',
+          ),
+        ).toContain('export const sharedWebInfrastructureModule');
+        expect(
+          tree.read(
+            'libs/shared/infrastructure-native/src/lib/shared-infrastructure-native.module.ts',
+            'utf-8',
+          ),
+        ).toContain('export const sharedNativeInfrastructureModule');
+      });
+
+      it.each([
+        'libs/shared/infrastructure-web',
+        'libs/shared/ui-web',
+        'libs/shared/infrastructure-native',
+        'libs/shared/ui-native',
+      ])('writes the node:* block into %s', (root) => {
+        expect(hasNodeBuiltinsBlock(root)).toBe(true);
+      });
+
+      it.each(LAYERS)('writes no node:* block into $root', ({ root }) => {
+        expect(hasNodeBuiltinsBlock(root)).toBe(false);
+      });
+    });
+
+    it('adds no platform constraint on a run without platforms', async () => {
+      await sharedKernelGenerator(tree, baseOptions);
+
+      expect(platformConstraints()).toEqual([]);
+    });
+
+    it('keeps a workspace platform:web entry as written and adds the missing ones', async () => {
+      await sharedKernelGenerator(tree, baseOptions);
+      const workspaceWeb = {
+        sourceTag: 'platform:web',
+        notDependOnLibsWithTags: ['platform:node'],
+        bannedExternalImports: ['react-native'],
+      };
+      tree.write(
+        ESLINT_CONFIG,
+        `export default [
+  {
+    files: ['**/*.ts', '**/*.js'],
+    rules: {
+      '@nx/enforce-module-boundaries': [
+        'error',
+        { depConstraints: [${JSON.stringify(workspaceWeb)}] },
+      ],
+    },
+  },
+];
+`,
+      );
+
+      await sharedKernelGenerator(tree, {
+        ...baseOptions,
+        platforms: ['web'],
+      });
+
+      const constraints = rootDepConstraints();
+      expect(
+        constraints.filter((entry) => entry.sourceTag === 'platform:web'),
+      ).toEqual([workspaceWeb]);
+      for (const entry of PLATFORM_DEP_CONSTRAINTS.filter(
+        (constraint) => constraint.sourceTag !== 'platform:web',
+      )) {
+        expect(constraints).toContainEqual(entry);
+      }
+    });
+
+    it('creates one library for a platform named twice', async () => {
+      await sharedKernelGenerator(tree, {
+        ...baseOptions,
+        platforms: ['web', 'web'],
+      });
+
+      expect(
+        [...getProjects(tree).keys()].filter((name) => name.endsWith('-web')),
+      ).toEqual(
+        expect.arrayContaining(['shared-infrastructure-web', 'shared-ui-web']),
+      );
+      expect(getProjects(tree).size).toBe(LAYERS.length + 2);
+    });
+
+    it('adds only the new platform on a second run and leaves every earlier file as it was', async () => {
+      await sharedKernelGenerator(tree, {
+        ...baseOptions,
+        platforms: ['node'],
+      });
+      const before = snapshot();
+      const projectsBefore = new Set(getProjects(tree).keys());
+
+      await sharedKernelGenerator(tree, {
+        ...baseOptions,
+        platforms: ['node', 'web'],
+      });
+
+      const added = [...getProjects(tree).keys()].filter(
+        (name) => !projectsBefore.has(name),
+      );
+      expect(added.sort()).toEqual(
+        ['shared-infrastructure-web', 'shared-ui-web'].sort(),
+      );
+
+      const after = snapshot();
+      for (const [path, content] of before) {
+        if (path.startsWith('libs/shared/') || path === ESLINT_CONFIG) {
+          expect({ path, content: after.get(path) }).toEqual({ path, content });
+        }
+      }
+    });
+
+    it('changes nothing on an identical second run', async () => {
+      const options: SharedKernelGeneratorSchema = {
+        ...baseOptions,
+        platforms: ['node', 'web'],
+      };
+      await sharedKernelGenerator(tree, options);
+      const before = snapshot();
+
+      await sharedKernelGenerator(tree, options);
+
+      expect(snapshot()).toEqual(before);
+    });
+
+    describe('with the linter set to none', () => {
+      let warn: jest.SpyInstance;
+
+      beforeEach(() => {
+        warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+      });
+
+      afterEach(() => {
+        warn.mockRestore();
+      });
+
+      it('creates the tagged platform libraries without any ESLint config or warning', async () => {
+        await sharedKernelGenerator(tree, {
+          ...baseOptions,
+          linter: 'none',
+          platforms: ['web'],
+        });
+
+        for (const project of ['shared-infrastructure-web', 'shared-ui-web']) {
+          expect(tagsOf(project)).toEqual(
+            expect.arrayContaining([LibraryPlatform.Web]),
+          );
+          expect(layerHasConfig(project, ESLINT_CONFIG_FILES)).toBe(false);
+        }
+        expect(tree.exists(ESLINT_CONFIG)).toBe(false);
+
+        const messages = warn.mock.calls.map((call) => String(call[0]));
+        expect(
+          messages.filter((message) =>
+            message.includes('No ESLint config found in'),
+          ),
+        ).toEqual([]);
+      });
     });
   });
 });

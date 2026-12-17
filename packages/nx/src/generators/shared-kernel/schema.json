@@ -32,6 +32,35 @@
       "enum": ["none", "swc", "tsc", "rollup", "vite", "esbuild"],
       "default": "none",
       "description": "Which bundler to use?"
+    },
+    "platforms": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": ["node", "web", "native"]
+      },
+      "uniqueItems": true,
+      "default": [],
+      "description": "Run-time platforms that get a shared infrastructure library (libs/shared/infrastructure-<platform>) and, for web and native, a shared design system (libs/shared/ui-<platform>), tagged platform:<platform> (TD-0020, TD-0021). A second run with another platform adds only that platform's libraries.",
+      "x-prompt": {
+        "message": "Which run-time platforms need shared infrastructure (and a shared ui for web/native)? Select none for a platform-agnostic kernel.",
+        "type": "list",
+        "multiselect": true,
+        "items": [
+          {
+            "value": "node",
+            "label": "node — Node.js adapters (shared/infrastructure-node)"
+          },
+          {
+            "value": "web",
+            "label": "web — browser adapters and design system (shared/infrastructure-web, shared/ui-web)"
+          },
+          {
+            "value": "native",
+            "label": "native — React Native adapters and design system (shared/infrastructure-native, shared/ui-native)"
+          }
+        ]
+      }
     }
   },
   "required": ["directory", "linter", "unitTestRunner", "prefix"]
