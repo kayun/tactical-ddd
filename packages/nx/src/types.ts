@@ -12,6 +12,22 @@ export enum LibraryType {
   Utils = 'type:utils',
   Testing = 'type:testing',
   Infrastructure = 'type:infrastructure',
+  /**
+   * An application that owns a composition root (TD-0018), which binds the
+   * `type:core` and `type:infrastructure` libraries. Never put on a library.
+   */
+  App = 'type:app',
+}
+
+/**
+ * The run-time platform a project is bound to (TD-0020, TD-0021). A project
+ * carries at most one of these tags; platform-agnostic projects (`contracts`,
+ * `core`, `shared/*`) carry none.
+ */
+export enum LibraryPlatform {
+  Node = 'platform:node',
+  Web = 'platform:web',
+  Native = 'platform:native',
 }
 
 /**
