@@ -1,6 +1,6 @@
 # TD-0019 — Libraries are organised by bounded context; an application owns only its wiring
 
-- **Status:** accepted
+- **Status:** accepted; amended 2026-12-18 (no router-specific export; generators write only the context map's empty template)
 - **Date:** 2026-12-17
 - **Scope:** the folders directly under `libs/`, the `--directory` given to the `domain` generator, what lives in `apps/<app>/src` instead of a library, how a `features` library exposes its screens to the application's navigation, and the workspace's `docs/context-map.md`, which the `domain` and `agents-context-sync` generators create and extend
 
@@ -84,32 +84,18 @@ live in it. They are not moved into a library to be "reusable": a second
 application has its own navigation, configuration and resources.
 
 **A `features` library describes its own screens and leaves the transitions it
-does not own to the application.** It exports the param list of its own
-screens, `<Name>NavigationParamList`, from its barrel, and its screens receive
-transitions to screens of other contexts as callbacks or props:
-
-```ts
-// libs/auth/features/src/lib/auth-navigation.ts
-export type AuthNavigationParamList = {
-  SignIn: undefined;
-  VerifyCode: { email: string };
-};
-
-// libs/auth/features/src/lib/sign-in-screen.tsx
-export type SignInScreenProps = { onSignedIn: () => void };
-
-// apps/<app>/src/navigation/root-navigation.ts
-export type RootNavigationParamList = AuthNavigationParamList &
-  OrdersNavigationParamList;
-```
-
-The application composes the root list and decides where `onSignedIn` leads.
-Under a router that does not type its screens with a param list the rule is
-the same: the library exports what describes its own screens, the application
-composes them. A library never imports from `apps/` — Nx's
-`@nx/enforce-module-boundaries` already reports that as `noImportsOfApps` —
-and the root list never moves to `libs/shared`, where screen names of several
-contexts would be business language (TD-0005).
+does not own to the application.** Its screens receive transitions to screens
+of other contexts as callbacks or props (`onSignedIn`, `on<Event>`); whatever
+the router needs to know about the library's own screens — a typed route list,
+a route table — is exported from its barrel, in the shape that router uses,
+and the application composes the root from those exports and decides where
+each callback leads. This record names no router and prescribes no export: a
+generator writes none _(amended 2026-12-18; the earlier
+`<Name>NavigationParamList` was one router's convention)_. A library never
+imports from `apps/` — Nx's `@nx/enforce-module-boundaries` already reports
+that as `noImportsOfApps` — and the root route list never moves to
+`libs/shared`, where screen names of several contexts would be business
+language (TD-0005).
 
 **A library imported by exactly one application that is neither a layer of a
 context nor part of the shared kernel is application code.** It moves into
@@ -122,18 +108,12 @@ or the application's own code.
 **The workspace keeps a living context map, `docs/context-map.md`.** It has
 one row per `domain:<name>` tag, with four columns: Context, Responsible for,
 Libraries, Consumers. This record states the rule; the map holds the list, and
-the record is not edited when a context is added. The generators maintain the
-file without owning it:
-
-- `agents-context-sync` creates `docs/context-map.md` with its header — a
-  title, one sentence linking this record in the ADR directory it copies the
-  records to, and the table header — when the file is missing, and never
-  touches an existing one;
-- the `domain` generator, when it creates a context, appends a row with the
-  context name and the layers it generated, leaving Responsible for and
-  Consumers for the team to fill; it writes the header first when the file is
-  missing, and adds nothing when a row for that context already exists. It
-  never rewrites an existing row: what the team wrote there is the map.
+the record is not edited when a context is added. The map belongs to
+the team: `agents-context-sync` writes its empty template — a title, one
+sentence linking this record in the ADR directory it copies the records to,
+and the table header — when the file is missing, and no generator ever adds,
+edits or reorders a row _(amended 2026-12-18; the `domain` generator no longer
+appends rows)_.
 
 The team fills Responsible for in the change that creates the context, and
 Consumers in the change where an application starts importing it.
@@ -151,12 +131,17 @@ Consumers in the change where an application starts importing it.
   library is a layer of a context in disguise or code that belongs in the
   application; the folder is the per-application layout under another name and
   invites business code into it.
-- **The root navigation param list in a shared library.** Screen names are the
+- **The root route list in a shared library.** Screen names are the
   language of several contexts; a shared library would depend on all of them,
   which TD-0005 forbids.
 - **One context with two meanings of the same word.** Its types grow optional
   fields for each meaning, and every consumer must know which meaning it is
   holding.
+- **The `domain` generator appending a row per context** _(tried and dropped
+  2026-12-18)_. The row it can write holds only the name and the layers, the
+  two cells `nx graph` already knows; the cells that matter are the team's.
+  Writing into a team-owned Markdown table also fights the workspace's
+  formatter, which re-aligns every row it touches.
 - **The list of contexts in this record or in `AGENTS.md`.** A record is not
   amended to say something else, so it would go stale with the first new
   context; the guide is written once and the records are re-copied by
@@ -175,10 +160,10 @@ Consumers in the change where an application starts importing it.
   no other folder under `libs/`.
 - The root navigator and its param list, the config service, the resources
   and `composition-root.ts` are under `apps/<app>/src`.
-- A `features` library's barrel exports `<Name>NavigationParamList` for its
-  own screens; a screen that leaves its context takes the transition as a
-  prop (`onSignedIn`, `on<Event>`); no file under `libs/**` imports from
-  `apps/**` or names the root param list.
+- A screen that leaves its context takes the transition as a prop
+  (`onSignedIn`, `on<Event>`); what describes a `features` library's own
+  screens is exported from its barrel; no file under `libs/**` imports from
+  `apps/**` or declares the root route list.
 - A library whose only consumer in `nx graph` is one application, and which
   carries no `domain:<name>` tag and does not live under `libs/shared`, is
   moved into that application.
@@ -186,9 +171,8 @@ Consumers in the change where an application starts importing it.
   `libs/**/project.json` (or `package.json` `nx.tags`), and no row without a
   library. A change that creates a context adds its row; a change that makes
   an application import a context updates the Consumers cell.
-- A run of `agents-context-sync` or `domain` on a workspace that already has
-  the map changes no existing line of it; a second `domain` run for the same
-  context adds no row.
+- A run of `agents-context-sync` on a workspace that already has the map
+  leaves it untouched; no generator run changes the map's rows.
 
 ## Signals you are violating it
 
@@ -197,17 +181,15 @@ Consumers in the change where an application starts importing it.
 - A library path with four segments (`libs/mobile/auth/core`), or a generator
   call `--directory=libs/<x>/<name>`; a `domain:<name>` tag that differs from
   the folder under `libs/` the library lives in.
-- An import from `apps/` or of `RootNavigationParamList` (or any root param
-  list) in a file under `libs/**`; a `NavigationParamList` or a screen name in
-  a library under `libs/shared/`.
+- An import from `apps/` in a file under `libs/**`; the root route list, or
+  screen names of several contexts, in a library under `libs/shared/`.
 - A library tagged `scope:shared` outside `libs/shared/`, or without a
   `domain:` tag under `libs/<context>/`, whose only consumer is one
   application.
 - Two contexts declaring a type with the same meaning (two `UserSession`s), or
   one context whose type has fields that only one of its consumers ever sets.
 - A `domain:<name>` tag with no row in `docs/context-map.md`, a row whose
-  context has no library, or a `domain` / `agents-context-sync` run whose diff
-  edits an existing row of the map.
+  context has no library, or a generator run whose diff edits the map.
 - A list of contexts added to `AGENTS.md`, to a record, or to the copies under
   `docs/adr/td/`.
 

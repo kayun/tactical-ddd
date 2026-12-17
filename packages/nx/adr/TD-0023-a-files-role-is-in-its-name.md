@@ -1,6 +1,6 @@
 # TD-0023 — A file's role is in its name
 
-- **Status:** accepted
+- **Status:** accepted; amended 2026-12-18 (the table is the default convention; binding only for the files generators write)
 - **Date:** 2026-12-17
 - **Scope:** the names of the files under `libs/*/{contracts,core,features}/src/lib/**` and `libs/shared/{contracts,infrastructure}/src/lib/**` — which suffix states which role, in which layer and folder a suffix may appear, and what a generator template is allowed to write; extends the file-name line of [TD-0011](./TD-0011-one-primitive-per-concept.md)
 
@@ -51,8 +51,10 @@ What exists today agrees on most names and drifts on the rest:
 
 ## Decision
 
-**A file's role is the last dotted segment before `.ts`, taken from a closed
-table.** The base name is the concept in kebab-case; the suffix is the role:
+**A file's role is the last dotted segment before `.ts`.** The table below is
+the default set of roles: binding for every file a generator writes, and the
+convention a workspace follows unless it records its own naming in its
+`docs/adr/` _(amended 2026-12-18; the table was a closed list for all code)_. The base name is the concept in kebab-case; the suffix is the role:
 `sign-in.use-case.ts`, `sign-in.port.ts`, `sign-in.resolver.ts`. A suffix is
 written once, singular, and never doubled into the base name
 (`sign-in-use-case.ts`, `sign-in.usecase.ts`, `auth.types.ts` are not roles).
@@ -122,11 +124,13 @@ generator that scaffolds a use case, a port or a resolver writes
 `<x>.use-case.ts`, `<x>.port.ts`, `<x>.resolver.ts` into the folders above.
 Generators never rename a file that already exists in a workspace.
 
-**A workspace may add a role, never re-use a listed suffix.** A role this
-table does not have (`.guard.ts`, `.mapper.ts`, `.constants.ts`) is recorded
-in the workspace's own `docs/adr/` with its suffix and folder. A listed suffix
-is never given a second meaning, and a listed role is never given a synonym
-(`.types.ts`, `.events.ts`, `.usecase.ts`, a `.port.ts` in `contracts`).
+**A workspace may add roles or replace the table, and records which.** A role
+the table does not have (`.guard.ts`, `.mapper.ts`, `.constants.ts`), or a
+naming scheme of its own, is recorded in the workspace's `docs/adr/` with its
+suffixes and folders. What stays fixed is the principle: one naming scheme per
+workspace, a role read from the name, no synonyms within it. The files the
+generators write keep the table's names, and a workspace's scheme never
+renames them.
 
 ## Rejected alternatives
 
@@ -151,8 +155,14 @@ is never given a second meaning, and a listed role is never given a synonym
   `infrastructure` from `application`. Rejected as too rigid; the table is
   checked by the signals below in review, and by the generator specs for the
   templates. Revisit if review keeps finding role files without a suffix.
-- **An open set: each workspace names its own roles.** The records ship to
-  every workspace, and their signals would mean something different in each.
+- **No default: each workspace names its own roles from scratch.** The
+  records ship to every workspace, and their signals would mean something
+  different in each; a default table keeps them readable, and a workspace
+  that departs from it records where.
+- **A closed table for all code** _(the original decision, relaxed
+  2026-12-18)_. Naming is a team convention more than an architecture rule; a
+  library that dictates every file name of the user's code overreaches. The
+  table stays binding where this package is the author — the generated files.
 - **Accepting synonyms** (`.type.ts` and `.types.ts`, `.event.ts` and
   `.events.ts`). Every signal then needs two patterns, and the second is the
   one nobody remembers.
@@ -163,9 +173,10 @@ is never given a second meaning, and a listed role is never given a synonym
 
 ## Consequences for code
 
-- A new file in `contracts`, `core` or `features` takes its suffix from the
-  table, in the layer the table gives; a class bound in a module lives in a
-  file with a role suffix.
+- A file a generator writes takes its suffix from the table, in the layer the
+  table gives. A new file the team writes in `contracts`, `core` or `features`
+  follows the table, or the workspace's recorded scheme; a class bound in a
+  module lives in a file with a role suffix.
 - A `core` port with its token is `application/ports/<x>.port.ts`; its adapter
   is `infrastructure/resolvers/<x>.resolver.ts`,
   `infrastructure/repositories/<x>.repository.ts` or
@@ -190,6 +201,9 @@ is never given a second meaning, and a listed role is never given a synonym
     `.gitkeep`. The current templates already conform; nothing is renamed.
 
 ## Signals you are violating it
+
+In a workspace that keeps the default table (a workspace with its own recorded
+scheme checks the same signals against it):
 
 - A `*.port.ts` under `libs/*/contracts/**`, or a `*.interface.ts` under
   `libs/*/core/**`.

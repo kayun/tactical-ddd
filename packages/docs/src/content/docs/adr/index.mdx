@@ -128,7 +128,7 @@ Every workspace scaffolded by `@tactical-ddd/nx` is governed by 23 formal **Arch
 
 ### TD-0019 — Libraries are organised by bounded context; an application owns only its wiring
 
-- **Consequences:** A top-level folder under `libs/` is a bounded context (`libs/<context>/<layer>`, `libs/shared/<layer>`), never an application, a platform or a product. One word with two models is two contexts. Root navigation, app configuration, resources and the composition root stay in `apps/<app>/src`; a features library exports its own `<Name>NavigationParamList` and takes transitions it does not own as callbacks. `docs/context-map.md` keeps one row per `domain:<name>` tag; the `domain` generator adds the row.
+- **Consequences:** A top-level folder under `libs/` is a bounded context (`libs/<context>/<layer>`, `libs/shared/<layer>`), never an application, a platform or a product. One word with two models is two contexts. Root navigation, app configuration, resources and the composition root stay in `apps/<app>/src`; a features library exports what describes its own screens and takes transitions it does not own as callbacks. `docs/context-map.md` keeps one row per `domain:<name>` tag; `agents-context-sync` writes its empty template and the team fills it.
 - **Violation signals:** A `libs/<app name>/` or `libs/<platform>/` folder, a library imported by exactly one application that is not a layer of a context, or a `domain:*` tag with no row in `docs/context-map.md`.
 
 ### TD-0020 — A layer that depends on a platform is its own library, named and tagged by its platform
@@ -148,5 +148,5 @@ Every workspace scaffolded by `@tactical-ddd/nx` is governed by 23 formal **Arch
 
 ### TD-0023 — A file's role is in its name
 
-- **Consequences:** A closed table of suffixes states each file's role and the folder it may live in: `.facade.ts`, `.use-case.ts`, `.port.ts` (only in `core/src/lib/application/ports/`), `.interface.ts` (published interfaces and tokens in `contracts`), `.repository.ts`, `.resolver.ts`, `.interceptor.ts`, `.machine.ts`, `.event.ts`, `.entity.ts`, `.value-object.ts`, `.aggregate.ts`, `.error.ts`, `.module.ts` and others. One role per file; a workspace may add roles but never reuses a listed suffix for another role.
+- **Consequences:** A default table of suffixes states each file's role and the folder it may live in, binding for the files generators write and the convention for the team's own unless the workspace records another: `.facade.ts`, `.use-case.ts`, `.port.ts` (only in `core/src/lib/application/ports/`), `.interface.ts` (published interfaces and tokens in `contracts`), `.repository.ts`, `.resolver.ts`, `.interceptor.ts`, `.machine.ts`, `.event.ts`, `.entity.ts`, `.value-object.ts`, `.aggregate.ts`, `.error.ts`, `.module.ts` and others. One role per file; a workspace that adds roles or keeps its own scheme records it in its `docs/adr/`.
 - **Violation signals:** A `.port.ts` file in `contracts`, a `core` barrel exporting a `.facade`, `.use-case`, `.port`, `.repository` or `.resolver` file, or a synonym such as `.types.ts` or `.events.ts`.

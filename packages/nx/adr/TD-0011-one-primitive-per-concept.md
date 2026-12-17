@@ -62,7 +62,7 @@ Two boundaries that keep the set honest:
   honest answer otherwise.
 
 **Amended 2026-12-17.** The file-name rule below is extended to every role by
-[TD-0023](./TD-0023-a-files-role-is-in-its-name.md), which holds the closed table of suffixes and the folder each
+[TD-0023](./TD-0023-a-files-role-is-in-its-name.md), which holds the default table of suffixes and the folder each
 may live in.
 
 ## Rejected alternatives
