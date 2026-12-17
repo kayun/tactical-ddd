@@ -131,6 +131,7 @@ describe('init generator', () => {
 
       expect(tree.exists('docs/adr/td/README.md')).toBe(true);
       expect(tree.children('docs/adr/td').length).toBeGreaterThan(1);
+      expect(tree.exists('docs/context-map.md')).toBe(true);
     });
   });
 

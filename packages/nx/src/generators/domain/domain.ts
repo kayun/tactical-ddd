@@ -22,7 +22,7 @@ import {
   applyDepConstraints,
   applyNodeBuiltinsBlock,
 } from '../../utils/eslint-module-boundaries';
-import { warning } from '../../utils/logger';
+import { info, warning } from '../../utils/logger';
 import {
   LibraryPlatform,
   libraryPlatformFromOption,
@@ -85,6 +85,10 @@ const LIBRARY_TYPE_BY_PLATFORM_LAYER: Record<PlatformLayer, LibraryType> = {
   infrastructure: LibraryType.Infrastructure,
 };
 
+/**
+ * Scaffolds the libraries of bounded context `name` (CLAUDE.md §7.2) with its
+ * tags and boundaries.
+ */
 export async function domainGenerator(
   tree: Tree,
   schema: DomainGeneratorSchema,
@@ -769,7 +773,9 @@ function featuresTemplateGroup(
  * Writes the features module and the `use<Name>Facade` hook/composable — the
  * `<Name>FacadeController` under the `lit` preset —
  * (TD-0017) over the library the framework generator produced, replacing its
- * sample component and barrel, and declares what the templates import. Returns
+ * sample component and barrel, and declares what the templates import. Under
+ * the framework-agnostic preset it only removes the `@nx/js` sample and
+ * empties the barrel, leaving no role-less file (TD-0023). Returns
  * the install callback of the jest transform's own dependency, when it added
  * one.
  */
@@ -789,16 +795,14 @@ function scaffoldFeatures(
 ): GeneratorCallback | undefined {
   const group = featuresTemplateGroup(options);
 
-  if (group === undefined) {
-    return undefined;
-  }
-
   // The framework generators write a sample component (and its spec) named
   // after the project and export it from the barrel. The barrel is replaced
   // below, so the sample would be dead code — and its spec would still import
-  // it — hence both go. `@nx/js` (the `lit` preset) writes a plain `.ts`
-  // sample, which the feature module's own `.module.ts` name does not collide
-  // with. The templates keep their names in a suffixed library.
+  // it — hence both go. `@nx/js` (the `lit` and `none` presets) writes a plain
+  // `.ts` sample, which the feature module's own `.module.ts` name does not
+  // collide with; under `none` it carries no TD-0023 role, so it goes too and
+  // the barrel is left empty. The templates keep their names in a suffixed
+  // library.
   const sample = names(layer.baseName).fileName;
   for (const extension of [
     '.tsx',
@@ -811,20 +815,26 @@ function scaffoldFeatures(
     tree.delete(`${layer.root}/src/lib/${sample}${extension}`);
   }
 
+  if (group === undefined) {
+    tree.write(`${layer.root}/src/index.ts`, '');
+    return undefined;
+  }
+
   const type = resolveLibraryModuleFormat(tree, layer.root);
+  const substitutions = {
+    name: options.name,
+    className: layer.className,
+    propertyName: layer.propertyName,
+    interfaceName: layer.interfaceName,
+    contractsPackage: layer.contractsPackage,
+    esm: type === ModuleFormat.EsModule,
+  };
 
   generateFiles(
     tree,
     resolve(__dirname, 'files/features', group),
     layer.root,
-    {
-      name: options.name,
-      className: layer.className,
-      propertyName: layer.propertyName,
-      interfaceName: layer.interfaceName,
-      contractsPackage: layer.contractsPackage,
-      esm: type === ModuleFormat.EsModule,
-    },
+    substitutions,
     { overwriteStrategy: OverwriteStrategy.Overwrite },
   );
 

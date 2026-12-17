@@ -17,6 +17,7 @@
     "jest.config.cjs",
     "src/**/*.spec.ts",
     "src/**/*.test.ts",
+    "src/**/*.testing.ts",
     "src/**/files/**"
   ]
 }

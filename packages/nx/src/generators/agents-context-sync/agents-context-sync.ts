@@ -11,6 +11,7 @@ import { createHash } from 'crypto';
 import { existsSync, readFileSync, readdirSync } from 'fs';
 import { join, resolve } from 'path';
 
+import { CONTEXT_MAP_PATH, ensureContextMap } from '../../utils/context-map';
 import type { AgentsContextSyncGeneratorSchema } from './schema';
 
 const DEFAULT_ADR_DIRECTORY = 'docs/adr/td';
@@ -47,8 +48,8 @@ const ADR_SOURCE_CANDIDATES = ['../../adr', '../../../adr'] as const;
 
 /**
  * Owns everything this plugin writes for AI agents: the architecture guide, the
- * architecture decision records behind it, and the pointer that ties the two
- * together.
+ * architecture decision records behind it, the pointer that ties the two
+ * together, and the context map TD-0019 asks every workspace to keep.
  *
  * The records are copied into the repository rather than linked into
  * `node_modules`, because that is what makes them findable: agent search tools
@@ -62,9 +63,17 @@ const ADR_SOURCE_CANDIDATES = ['../../adr', '../../../adr'] as const;
  * `{@link AgentsContextSyncGeneratorSchema.adrDirectory}` is owned wholesale, and
  * `check` mode turns that into a CI guard.
  *
+ * The **context map** (`docs/context-map.md`) belongs to the workspace like the
+ * guide: when it is missing it is created once with its header (a title, a
+ * sentence linking TD-0019 in the ADR directory of this run, and the table
+ * header), and a map that exists is never rewritten. `check` mode neither
+ * creates nor reports it.
+ *
  * Note this generator does *not* call `formatFiles`: the record bodies are copied
  * verbatim from the package, and reformatting them here would only add churn to
- * files nobody edits. They are already formatted in the library repository.
+ * files nobody edits. They are already formatted in the library repository. A
+ * newly created context map is written unformatted as well; the callers (`init`
+ * and the 0.2.0 migration) run `formatFiles` after this generator.
  */
 export async function agentsContextSyncGenerator(
   tree: Tree,
@@ -112,6 +121,12 @@ export async function agentsContextSyncGenerator(
 
   writePointer(tree, guide, directory);
   rememberChoices(tree, directory, guide);
+
+  if (ensureContextMap(tree, directory)) {
+    logger.info(
+      `[tactical-ddd] created ${CONTEXT_MAP_PATH}; fill a row per bounded context (TD-0019).`,
+    );
+  }
 
   logger.info(
     `[tactical-ddd] synced ${expected.size} decision record(s) into ${directory} and pointed ${guide} at them (v${version}).`,

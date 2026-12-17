@@ -16,6 +16,7 @@ import { DomainGeneratorSchema } from './schema';
 import { LibraryPlatform, LibraryScope, LibraryType } from '../../types';
 import { PLATFORM_DEP_CONSTRAINTS } from '../init/module-boundaries';
 import type { DepConstraint } from '../../utils/eslint-module-boundaries';
+import { filesWithoutRole } from '../../utils/file-roles.testing';
 
 /** The options the stubbed framework library generators read. */
 interface StubLibraryOptions {
@@ -951,6 +952,104 @@ describe('domain generator', () => {
     });
   });
 
+  describe('file roles (TD-0023)', () => {
+    // Every file the generator writes under `libs/**/src` carries a role
+    // suffix, or is `index.ts`, a `use-*.ts` hook/composable or `.gitkeep`.
+    it.each<[string, Partial<DomainGeneratorSchema>]>([
+      ['none', { layers: ['contracts', 'core'] }],
+      [
+        'none + node infrastructure',
+        { platform: 'node', layers: ['contracts', 'core', 'infrastructure'] },
+      ],
+      ['react', { preset: 'react', layers: ['contracts', 'core', 'features'] }],
+      [
+        'react + web ui/features',
+        { preset: 'react', platform: 'web', layers: ['ui', 'features'] },
+      ],
+      [
+        'react-native',
+        { preset: 'react-native', layers: ['contracts', 'core', 'features'] },
+      ],
+      [
+        'react-native + infrastructure',
+        { preset: 'react-native', layers: ['contracts', 'infrastructure'] },
+      ],
+      [
+        'vue',
+        {
+          preset: 'vue',
+          unitTestRunner: 'vitest',
+          layers: ['contracts', 'core', 'features'],
+        },
+      ],
+      [
+        'lit',
+        {
+          preset: 'lit',
+          unitTestRunner: 'vitest',
+          layers: ['contracts', 'core', 'features'],
+        },
+      ],
+    ])(
+      'names every written source file by its role (%s)',
+      async (_, options) => {
+        await domainGenerator(tree, { ...baseOptions, ...options });
+
+        expect(filesWithoutRole(tree)).toEqual([]);
+      },
+    );
+
+    // Open decision (M3/t6): the `@nx/js:library` sample the generator leaves
+    // in `ui` (`none`, `lit`) is not a template file and carries no role; `ui`
+    // is outside TD-0023's scope, so deleting it changes the generated output
+    // and needs a record. Until then the offenders are pinned so the gap
+    // cannot grow silently. `features` is in scope and leaves none.
+    it.each<[string, Partial<DomainGeneratorSchema>, string[]]>([
+      [
+        'none',
+        { layers: ['ui', 'features'] },
+        ['libs/orders/ui/src/lib/orders-ui.ts'],
+      ],
+      [
+        'lit',
+        {
+          preset: 'lit',
+          unitTestRunner: 'vitest',
+          layers: ['ui', 'features'],
+        },
+        ['libs/orders/ui/src/lib/orders-ui.ts'],
+      ],
+    ])(
+      'leaves only the @nx/js library sample without a role (%s ui/features)',
+      async (_, options, offenders) => {
+        await domainGenerator(tree, { ...baseOptions, ...options });
+
+        expect(filesWithoutRole(tree)).toEqual(offenders);
+      },
+    );
+  });
+
+  describe('facade interface lifecycle (TD-0017)', () => {
+    const facadeInterface =
+      'libs/orders/contracts/src/lib/interfaces/orders-facade.interface.ts';
+
+    it.each(['none', 'react', 'react-native', 'vue', 'lit'] as const)(
+      'declares no initialize/start/stop/shutdown/dispose (%s)',
+      async (preset) => {
+        await domainGenerator(tree, {
+          ...baseOptions,
+          preset,
+          layers: ['contracts', 'core'],
+        });
+
+        expect(tree.exists(facadeInterface)).toBe(true);
+        expect(tree.read(facadeInterface, 'utf-8')).not.toMatch(
+          /\b(initialize|start|stop|shutdown|dispose)\s*[(:<?]/,
+        );
+      },
+    );
+  });
+
   describe('react-native preset', () => {
     const rnOptions: DomainGeneratorSchema = {
       ...baseOptions,
@@ -1630,6 +1729,23 @@ describe('domain generator', () => {
       expect(
         readJson(tree, 'package.json').dependencies ?? {},
       ).not.toHaveProperty('@tactical-ddd/react');
+    });
+
+    it('removes the @nx/js sample from features under the framework-agnostic preset (TD-0023)', async () => {
+      await domainGenerator(tree, {
+        ...baseOptions,
+        preset: 'none',
+        layers: ['features'],
+      });
+
+      expect(
+        tree.exists('libs/orders/features/src/lib/orders-features.ts'),
+      ).toBe(false);
+      expect(
+        tree.exists('libs/orders/features/src/lib/orders-features.spec.ts'),
+      ).toBe(false);
+      expect(tree.read('libs/orders/features/src/index.ts', 'utf-8')).toBe('');
+      expect(filesWithoutRole(tree)).toEqual([]);
     });
   });
 

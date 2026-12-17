@@ -22,6 +22,7 @@
     "jest.config.[cj]s",
     ".*\\.spec.tsx?$",
     ".*\\.test.tsx?$",
+    ".*\\.testing.tsx?$",
     "./src/jest-setup.ts$",
     "./**/jest-setup.ts$",
     ".*.js$",

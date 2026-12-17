@@ -9,6 +9,7 @@
     "jest.config.cjs",
     "src/**/*.test.ts",
     "src/**/*.spec.ts",
+    "src/**/*.testing.ts",
     "src/**/*.d.ts"
   ],
   "references": [

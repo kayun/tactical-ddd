@@ -16,6 +16,7 @@ import { SharedKernelGeneratorSchema } from './schema';
 import { LibraryPlatform, LibraryScope, LibraryType } from '../../types';
 import { PLATFORM_DEP_CONSTRAINTS } from '../init/module-boundaries';
 import type { DepConstraint } from '../../utils/eslint-module-boundaries';
+import { filesWithoutRole } from '../../utils/file-roles.testing';
 
 // Prettier v3 ships as ESM behind a CJS shim whose top-level `import()` throws
 // under jest's VM ("dynamic import callback was invoked without
@@ -653,6 +654,22 @@ describe('shared-kernel generator', () => {
       expect(tree.exists('libs/shared/contracts/src/index.ts')).toBe(true);
     });
   });
+  describe('file roles (TD-0023)', () => {
+    // Every file the generator writes under `libs/**/src` carries a role
+    // suffix, or is `index.ts`, a `use-*.ts` hook/composable or `.gitkeep`.
+    it.each<[string, Partial<SharedKernelGeneratorSchema>]>([
+      ['without platforms', {}],
+      ['with platforms', { platforms: ['node', 'web', 'native'] }],
+    ])(
+      'names every written source file by its role (%s)',
+      async (_, options) => {
+        await sharedKernelGenerator(tree, { ...baseOptions, ...options });
+
+        expect(filesWithoutRole(tree)).toEqual([]);
+      },
+    );
+  });
+
   describe('platforms option (TD-0020, TD-0021)', () => {
     const ESLINT_CONFIG = 'eslint.config.mjs';
 

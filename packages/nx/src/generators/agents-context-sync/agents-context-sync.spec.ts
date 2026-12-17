@@ -1,12 +1,14 @@
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
-import type { Tree } from '@nx/devkit';
+import { logger, type Tree } from '@nx/devkit';
 import { readFileSync, readdirSync } from 'fs';
 import { resolve } from 'path';
 
+import { CONTEXT_MAP_PATH } from '../../utils/context-map';
 import { agentsContextSyncGenerator } from './agents-context-sync';
 
 const ADR_SOURCE = resolve(__dirname, '../../../adr');
 const TARGET = 'docs/adr/td';
+const TD_0019 = 'TD-0019-libraries-are-organised-by-bounded-context.md';
 
 /** Derived from the package, so adding a record does not break these tests. */
 const shippedRecords = () =>
@@ -252,6 +254,99 @@ describe('agentsContextSyncGenerator', () => {
 
       expect(tree.exists(TARGET)).toBe(false);
       expect(tree.exists('AGENTS.md')).toBe(false);
+      expect(tree.exists(CONTEXT_MAP_PATH)).toBe(false);
+    });
+
+    it('neither recreates nor reports a context map that was deleted', async () => {
+      await agentsContextSyncGenerator(tree);
+      tree.delete(CONTEXT_MAP_PATH);
+
+      await expect(
+        agentsContextSyncGenerator(tree, { check: true }),
+      ).resolves.toBeUndefined();
+      expect(tree.exists(CONTEXT_MAP_PATH)).toBe(false);
+    });
+  });
+
+  describe('the context map', () => {
+    afterEach(() => {
+      jest.restoreAllMocks();
+    });
+
+    const createdMessages = (info: jest.SpyInstance) =>
+      info.mock.calls.filter(([message]) =>
+        String(message).includes(`created ${CONTEXT_MAP_PATH}`),
+      );
+
+    it('is created with its header on a fresh tree', async () => {
+      await agentsContextSyncGenerator(tree);
+
+      const map = tree.read(CONTEXT_MAP_PATH, 'utf-8') ?? '';
+
+      expect(tree.exists(CONTEXT_MAP_PATH)).toBe(true);
+      expect(map).toContain('# Context map');
+      expect(map).toContain(
+        '| Context | Responsible for | Libraries | Consumers |',
+      );
+      expect(map).toContain(`(adr/td/${TD_0019})`);
+    });
+
+    it('leaves an existing map byte-identical', async () => {
+      const custom = [
+        '# Our contexts',
+        '',
+        'Maintained by the platform team.',
+        '',
+        '| Context | Responsible for | Libraries | Consumers |',
+        '| ------- | --------------- | --------- | --------- |',
+        '| billing | Invoices        | core      | orders    |',
+        '',
+      ].join('\n');
+      tree.write(CONTEXT_MAP_PATH, custom);
+
+      await agentsContextSyncGenerator(tree);
+
+      expect(tree.read(CONTEXT_MAP_PATH, 'utf-8')).toBe(custom);
+    });
+
+    it('leaves an existing map without a table byte-identical', async () => {
+      const prose = 'We describe our contexts in prose for now.\n';
+      tree.write(CONTEXT_MAP_PATH, prose);
+
+      await agentsContextSyncGenerator(tree);
+
+      expect(tree.read(CONTEXT_MAP_PATH, 'utf-8')).toBe(prose);
+    });
+
+    it('is a no-op on a second run and logs its creation once', async () => {
+      const info = jest.spyOn(logger, 'info');
+
+      await agentsContextSyncGenerator(tree);
+      const first = tree.read(CONTEXT_MAP_PATH, 'utf-8');
+      expect(createdMessages(info)).toHaveLength(1);
+
+      await agentsContextSyncGenerator(tree);
+
+      expect(tree.read(CONTEXT_MAP_PATH, 'utf-8')).toBe(first);
+      expect(createdMessages(info)).toHaveLength(1);
+    });
+
+    it('links TD-0019 in a custom ADR directory', async () => {
+      await agentsContextSyncGenerator(tree, {
+        adrDirectory: 'docs/decisions',
+      });
+
+      expect(tree.read(CONTEXT_MAP_PATH, 'utf-8')).toContain(
+        `(decisions/${TD_0019})`,
+      );
+    });
+
+    it('links TD-0019 in an ADR directory outside docs', async () => {
+      await agentsContextSyncGenerator(tree, { adrDirectory: 'adr' });
+
+      expect(tree.read(CONTEXT_MAP_PATH, 'utf-8')).toContain(
+        `(../adr/${TD_0019})`,
+      );
     });
   });
 });
