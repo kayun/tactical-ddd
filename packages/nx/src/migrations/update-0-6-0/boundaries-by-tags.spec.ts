@@ -1,0 +1,697 @@
+import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
+import {
+  addProjectConfiguration,
+  readJson,
+  updateJson,
+  writeJson,
+  type Tree,
+} from '@nx/devkit';
+
+import boundariesByTags from './boundaries-by-tags';
+import {
+  APP_DEP_CONSTRAINT,
+  PLATFORM_DEP_CONSTRAINTS,
+} from '../../generators/init/module-boundaries';
+import {
+  MODULE_BOUNDARIES_RULE,
+  type DepConstraint,
+} from '../../utils/eslint-module-boundaries';
+
+const LINT_HINT = 'nx run-many -t lint';
+
+/** The constraints `init` wrote before TD-0018 (the relevant subset). */
+const SHARED: DepConstraint = {
+  sourceTag: 'scope:shared',
+  onlyDependOnLibsWithTags: ['scope:shared'],
+};
+const OLD_CORE: DepConstraint = {
+  sourceTag: 'type:core',
+  onlyDependOnLibsWithTags: [
+    'type:contracts',
+    'type:utils',
+    'type:infrastructure',
+    'type:core',
+  ],
+};
+const OLD_FEATURES: DepConstraint = {
+  sourceTag: 'type:features',
+  onlyDependOnLibsWithTags: [
+    'type:contracts',
+    'type:utils',
+    'type:infrastructure',
+    'type:core',
+    'type:ui',
+    'type:testing',
+    'type:features',
+  ],
+};
+const TESTING: DepConstraint = {
+  sourceTag: 'type:testing',
+  onlyDependOnLibsWithTags: ['type:contracts', 'type:core', 'type:testing'],
+};
+
+const flatConfigWith = (constraints: object[]): string =>
+  `export default [
+  {
+    files: ['**/*.ts'],
+    rules: {
+      '${MODULE_BOUNDARIES_RULE}': [
+        'error',
+        {
+          enforceBuildableLibDependency: true,
+          depConstraints: ${JSON.stringify(constraints, null, 2)},
+        },
+      ],
+    },
+  },
+];
+`;
+
+/**
+ * Turns the config text (raw or Prettier-formatted: single quotes, bare keys,
+ * trailing commas) into compact JSON-like text, so entries can be parsed back.
+ */
+const normalise = (text: string): string =>
+  text
+    .replace(/\s/g, '')
+    .replace(/'/g, '"')
+    .replace(/([{,])([A-Za-z]\w*):/g, '$1"$2":')
+    .replace(/,(?=[\]}])/g, '');
+
+let tree: Tree;
+let logs: string[];
+let warnings: string[];
+
+const config = (): string => tree.read('eslint.config.mjs', 'utf-8') ?? '';
+
+/** The constraints whose source tag is `sourceTag`, parsed from the config. */
+const entriesOf = (sourceTag: string): DepConstraint[] =>
+  (
+    normalise(config()).match(
+      new RegExp(`\\{"sourceTag":"${sourceTag}"[^{}]*\\}`, 'g'),
+    ) ?? []
+  ).map((entry) => JSON.parse(entry) as DepConstraint);
+
+const entryOf = (sourceTag: string): DepConstraint | undefined => {
+  const entries = entriesOf(sourceTag);
+  expect(entries.length).toBeLessThanOrEqual(1);
+  return entries[0];
+};
+
+const tagsOf = (root: string): string[] =>
+  readJson<{ tags?: string[] }>(tree, `${root}/project.json`).tags ?? [];
+
+const addApp = (
+  name: string,
+  compositionRoot: boolean,
+  tags: string[] = [],
+) => {
+  addProjectConfiguration(tree, name, {
+    root: `apps/${name}`,
+    projectType: 'application',
+    tags,
+  });
+  if (compositionRoot) {
+    tree.write(
+      `apps/${name}/src/composition-root.ts`,
+      'export const container = {};\n',
+    );
+  }
+};
+
+const addLib = (name: string, root: string, tags: string[]) => {
+  addProjectConfiguration(tree, name, {
+    root,
+    projectType: 'library',
+    tags,
+  });
+};
+
+const addDomainLayers = (domain: string) => {
+  for (const layer of ['contracts', 'core', 'ui', 'features']) {
+    addLib(`${domain}-${layer}`, `libs/${domain}/${layer}`, [
+      'scope:domain',
+      `domain:${domain}`,
+      `type:${layer}`,
+    ]);
+  }
+};
+
+const setDomainPreset = (preset: string) => {
+  updateJson(tree, 'nx.json', (nxJson) => ({
+    ...nxJson,
+    generators: { '@tactical-ddd/nx': { domain: { preset } } },
+  }));
+};
+
+const addWorkspaceDeps = (deps: Record<string, string>) => {
+  updateJson(tree, 'package.json', (pkg) => ({
+    ...pkg,
+    dependencies: { ...pkg.dependencies, ...deps },
+  }));
+};
+
+beforeEach(() => {
+  tree = createTreeWithEmptyWorkspace();
+  logs = [];
+  warnings = [];
+  jest.spyOn(console, 'log').mockImplementation((message: string) => {
+    logs.push(message);
+  });
+  jest.spyOn(console, 'warn').mockImplementation((message: string) => {
+    warnings.push(message);
+  });
+});
+
+afterEach(() => {
+  jest.restoreAllMocks();
+});
+
+describe('0-6-0-boundaries-by-tags', () => {
+  const originalFlatConfig = process.env.ESLINT_USE_FLAT_CONFIG;
+
+  beforeEach(() => {
+    process.env.ESLINT_USE_FLAT_CONFIG = 'true';
+  });
+
+  afterEach(() => {
+    if (originalFlatConfig === undefined) {
+      delete process.env.ESLINT_USE_FLAT_CONFIG;
+    } else {
+      process.env.ESLINT_USE_FLAT_CONFIG = originalFlatConfig;
+    }
+  });
+
+  describe('a workspace initialised before TD-0018', () => {
+    beforeEach(() => {
+      tree.write(
+        'eslint.config.mjs',
+        flatConfigWith([SHARED, OLD_CORE, OLD_FEATURES, TESTING]),
+      );
+    });
+
+    it('narrows type:features and type:core and adds the type:app entry', async () => {
+      await boundariesByTags(tree);
+
+      expect(entryOf('type:features')?.onlyDependOnLibsWithTags).toEqual([
+        'type:contracts',
+        'type:utils',
+        'type:ui',
+        'type:testing',
+        'type:features',
+      ]);
+      expect(entryOf('type:core')?.onlyDependOnLibsWithTags).toEqual([
+        'type:contracts',
+        'type:utils',
+        'type:core',
+      ]);
+      expect(entryOf('type:app')).toEqual(APP_DEP_CONSTRAINT);
+    });
+
+    it('leaves every other entry as it is', async () => {
+      await boundariesByTags(tree);
+
+      expect(entryOf('scope:shared')).toEqual(SHARED);
+      expect(entryOf('type:testing')).toEqual(TESTING);
+      // TD-0006: lint is the authority, the rule is never downgraded.
+      expect(normalise(config())).toContain(
+        `"${MODULE_BOUNDARIES_RULE}":["error",`,
+      );
+    });
+
+    it('tags type:app on the app that owns a composition root and logs it', async () => {
+      addApp('web', true, ['scope:web']);
+
+      await boundariesByTags(tree);
+
+      expect(tagsOf('apps/web')).toEqual(['scope:web', 'type:app']);
+      const output = logs.join('\n');
+      expect(output).toContain('TD-0018');
+      expect(output).toMatch(/Tagged type:app: web\./);
+      expect(output).toContain(LINT_HINT);
+    });
+
+    it('does not tag an app without a composition root, nor a library', async () => {
+      addApp('web-e2e', false, ['scope:e2e']);
+      addProjectConfiguration(tree, 'orders-core', {
+        root: 'libs/orders/core',
+        projectType: 'library',
+        tags: ['type:core'],
+      });
+      tree.write('libs/orders/core/src/composition-root.ts', 'export {};\n');
+      const e2eBefore = tree.read('apps/web-e2e/project.json', 'utf-8');
+
+      await boundariesByTags(tree);
+
+      expect(tree.read('apps/web-e2e/project.json', 'utf-8')).toBe(e2eBefore);
+      expect(tagsOf('libs/orders/core')).toEqual(['type:core']);
+      expect(logs.join('\n')).toMatch(
+        /Not tagged \(no src\/composition-root\.ts\): web-e2e\./,
+      );
+    });
+
+    it('lists an app that already carries type:app in neither list', async () => {
+      addApp('web', true, ['type:app']);
+
+      await boundariesByTags(tree);
+
+      expect(tagsOf('apps/web')).toEqual(['type:app']);
+      const output = logs.join('\n');
+      expect(output).toMatch(/Tagged type:app: none\./);
+      expect(output).toMatch(
+        /Not tagged \(no src\/composition-root\.ts\): none\./,
+      );
+    });
+
+    it('tags an app that keeps its tags in package.json nx.tags there', async () => {
+      updateJson(tree, 'package.json', (pkg) => ({
+        ...pkg,
+        workspaces: ['apps/*'],
+      }));
+      writeJson(tree, 'apps/api/package.json', {
+        name: 'api',
+        nx: { projectType: 'application', tags: ['scope:api'] },
+      });
+      tree.write('apps/api/src/composition-root.ts', 'export {};\n');
+
+      await boundariesByTags(tree);
+
+      expect(
+        readJson<{ nx: { tags: string[] } }>(tree, 'apps/api/package.json').nx
+          .tags,
+      ).toEqual(['scope:api', 'type:app']);
+      expect(tree.exists('apps/api/project.json')).toBe(false);
+    });
+
+    it('changes nothing on a second run', async () => {
+      addApp('web', true);
+      addApp('web-e2e', false);
+      await boundariesByTags(tree);
+      const configAfterFirst = config();
+      const webAfterFirst = tree.read('apps/web/project.json', 'utf-8');
+      const e2eAfterFirst = tree.read('apps/web-e2e/project.json', 'utf-8');
+
+      await boundariesByTags(tree);
+
+      expect(config()).toBe(configAfterFirst);
+      expect(tree.read('apps/web/project.json', 'utf-8')).toBe(webAfterFirst);
+      expect(tree.read('apps/web-e2e/project.json', 'utf-8')).toBe(
+        e2eAfterFirst,
+      );
+      expect(entriesOf('type:app')).toHaveLength(1);
+    });
+  });
+
+  describe('a workspace that extended the generated constraints', () => {
+    it('keeps an extra tag and an extra key on type:features', async () => {
+      const extended = {
+        ...OLD_FEATURES,
+        onlyDependOnLibsWithTags: [
+          ...(OLD_FEATURES.onlyDependOnLibsWithTags ?? []),
+          'type:data-access',
+        ],
+        bannedExternalImports: ['lodash'],
+      };
+      tree.write('eslint.config.mjs', flatConfigWith([OLD_CORE, extended]));
+
+      await boundariesByTags(tree);
+
+      expect(entryOf('type:features')).toEqual({
+        sourceTag: 'type:features',
+        onlyDependOnLibsWithTags: [
+          'type:contracts',
+          'type:utils',
+          'type:ui',
+          'type:testing',
+          'type:features',
+          'type:data-access',
+        ],
+        bannedExternalImports: ['lodash'],
+      });
+    });
+
+    it('leaves an existing custom type:app entry as it is', async () => {
+      const customApp = {
+        sourceTag: 'type:app',
+        onlyDependOnLibsWithTags: ['type:core', 'type:features'],
+      };
+      tree.write(
+        'eslint.config.mjs',
+        flatConfigWith([OLD_CORE, OLD_FEATURES, customApp]),
+      );
+
+      await boundariesByTags(tree);
+
+      expect(entryOf('type:app')).toEqual(customApp);
+    });
+
+    it('keeps a hand-made app constraint that lists type:core and names it in the log', async () => {
+      const handMade = {
+        sourceTag: 'app',
+        onlyDependOnLibsWithTags: ['type:core', 'type:infrastructure'],
+      };
+      tree.write(
+        'eslint.config.mjs',
+        flatConfigWith([OLD_CORE, OLD_FEATURES, handMade]),
+      );
+
+      await boundariesByTags(tree);
+
+      expect(entryOf('app')).toEqual(handMade);
+      const reports = logs.filter((line) => line.includes('"app"'));
+      expect(reports).toHaveLength(1);
+      expect(reports[0]).toContain('TD-0018');
+      expect(reports[0]).toContain('type:app');
+      // Generator-written source tags that list type:core are not reported.
+      expect(logs.join('\n')).not.toContain('"type:core"');
+      expect(logs.join('\n')).not.toContain('"type:app"');
+    });
+  });
+
+  describe('a workspace without module boundaries', () => {
+    it('skips with a warning when there is no ESLint config', async () => {
+      addApp('web', true);
+
+      await boundariesByTags(tree);
+
+      expect(tree.exists('eslint.config.mjs')).toBe(false);
+      expect(tagsOf('apps/web')).toEqual([]);
+      expect(warnings.join('\n')).toContain('TD-0018');
+      expect(warnings.join('\n')).toContain('TD-0021');
+      expect(logs.join('\n')).not.toContain(LINT_HINT);
+    });
+
+    it('skips with a warning when the config has no boundary rule', async () => {
+      const original = 'export default [];\n';
+      tree.write('eslint.config.mjs', original);
+      addApp('web', true);
+      tree.write('apps/web/vite.config.ts', 'export default {};\n');
+      addLib('api-node', 'libs/shared/api-node', ['type:infrastructure']);
+
+      await boundariesByTags(tree);
+
+      expect(config()).toBe(original);
+      expect(tagsOf('apps/web')).toEqual([]);
+      expect(tagsOf('libs/shared/api-node')).toEqual(['type:infrastructure']);
+      expect(warnings.join('\n')).toContain('TD-0018');
+      expect(warnings.join('\n')).toContain('TD-0021');
+      expect(logs.join('\n')).not.toContain(LINT_HINT);
+    });
+  });
+  describe('TD-0021: platform boundaries', () => {
+    const output = (): string => logs.join('\n');
+
+    beforeEach(() => {
+      tree.write(
+        'eslint.config.mjs',
+        flatConfigWith([SHARED, OLD_CORE, OLD_FEATURES, TESTING]),
+      );
+    });
+
+    it('adds the three platform constraints to an old config', async () => {
+      await boundariesByTags(tree);
+
+      for (const constraint of PLATFORM_DEP_CONSTRAINTS) {
+        expect(entryOf(constraint.sourceTag)).toEqual(constraint);
+      }
+      expect(output()).toContain('TD-0021');
+    });
+
+    it('keeps a workspace platform:web entry with bannedExternalImports as it is', async () => {
+      const webEntry: DepConstraint = {
+        sourceTag: 'platform:web',
+        notDependOnLibsWithTags: ['platform:node'],
+        bannedExternalImports: ['react-native', 'react-native-*'],
+      };
+      tree.write(
+        'eslint.config.mjs',
+        flatConfigWith([SHARED, OLD_CORE, OLD_FEATURES, webEntry]),
+      );
+
+      await boundariesByTags(tree);
+
+      expect(entryOf('platform:web')).toEqual(webEntry);
+      expect(entryOf('platform:native')).toEqual(PLATFORM_DEP_CONSTRAINTS[1]);
+      expect(entryOf('platform:node')).toEqual(PLATFORM_DEP_CONSTRAINTS[2]);
+    });
+
+    it('tags libraries whose directory ends -node, -web or -native and that have a type tag', async () => {
+      addLib('orders-infrastructure-node', 'libs/orders/infrastructure-node', [
+        'scope:domain',
+        'type:infrastructure',
+      ]);
+      addLib('orders-features-native', 'libs/orders/features-native', [
+        'type:features',
+      ]);
+      addLib('shared-ui-web', 'libs/shared/ui-web', ['type:ui']);
+      addLib('tools-node', 'libs/tools-node', ['scope:tools']);
+
+      await boundariesByTags(tree);
+
+      expect(tagsOf('libs/orders/infrastructure-node')).toEqual([
+        'scope:domain',
+        'type:infrastructure',
+        'platform:node',
+      ]);
+      expect(tagsOf('libs/orders/features-native')).toEqual([
+        'type:features',
+        'platform:native',
+      ]);
+      expect(tagsOf('libs/shared/ui-web')).toEqual(['type:ui', 'platform:web']);
+      expect(tagsOf('libs/tools-node')).toEqual(['scope:tools']);
+      expect(output()).toMatch(
+        /Tagged platform:node: orders-infrastructure-node\./,
+      );
+      expect(output()).toMatch(/Tagged platform:web: shared-ui-web\./);
+      expect(output()).toMatch(
+        /Tagged platform:native: orders-features-native\./,
+      );
+    });
+
+    it('tags the ui and features of a domain with the nx.json preset platform', async () => {
+      setDomainPreset('react-native');
+      addWorkspaceDeps({ 'react-dom': '19.0.0' });
+      addDomainLayers('orders');
+
+      await boundariesByTags(tree);
+
+      expect(tagsOf('libs/orders/ui')).toContain('platform:native');
+      expect(tagsOf('libs/orders/features')).toContain('platform:native');
+      expect(tagsOf('libs/orders/core')).toEqual([
+        'scope:domain',
+        'domain:orders',
+        'type:core',
+      ]);
+      expect(tagsOf('libs/orders/contracts')).toEqual([
+        'scope:domain',
+        'domain:orders',
+        'type:contracts',
+      ]);
+    });
+
+    it('falls back to the framework dependencies when nx.json names no preset', async () => {
+      addWorkspaceDeps({ 'react-dom': '19.0.0' });
+      addDomainLayers('orders');
+      addLib('shared-utils', 'libs/shared/utils', [
+        'scope:shared',
+        'type:utils',
+      ]);
+
+      await boundariesByTags(tree);
+
+      expect(tagsOf('libs/orders/ui')).toContain('platform:web');
+      expect(tagsOf('libs/orders/features')).toContain('platform:web');
+      expect(tagsOf('libs/orders/core')).not.toContain('platform:web');
+      expect(tagsOf('libs/shared/utils')).toEqual([
+        'scope:shared',
+        'type:utils',
+      ]);
+    });
+
+    it('tags no preset library when both web and native frameworks are declared', async () => {
+      addWorkspaceDeps({ 'react-dom': '19.0.0', 'react-native': '0.79.0' });
+      addDomainLayers('orders');
+
+      await boundariesByTags(tree);
+
+      expect(tagsOf('libs/orders/ui')).toEqual([
+        'scope:domain',
+        'domain:orders',
+        'type:ui',
+      ]);
+      expect(output()).toMatch(/Not classified .*orders-ui \(both native/);
+      expect(output()).toContain('orders-features');
+    });
+
+    it('tags no preset library when nx.json says preset none', async () => {
+      setDomainPreset('none');
+      addWorkspaceDeps({ 'react-dom': '19.0.0' });
+      addDomainLayers('orders');
+
+      await boundariesByTags(tree);
+
+      expect(tagsOf('libs/orders/ui')).not.toContain('platform:web');
+      expect(output()).toContain("orders-ui (nx.json preset 'none')");
+    });
+
+    it('tags the composition-root apps the classifier can classify', async () => {
+      addApp('shop', true);
+      tree.write('apps/shop/vite.config.ts', 'export default {};\n');
+      addProjectConfiguration(tree, 'api', {
+        root: 'apps/api',
+        projectType: 'application',
+        targets: { serve: { executor: '@nx/node:node' } },
+      });
+      tree.write('apps/api/src/composition-root.ts', 'export {};\n');
+      addApp('docs', false);
+      tree.write('apps/docs/vite.config.ts', 'export default {};\n');
+
+      await boundariesByTags(tree);
+
+      expect(tagsOf('apps/shop')).toEqual(['type:app', 'platform:web']);
+      expect(tagsOf('apps/api')).toEqual(['type:app', 'platform:node']);
+      expect(tagsOf('apps/docs')).toEqual([]);
+    });
+
+    it('logs an app it cannot classify and leaves it untagged', async () => {
+      addApp('bare', true);
+
+      await boundariesByTags(tree);
+
+      expect(tagsOf('apps/bare')).toEqual(['type:app']);
+      expect(output()).toMatch(
+        /TD-0021.*Not classified \(tag by hand with platform:node, platform:web or platform:native\): bare \(/,
+      );
+    });
+
+    it('does not tag a sign-less composition-root app from the framework dependencies', async () => {
+      addApp('bare', true);
+      addWorkspaceDeps({ 'react-dom': '19.0.0' });
+
+      await boundariesByTags(tree);
+
+      expect(tagsOf('apps/bare')).toEqual(['type:app']);
+      expect(output()).toMatch(/Not classified .*: bare \(/);
+    });
+
+    it('tags a sign-less composition-root app with the nx.json preset platform', async () => {
+      addApp('bare', true);
+      setDomainPreset('react-native');
+
+      await boundariesByTags(tree);
+
+      expect(tagsOf('apps/bare')).toEqual(['type:app', 'platform:native']);
+    });
+
+    it.each(['react', 'vue', 'lit'])(
+      'tags the ui and features of a domain platform:web for the nx.json preset %s',
+      async (preset) => {
+        setDomainPreset(preset);
+        addDomainLayers('orders');
+
+        await boundariesByTags(tree);
+
+        expect(tagsOf('libs/orders/ui')).toContain('platform:web');
+        expect(tagsOf('libs/orders/features')).toContain('platform:web');
+      },
+    );
+
+    it.each([
+      ['vue', 'platform:web'],
+      ['lit', 'platform:web'],
+      ['expo', 'platform:native'],
+    ])(
+      'falls back to the %s dependency for the ui and features of a domain',
+      async (dependency, tag) => {
+        addWorkspaceDeps({ [dependency]: '1.0.0' });
+        addDomainLayers('orders');
+
+        await boundariesByTags(tree);
+
+        expect(tagsOf('libs/orders/ui')).toContain(tag);
+        expect(tagsOf('libs/orders/features')).toContain(tag);
+      },
+    );
+
+    it('leaves a project that already carries a platform tag as it is', async () => {
+      addApp('shop', true, ['type:app', 'platform:node']);
+      tree.write('apps/shop/vite.config.ts', 'export default {};\n');
+      addLib('ui-web', 'libs/shared/ui-web', ['type:ui', 'platform:native']);
+      const appBefore = tree.read('apps/shop/project.json', 'utf-8');
+      const libBefore = tree.read('libs/shared/ui-web/project.json', 'utf-8');
+
+      await boundariesByTags(tree);
+
+      expect(tree.read('apps/shop/project.json', 'utf-8')).toBe(appBefore);
+      expect(tree.read('libs/shared/ui-web/project.json', 'utf-8')).toBe(
+        libBefore,
+      );
+    });
+
+    it('reports hand-written no-restricted-imports library-name patterns', async () => {
+      tree.write(
+        'eslint.config.mjs',
+        `export const nodeOnly = {
+  rules: {
+    'no-restricted-imports': [
+      'error',
+      { patterns: [{ group: ['@acme/*-node', '@acme/*-node/*', 'node:*'] }] },
+    ],
+  },
+};
+${flatConfigWith([SHARED, OLD_CORE, OLD_FEATURES])}`,
+      );
+      addLib('shop-ui', 'libs/shop/ui', ['type:ui']);
+      tree.write(
+        'libs/shop/ui/eslint.config.mjs',
+        `export default [{ rules: { 'no-restricted-imports': ['error', { paths: ['react-native', 'react-native/*', 'react-native-*'] }] } }];\n`,
+      );
+
+      await boundariesByTags(tree);
+
+      const reports = logs.filter((line) =>
+        line.includes('restricts imports by library name'),
+      );
+      expect(reports).toHaveLength(1);
+      expect(reports[0]).toContain('TD-0021');
+      expect(reports[0]).toContain('eslint.config.mjs');
+      expect(reports[0]).toContain('@acme/*-node, @acme/*-node/*');
+      expect(reports[0]).not.toContain('node:*');
+      expect(reports[0]).toContain('retire it');
+    });
+
+    it('changes nothing on a second run', async () => {
+      addWorkspaceDeps({ 'react-dom': '19.0.0' });
+      addDomainLayers('orders');
+      addLib('api-node', 'libs/shared/api-node', ['type:infrastructure']);
+      addApp('shop', true);
+      tree.write('apps/shop/vite.config.ts', 'export default {};\n');
+      addApp('bare', true);
+      const projectFiles = [
+        'apps/shop/project.json',
+        'apps/bare/project.json',
+        'libs/shared/api-node/project.json',
+        ...['contracts', 'core', 'ui', 'features'].map(
+          (layer) => `libs/orders/${layer}/project.json`,
+        ),
+      ];
+      await boundariesByTags(tree);
+      const configAfterFirst = config();
+      const filesAfterFirst = projectFiles.map((file) =>
+        tree.read(file, 'utf-8'),
+      );
+      logs = [];
+
+      await boundariesByTags(tree);
+
+      expect(config()).toBe(configAfterFirst);
+      expect(projectFiles.map((file) => tree.read(file, 'utf-8'))).toEqual(
+        filesAfterFirst,
+      );
+      for (const platform of ['node', 'web', 'native']) {
+        expect(output()).toContain(`Tagged platform:${platform}: none.`);
+        expect(entriesOf(`platform:${platform}`)).toHaveLength(1);
+      }
+    });
+  });
+});
