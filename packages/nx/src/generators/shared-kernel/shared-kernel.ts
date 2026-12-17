@@ -40,6 +40,14 @@ import {
   inversifyRuntimeDependencies,
   inversifyVersion,
 } from '../../utils/inversify-runtime';
+import {
+  CORE_PACKAGE,
+  coreRuntimeDependencies,
+  coreVersion,
+} from '../../utils/core-runtime';
+
+/** The bus port the contracts library declares (TD-0022). */
+const EVENT_BUS_INTERFACE = 'src/lib/interfaces/event-bus.interface.ts';
 
 export async function sharedKernelGenerator(
   tree: Tree,
@@ -87,10 +95,11 @@ export async function sharedKernelGenerator(
       { overwriteStrategy: OverwriteStrategy.Overwrite },
     );
 
-    // The port tokens are typed with `ServiceIdentifier` — a type-only import
-    // of the container, which `@nx/dependency-checks` counts all the same
-    // (TD-0001, TD-0017).
+    // The port tokens are typed with `ServiceIdentifier` and the bus alias
+    // with the kernel's `EventBus` — type-only imports, which
+    // `@nx/dependency-checks` counts all the same (TD-0001, TD-0017, TD-0022).
     declareDependencies(tree, contractsRoot, {
+      [CORE_PACKAGE]: coreVersion(tree),
       [INVERSIFY_PACKAGE]: inversifyVersion(tree),
     });
     // Type-only or not, the import has to resolve: the classic `node`
@@ -99,6 +108,15 @@ export async function sharedKernelGenerator(
     applyExportsAwareResolution(tree, contractsRoot);
   } else {
     info(`Contracts library already exists at ${contractsRoot}`);
+
+    // TD-0022: an existing library is not rewritten; a library generated
+    // before the record gets the bus port by hand.
+    const eventBusInterface = `${contractsRoot}/${EVENT_BUS_INTERFACE}`;
+    if (!tree.exists(eventBusInterface)) {
+      info(
+        `Add ${eventBusInterface} by hand (EventBus alias, EventHandler re-export, EventBus.$ token), export it from the barrel and declare ${CORE_PACKAGE} in its package.json (TD-0022).`,
+      );
+    }
   }
 
   if (!libraryExists(tree, utilsRoot)) {
@@ -209,12 +227,15 @@ export async function sharedKernelGenerator(
     addMissingDepConstraints(tree, PLATFORM_DEP_CONSTRAINTS);
   }
 
-  // The workspace needs the container the tokens are typed for — on the same
-  // terms as the domain generator: only when it manages no version yet, so a
-  // pinned range is never bumped.
-  const container = inversifyRuntimeDependencies(tree);
-  if (Object.keys(container).length > 0) {
-    tasks.push(addDependenciesToPackageJson(tree, container, {}));
+  // The workspace needs the container the tokens are typed for and the kernel
+  // the bus alias names — on the same terms as the domain generator: only when
+  // it manages no version yet, so a pinned range is never bumped.
+  const runtime = {
+    ...inversifyRuntimeDependencies(tree),
+    ...coreRuntimeDependencies(tree),
+  };
+  if (Object.keys(runtime).length > 0) {
+    tasks.push(addDependenciesToPackageJson(tree, runtime, {}));
   }
 
   await formatFiles(tree);

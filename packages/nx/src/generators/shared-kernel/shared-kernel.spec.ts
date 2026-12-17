@@ -344,13 +344,19 @@ describe('shared-kernel generator', () => {
           'libs/shared/contracts/src/lib/interfaces/store.interface.ts',
         ),
       ).toBe(true);
+      expect(
+        tree.exists(
+          'libs/shared/contracts/src/lib/interfaces/event-bus.interface.ts',
+        ),
+      ).toBe(true);
     });
 
-    it('barrel-exports both interfaces from index.ts', () => {
+    it('barrel-exports every interface from index.ts', () => {
       const index = tree.read('libs/shared/contracts/src/index.ts', 'utf-8');
 
       expect(index).toContain('http-client.interface');
       expect(index).toContain('store.interface');
+      expect(index).toContain('event-bus.interface');
     });
   });
 
@@ -358,6 +364,7 @@ describe('shared-kernel generator', () => {
     const INTERFACES = [
       ['http-client.interface.ts', 'HttpClient'],
       ['store.interface.ts', 'Store'],
+      ['event-bus.interface.ts', 'EventBus'],
     ] as const;
 
     it('types every token with ServiceIdentifier through a type-only import', async () => {
@@ -526,6 +533,102 @@ describe('shared-kernel generator', () => {
     });
   });
 
+  describe('event bus contract (TD-0022)', () => {
+    const EVENT_BUS =
+      'libs/shared/contracts/src/lib/interfaces/event-bus.interface.ts';
+    const source = () => tree.read(EVENT_BUS, 'utf-8') ?? '';
+
+    const useTsSolutionLayout = () => {
+      writeJson(tree, 'tsconfig.base.json', {
+        compilerOptions: {
+          composite: true,
+          declarationMap: true,
+          emitDeclarationOnly: true,
+          lib: ['es2022'],
+          module: 'nodenext',
+          moduleResolution: 'nodenext',
+          skipLibCheck: true,
+          strict: true,
+          target: 'es2022',
+        },
+      });
+      writeJson(tree, 'tsconfig.json', {
+        extends: './tsconfig.base.json',
+        files: [],
+        references: [],
+      });
+      updateJson(tree, 'package.json', (pkg) => ({
+        ...pkg,
+        workspaces: ['libs/*/*'],
+      }));
+    };
+
+    it('re-exports the kernel EventHandler and aliases the kernel EventBus', async () => {
+      await sharedKernelGenerator(tree, baseOptions);
+
+      expect(source()).toContain(
+        "export type { EventHandler } from '@tactical-ddd/core'",
+      );
+      expect(source()).toMatch(
+        /export type EventBus<TEvent extends DomainEvent = DomainEvent>\s*=\s*KernelEventBus<TEvent>/,
+      );
+    });
+
+    it('imports the kernel for types only and holds no runtime logic', async () => {
+      await sharedKernelGenerator(tree, baseOptions);
+
+      expect(source()).toContain("from '@tactical-ddd/core'");
+      expect(source()).not.toMatch(
+        /import \{[^}]*\} from '@tactical-ddd\/core'/,
+      );
+      expect(source()).not.toMatch(/\bclass\s/);
+      expect(source()).not.toMatch(/\bnew\s/);
+      expect(source()).not.toMatch(/\bfunction\b/);
+    });
+
+    it('declares the kernel in the contracts manifest (ts-solution layout)', async () => {
+      useTsSolutionLayout();
+
+      await sharedKernelGenerator(tree, { ...baseOptions, bundler: 'tsc' });
+
+      expect(
+        readJson(tree, 'libs/shared/contracts/package.json').dependencies?.[
+          '@tactical-ddd/core'
+        ],
+      ).toBeDefined();
+    });
+
+    it('follows a pinned kernel version and leaves it untouched', async () => {
+      useTsSolutionLayout();
+      updateJson(tree, 'package.json', (pkg) => {
+        pkg.dependencies = {
+          ...pkg.dependencies,
+          '@tactical-ddd/core': '0.1.5',
+        };
+        return pkg;
+      });
+
+      await sharedKernelGenerator(tree, { ...baseOptions, bundler: 'tsc' });
+
+      expect(
+        readJson(tree, 'package.json').dependencies['@tactical-ddd/core'],
+      ).toBe('0.1.5');
+      expect(
+        readJson(tree, 'libs/shared/contracts/package.json').dependencies[
+          '@tactical-ddd/core'
+        ],
+      ).toBe('0.1.5');
+    });
+
+    it('adds the kernel to the workspace when it manages no version yet', async () => {
+      await sharedKernelGenerator(tree, baseOptions);
+
+      expect(
+        readJson(tree, 'package.json').dependencies['@tactical-ddd/core'],
+      ).toBeDefined();
+    });
+  });
+
   describe('contracts barrel honors the resolved module format', () => {
     it('omits .js extensions for a CommonJS library (tsc bundler)', async () => {
       await sharedKernelGenerator(tree, { ...baseOptions, bundler: 'tsc' });
@@ -533,6 +636,7 @@ describe('shared-kernel generator', () => {
       const index = tree.read('libs/shared/contracts/src/index.ts', 'utf-8');
 
       expect(index).toContain("'./lib/interfaces/http-client.interface'");
+      expect(index).toContain("'./lib/interfaces/event-bus.interface'");
       expect(index).not.toContain('.interface.js');
     });
 
@@ -543,6 +647,7 @@ describe('shared-kernel generator', () => {
 
       expect(index).toContain("'./lib/interfaces/http-client.interface.js'");
       expect(index).toContain("'./lib/interfaces/store.interface.js'");
+      expect(index).toContain("'./lib/interfaces/event-bus.interface.js'");
     });
   });
 
@@ -653,6 +758,62 @@ describe('shared-kernel generator', () => {
       );
       expect(tree.exists('libs/shared/contracts/src/index.ts')).toBe(true);
     });
+
+    describe('the event bus contract (TD-0022)', () => {
+      const EVENT_BUS =
+        'libs/shared/contracts/src/lib/interfaces/event-bus.interface.ts';
+      const BARREL = 'libs/shared/contracts/src/index.ts';
+      let log: jest.SpyInstance;
+
+      beforeEach(() => {
+        log = jest.spyOn(console, 'log').mockImplementation(() => undefined);
+      });
+
+      afterEach(() => {
+        log.mockRestore();
+      });
+
+      const loggedLines = () =>
+        log.mock.calls.map((call: unknown[]) => String(call[0]));
+
+      it('changes nothing on a second run', async () => {
+        await sharedKernelGenerator(tree, { ...baseOptions, bundler: 'tsc' });
+
+        const snapshot = () =>
+          [
+            EVENT_BUS,
+            BARREL,
+            'libs/shared/contracts/package.json',
+            'package.json',
+          ].map((file) => tree.read(file, 'utf-8'));
+        const before = snapshot();
+        log.mockClear();
+
+        await sharedKernelGenerator(tree, { ...baseOptions, bundler: 'tsc' });
+
+        expect(snapshot()).toEqual(before);
+        expect(
+          loggedLines().filter((line) => line.includes('by hand')),
+        ).toEqual([]);
+      });
+
+      it('does not rewrite an existing library and names the file to add by hand', async () => {
+        await sharedKernelGenerator(tree, baseOptions);
+        tree.delete(EVENT_BUS);
+        const barrel = tree.read(BARREL, 'utf-8');
+        log.mockClear();
+
+        await sharedKernelGenerator(tree, baseOptions);
+
+        expect(tree.exists(EVENT_BUS)).toBe(false);
+        expect(
+          loggedLines().filter((line) =>
+            line.includes('event-bus.interface.ts'),
+          ),
+        ).toHaveLength(1);
+        expect(tree.read(BARREL, 'utf-8')).toBe(barrel);
+      });
+    });
   });
   describe('file roles (TD-0023)', () => {
     // Every file the generator writes under `libs/**/src` carries a role
@@ -665,6 +826,9 @@ describe('shared-kernel generator', () => {
       async (_, options) => {
         await sharedKernelGenerator(tree, { ...baseOptions, ...options });
 
+        expect(tree.listChanges().map((change) => change.path)).toContain(
+          'libs/shared/contracts/src/lib/interfaces/event-bus.interface.ts',
+        );
         expect(filesWithoutRole(tree)).toEqual([]);
       },
     );

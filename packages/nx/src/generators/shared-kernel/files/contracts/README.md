@@ -5,11 +5,14 @@ language every layer is allowed to depend on.
 
 - **Tags:** `scope:shared`, `type:contracts`
 - **May import:** nothing. This is the root of the dependency graph.
-- **Contains:** type-level declarations only — no runtime logic, no framework code.
+- **Contains:** type-level declarations and DI tokens only — no runtime logic,
+  no framework code.
 
 ## What goes here
 
-- Cross-cutting interfaces and their DI tokens (e.g. `HttpClient`, `Store`).
+- Cross-cutting interfaces and their DI tokens (e.g. `HttpClient`, `Store`),
+  and the `EventBus` alias over the kernel port with its `EventBus.$` token
+  (TD-0022).
 - Shared DTOs and API request/response shapes.
 - Global type aliases, enums and union types reused across domains.
 
