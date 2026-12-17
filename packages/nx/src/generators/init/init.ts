@@ -11,8 +11,11 @@ import {
 } from '@nx/devkit';
 
 import type { InitGeneratorSchema } from './schema';
-import { DEP_CONSTRAINTS } from './module-boundaries';
-import { applyDepConstraints } from '../../utils/eslint-module-boundaries';
+import { DEP_CONSTRAINTS, PLATFORM_DEP_CONSTRAINTS } from './module-boundaries';
+import {
+  addMissingDepConstraints,
+  applyDepConstraints,
+} from '../../utils/eslint-module-boundaries';
 import {
   reactNativeRuntimeDependencies,
   reactRuntimeDependencies,
@@ -79,6 +82,12 @@ export async function initGenerator(
   // the architecture is enforced at lint time. Skipped (with a warning) when
   // the workspace has no ESLint config — e.g. `linter: none`.
   applyDepConstraints(tree, DEP_CONSTRAINTS);
+
+  // The platform exclusions (TD-0021) are added only when their source tag is
+  // missing: an entry the workspace extended (e.g. with
+  // `bannedExternalImports`) is never replaced. Skipped with the same warning
+  // when there is no ESLint config.
+  addMissingDepConstraints(tree, PLATFORM_DEP_CONSTRAINTS);
 
   // The workspace jest preset exists once the first jest library is generated
   // (the shared kernel above); it carries the `transformIgnorePatterns` that

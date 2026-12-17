@@ -11,7 +11,11 @@ import {
 
 import { initGenerator } from './init';
 import { InitGeneratorSchema } from './schema';
-import { DEP_CONSTRAINTS } from './module-boundaries';
+import {
+  APP_DEP_CONSTRAINT,
+  DEP_CONSTRAINTS,
+  PLATFORM_DEP_CONSTRAINTS,
+} from './module-boundaries';
 import { LibraryScope } from '../../types';
 
 // Prettier v3 ships as ESM behind a CJS shim whose top-level `import()` throws
@@ -28,6 +32,13 @@ jest.mock('prettier', () => ({
 }));
 
 const ESLINT_CONFIG = 'eslint.config.mjs';
+
+/** The config text without whitespace, so assertions ignore the printer's layout. */
+const compact = (text: string): string => text.replace(/\s/g, '');
+
+/** Matches a `sourceTag` entry whatever quote style the printer used. */
+const sourceTagPattern = (tag: string): RegExp =>
+  new RegExp(`sourceTag["']?:["']${tag}["']`, 'g');
 
 const ROOT_ESLINT_WITH_RULE = `import nx from '@nx/eslint-plugin';
 
@@ -370,6 +381,93 @@ describe('init generator', () => {
       expect(config).toContain('@nx/enforce-module-boundaries');
       expect(config).toContain('onlyDependOnLibsWithTags');
       expect(config).toContain(LibraryScope.Shared);
+      expect(config).toContain('notDependOnLibsWithTags');
+      for (const { sourceTag } of PLATFORM_DEP_CONSTRAINTS) {
+        expect(config).toContain(sourceTag);
+      }
+    });
+
+    it('writes the type:app entry and the three platform exclusions (TD-0018, TD-0021)', async () => {
+      await initGenerator(tree, baseOptions);
+
+      const config = compact(tree.read(ESLINT_CONFIG, 'utf-8') ?? '');
+
+      expect(config).toContain('notDependOnLibsWithTags');
+      for (const { sourceTag } of [
+        APP_DEP_CONSTRAINT,
+        ...PLATFORM_DEP_CONSTRAINTS,
+      ]) {
+        expect(config.match(sourceTagPattern(sourceTag))).toHaveLength(1);
+      }
+      expect(config.replace(/'/g, '"')).toContain(
+        compact(JSON.stringify(APP_DEP_CONSTRAINT.onlyDependOnLibsWithTags)),
+      );
+    });
+
+    it('writes the TD-0018 lists for features and core', async () => {
+      await initGenerator(tree, baseOptions);
+
+      const config = compact(tree.read(ESLINT_CONFIG, 'utf-8') ?? '').replace(
+        /'/g,
+        '"',
+      );
+      const listOf = (tag: string): string =>
+        config.match(
+          new RegExp(
+            `sourceTag"?:"${tag}","?onlyDependOnLibsWithTags"?:(\\[[^\\]]*\\])`,
+          ),
+        )?.[1] ?? '';
+
+      expect(listOf('type:features')).toBe(
+        JSON.stringify([
+          'type:contracts',
+          'type:utils',
+          'type:ui',
+          'type:testing',
+          'type:features',
+        ]),
+      );
+      expect(listOf('type:core')).toBe(
+        JSON.stringify(['type:contracts', 'type:utils', 'type:core']),
+      );
+      expect(listOf('type:core')).not.toContain('type:infrastructure');
+    });
+
+    it('keeps a platform:web entry the workspace extended across re-runs (TD-0021)', async () => {
+      tree.write(
+        ESLINT_CONFIG,
+        ROOT_ESLINT_WITH_RULE.replace(
+          'depConstraints: [],',
+          `depConstraints: [
+            {
+              sourceTag: 'platform:web',
+              notDependOnLibsWithTags: ['platform:node', 'platform:native'],
+              bannedExternalImports: ['react-native', 'react-native-*'],
+            },
+          ],`,
+        ),
+      );
+
+      await initGenerator(tree, baseOptions);
+      await initGenerator(tree, baseOptions);
+
+      const config = compact(tree.read(ESLINT_CONFIG, 'utf-8') ?? '');
+
+      expect(config).toContain('bannedExternalImports');
+      expect(config).toMatch(/["']react-native["']/);
+      expect(config).toMatch(/["']react-native-\*["']/);
+      expect(config.match(sourceTagPattern('platform:web'))).toHaveLength(1);
+      expect(config.match(sourceTagPattern('platform:node'))).toHaveLength(1);
+      expect(config.match(sourceTagPattern('platform:native'))).toHaveLength(1);
+    });
+
+    it('produces the same config on a second run', async () => {
+      await initGenerator(tree, baseOptions);
+      const once = tree.read(ESLINT_CONFIG, 'utf-8');
+
+      await initGenerator(tree, baseOptions);
+
+      expect(tree.read(ESLINT_CONFIG, 'utf-8')).toBe(once);
     });
 
     it('re-running init leaves the module-boundary rule intact (idempotent)', async () => {
