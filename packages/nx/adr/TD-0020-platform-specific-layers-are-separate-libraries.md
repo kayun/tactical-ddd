@@ -1,6 +1,6 @@
 # TD-0020 — A layer that depends on a platform is its own library, named and tagged by its platform
 
-- **Status:** accepted
+- **Status:** accepted; amended 2026-12-18 (`--platform` contradicts the preset only in a run that writes `ui` or `features`)
 - **Date:** 2026-12-17
 - **Scope:** the `ui`, `features` and `infrastructure` libraries of a context and of the shared kernel that import a platform SDK — their directory, package name and tags, the two places an adapter can live, and the `domain` and `shared-kernel` generator options that write them; narrows [TD-0004](./TD-0004-inward-dependencies-inside-core.md) and [TD-0005](./TD-0005-shared-kernel-stays-business-agnostic.md)
 
@@ -157,8 +157,11 @@ context resolution, tagging and per-domain boundary rule. The effective
 platform is `--platform`, or the one the preset implies when it is omitted;
 `--platform` suffixes the `ui`, `features` and `infrastructure` libraries of
 that run; `infrastructure` without an effective platform, or a `--platform`
-that contradicts the preset (`--preset=lit --platform=native`, any UI preset
-with `node`), is rejected with an error naming this record; a run that would
+that contradicts the preset in a run that writes `ui` or `features`
+(`--preset=lit --platform=native`, any UI preset with `node`), is rejected with
+an error naming this record — the preset decides only those two layers, so
+`--layers=infrastructure --platform=node` in a `react-native` workspace is
+valid _(amended 2026-12-18)_; a run that would
 create a second library for the same context, layer and platform is skipped
 with a warning. `shared-kernel` gains `--platforms` (a list of `node`, `web`,
 `native`) and writes `libs/shared/infrastructure-<platform>` for each, plus
