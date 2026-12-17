@@ -141,6 +141,82 @@ describe('agentsContextSyncGenerator', () => {
     });
   });
 
+  describe('the guide content', () => {
+    const createdGuide = async (): Promise<string> => {
+      await agentsContextSyncGenerator(tree);
+      return tree.read('AGENTS.md', 'utf-8') ?? '';
+    };
+
+    it('points to the context map and lists no contexts', async () => {
+      const guide = await createdGuide();
+
+      expect(guide).toContain(`(./${CONTEXT_MAP_PATH})`);
+      expect(guide).toContain('--directory=libs/<name>');
+      expect(guide).toContain('libs/<context>/<layer>');
+      expect(guide).toContain('apps/<app>/src');
+    });
+
+    it('describes platform tags and boundaries', async () => {
+      const guide = await createdGuide();
+
+      expect(guide).toContain('platform:web');
+      expect(guide).toContain('platform:native');
+      expect(guide).toContain('platform:node');
+      expect(guide).toContain('<layer>-<platform>');
+      expect(guide).toContain('type:app');
+      expect(guide).toContain('`node:*`');
+      expect(guide).toContain('notDependOnLibsWithTags');
+      expect(guide).not.toContain('still permits');
+    });
+
+    it('declares ports in application/ports', async () => {
+      const guide = await createdGuide();
+
+      expect(guide).toContain('application/ports/<x>.port.ts');
+      expect(guide).toContain(
+        'infrastructure/{resolvers,repositories,adapters}',
+      );
+      expect(guide).toContain('infrastructure-<platform>');
+      expect(guide).not.toContain('`domain`/`application`');
+      expect(guide).not.toContain('domain/application');
+    });
+
+    it('says a facade carries no lifecycle', async () => {
+      const guide = await createdGuide();
+
+      expect(guide).toContain('A facade carries no lifecycle');
+      expect(guide).toContain('`dispose`');
+      expect(guide).toContain('start<Name>(container)');
+    });
+
+    it('points to the TD-0023 file-role table', async () => {
+      const guide = await createdGuide();
+
+      expect(guide).toContain('TD-0023');
+      expect(guide).toContain('.port.ts');
+      expect(guide).toContain('.use-case.ts');
+      expect(guide).toContain('(#architecture-decisions)');
+    });
+
+    it('leaves no EJS tag, one pointer block and the numbered headings', async () => {
+      const guide = await createdGuide();
+
+      expect(guide).not.toMatch(/<%|%>/);
+      expect(guide.split('tactical-ddd:adr-index:start').length - 1).toBe(1);
+      for (const heading of [
+        '## 2. Workspace layout',
+        '## 3. Tags & boundaries (the law)',
+        '## 6. Cross-domain communication',
+        '## 7. "Where do I put …?"',
+        '## 8. Adding things — use the generators',
+        '## 9. Conventions',
+        "## 10. Do / Don't",
+      ]) {
+        expect(guide).toContain(`\n${heading}\n`);
+      }
+    });
+  });
+
   it('removes a copy the plugin no longer ships', async () => {
     tree.write(`${TARGET}/TD-9999-withdrawn.md`, 'stale');
 
