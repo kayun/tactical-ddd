@@ -15,8 +15,18 @@ import {
 import { dirname, resolve } from 'path';
 
 import type { CompositionRootGeneratorSchema } from './schema';
-import { LibraryType } from '../../types';
+import {
+  APP_DEP_CONSTRAINT,
+  PLATFORM_DEP_CONSTRAINTS,
+} from '../init/module-boundaries';
+import { LibraryPlatform, LibraryType } from '../../types';
+import { classifyAppPlatform } from '../../utils/classify-app-platform';
+import {
+  addMissingDepConstraints,
+  applyDepConstraints,
+} from '../../utils/eslint-module-boundaries';
 import { info, warning } from '../../utils/logger';
+import { addProjectTags } from '../../utils/project-tags';
 import { declaredPackages } from '../../utils/declared-packages';
 import {
   INVERSIFY_PACKAGE,
@@ -128,11 +138,70 @@ export async function compositionRootGenerator(
     });
   }
 
+  tagApplication(tree, options.project, app, options.preset);
+
+  // The `type:app` entry is written through the replacing merge, as `init`
+  // writes it (TD-0018), so a workspace set up before it gets it too. The
+  // platform entries are added only when missing, so a workspace's own keys
+  // on them survive (TD-0021). The guard keeps a workspace without an ESLint
+  // config from being warned twice.
+  if (applyDepConstraints(tree, [APP_DEP_CONSTRAINT])) {
+    addMissingDepConstraints(tree, PLATFORM_DEP_CONSTRAINTS);
+  }
+
   logMountingSnippet(options.preset);
 
   await formatFiles(tree);
 
   return runTasksInSerial(...tasks);
+}
+
+const PLATFORM_TAGS: readonly string[] = Object.values(LibraryPlatform);
+
+/**
+ * Tags the application `type:app` (TD-0018) and, when it carries no platform
+ * tag yet, `platform:<p>` from its configuration or the preset (TD-0021). A
+ * tag is never removed: an existing platform tag is kept, and a configuration
+ * that reads otherwise is only reported.
+ */
+function tagApplication(
+  tree: Tree,
+  projectName: string,
+  app: ProjectConfiguration,
+  preset: CompositionRootGeneratorSchema['preset'],
+): void {
+  const current = app.tags ?? [];
+  const existing = current.find((tag) => PLATFORM_TAGS.includes(tag));
+  const classification = classifyAppPlatform(tree, app, preset);
+  const tags: string[] = [LibraryType.App];
+
+  if (existing !== undefined) {
+    if (
+      classification.platform !== undefined &&
+      classification.platform !== existing
+    ) {
+      warning(
+        `${projectName} keeps ${existing}; its configuration reads as ${classification.platform} (${classification.reason}). The tag was not changed (TD-0021).`,
+      );
+    }
+  } else if (classification.platform !== undefined) {
+    tags.push(classification.platform);
+  } else {
+    warning(
+      `${projectName} was not tagged with a platform: ${classification.reason}. Add platform:node, platform:web or platform:native to it by hand (TD-0021).`,
+    );
+  }
+
+  const added = addProjectTags(tree, app, tags);
+
+  if (added.length > 0) {
+    const platform = added.find((tag) => PLATFORM_TAGS.includes(tag));
+    info(
+      platform === undefined
+        ? `${projectName} tagged ${added.join(', ')}.`
+        : `${projectName} tagged ${added.join(', ')} (${platform} from ${classification.reason}).`,
+    );
+  }
 }
 
 /**

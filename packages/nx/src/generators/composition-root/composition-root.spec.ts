@@ -8,6 +8,7 @@ import {
 } from '@nx/devkit';
 
 import { compositionRootGenerator } from './composition-root';
+import { APP_DEP_CONSTRAINT } from '../init/module-boundaries';
 import { domainGenerator } from '../domain/domain';
 import { DomainGeneratorSchema } from '../domain/schema';
 import * as publicApi from '../../index';
@@ -395,6 +396,198 @@ describe('composition-root generator', () => {
       expect(log).toHaveBeenCalledWith(
         expect.stringContaining("await import('./app-root')"),
       );
+    });
+  });
+
+  describe('tags and boundaries (TD-0018)', () => {
+    const originalFlatConfig = process.env.ESLINT_USE_FLAT_CONFIG;
+
+    beforeEach(() => {
+      process.env.ESLINT_USE_FLAT_CONFIG = 'true';
+    });
+
+    afterEach(() => {
+      if (originalFlatConfig === undefined) {
+        delete process.env.ESLINT_USE_FLAT_CONFIG;
+      } else {
+        process.env.ESLINT_USE_FLAT_CONFIG = originalFlatConfig;
+      }
+    });
+
+    // The AST helpers write the rule options as JSON, so either quote may appear.
+    const entry = (tag: string): RegExp =>
+      new RegExp(`["']?sourceTag["']?: ["']${tag}["']`, 'g');
+
+    const tagsOf = (file = 'apps/web/project.json'): string[] =>
+      readJson<{ tags?: string[] }>(tree, file).tags ?? [];
+
+    it('tags the application type:app once, however often it runs', async () => {
+      await compositionRootGenerator(tree, { project: APP });
+      await compositionRootGenerator(tree, { project: APP });
+
+      expect(tagsOf().filter((tag) => tag === 'type:app')).toHaveLength(1);
+    });
+
+    it('writes into package.json nx.tags when the app keeps its tags there', async () => {
+      updateJson(tree, 'package.json', (pkg) => ({
+        ...pkg,
+        workspaces: ['apps/*'],
+      }));
+      writeJson(tree, 'apps/api/package.json', {
+        name: 'api',
+        nx: { projectType: 'application', tags: ['scope:x'] },
+      });
+
+      await compositionRootGenerator(tree, { project: 'api' });
+
+      const manifest = readJson<{ nx: { tags: string[] } }>(
+        tree,
+        'apps/api/package.json',
+      );
+      expect(manifest.nx.tags[0]).toBe('scope:x');
+      expect(manifest.nx.tags).toContain('type:app');
+      expect(tree.exists('apps/api/project.json')).toBe(false);
+    });
+
+    it('writes the type:app constraint and the platform entries into the ESLint config', async () => {
+      tree.write('eslint.config.mjs', 'export default [];\n');
+
+      await compositionRootGenerator(tree, { project: APP });
+
+      const config = tree.read('eslint.config.mjs', 'utf-8') ?? '';
+      expect(config).toMatch(entry('type:app'));
+      for (const tag of APP_DEP_CONSTRAINT.onlyDependOnLibsWithTags ?? []) {
+        expect(config).toMatch(new RegExp(`["']${tag}["']`));
+      }
+      expect(config).toMatch(entry('platform:web'));
+      expect(config).toMatch(entry('platform:native'));
+      expect(config).toMatch(entry('platform:node'));
+      expect(config).toContain('notDependOnLibsWithTags');
+    });
+
+    it('keeps the keys a workspace added to a platform entry', async () => {
+      tree.write(
+        'eslint.config.mjs',
+        `export default [
+  {
+    files: ['**/*.ts'],
+    rules: {
+      '@nx/enforce-module-boundaries': [
+        'error',
+        {
+          depConstraints: [
+            {
+              sourceTag: 'platform:web',
+              notDependOnLibsWithTags: ['platform:node'],
+              bannedExternalImports: ['fs'],
+            },
+          ],
+        },
+      ],
+    },
+  },
+];
+`,
+      );
+
+      await compositionRootGenerator(tree, { project: APP });
+
+      const config = tree.read('eslint.config.mjs', 'utf-8') ?? '';
+      expect(config).toContain('bannedExternalImports');
+      expect(config).toMatch(entry('type:app'));
+      expect(config.match(entry('platform:web'))).toHaveLength(1);
+    });
+
+    it('warns once and writes no ESLint config when the workspace has none', async () => {
+      await compositionRootGenerator(tree, { project: APP });
+
+      const eslintWarnings = warn.mock.calls
+        .map((call) => String(call[0]))
+        .filter((message) =>
+          message.includes('No supported ESLint config found'),
+        );
+      expect(eslintWarnings).toHaveLength(1);
+      expect(
+        tree.children('').filter((file) => file.startsWith('eslint.config')),
+      ).toEqual([]);
+      expect(tagsOf()).toContain('type:app');
+    });
+
+    it('changes nothing on a second run', async () => {
+      tree.write('eslint.config.mjs', 'export default [];\n');
+      tree.write('apps/web/vite.config.ts', 'export default {};\n');
+
+      await compositionRootGenerator(tree, { project: APP });
+      const project = tree.read('apps/web/project.json', 'utf-8');
+      const config = tree.read('eslint.config.mjs', 'utf-8');
+
+      await compositionRootGenerator(tree, { project: APP });
+
+      expect(tree.read('apps/web/project.json', 'utf-8')).toBe(project);
+      expect(tree.read('eslint.config.mjs', 'utf-8')).toBe(config);
+    });
+  });
+
+  describe('platform tag (TD-0021)', () => {
+    const tags = (): string[] =>
+      readJson<{ tags?: string[] }>(tree, 'apps/web/project.json').tags ?? [];
+    const warned = (): string =>
+      warn.mock.calls.map((call) => String(call[0])).join('\n');
+
+    it('tags a React Native app platform:native', async () => {
+      tree.write('apps/web/metro.config.js', 'module.exports = {};\n');
+
+      await compositionRootGenerator(tree, { project: APP });
+
+      expect(tags()).toEqual(['type:app', 'platform:native']);
+    });
+
+    it('tags a browser app platform:web', async () => {
+      tree.write('apps/web/vite.config.ts', 'export default {};\n');
+
+      await compositionRootGenerator(tree, { project: APP });
+
+      expect(tags()).toEqual(['type:app', 'platform:web']);
+    });
+
+    it('tags a Node app platform:node', async () => {
+      updateJson(tree, 'apps/web/project.json', (project) => ({
+        ...project,
+        targets: { serve: { executor: '@nx/js:node', options: {} } },
+      }));
+
+      await compositionRootGenerator(tree, { project: APP });
+
+      expect(tags()).toEqual(['type:app', 'platform:node']);
+    });
+
+    it('falls back to the preset when the configuration shows no sign', async () => {
+      await compositionRootGenerator(tree, { project: APP, preset: 'react' });
+
+      expect(tags()).toEqual(['type:app', 'platform:web']);
+    });
+
+    it('adds no platform tag to an app it cannot classify, and says which to add', async () => {
+      await compositionRootGenerator(tree, { project: APP });
+
+      expect(tags()).toEqual(['type:app']);
+      expect(warned()).toContain('platform:node');
+      expect(warned()).toContain('platform:web');
+      expect(warned()).toContain('platform:native');
+    });
+
+    it('keeps an existing platform tag and only reports a disagreeing configuration', async () => {
+      updateJson(tree, 'apps/web/project.json', (project) => ({
+        ...project,
+        tags: ['platform:web'],
+      }));
+      tree.write('apps/web/metro.config.js', 'module.exports = {};\n');
+
+      await compositionRootGenerator(tree, { project: APP });
+
+      expect(tags()).toEqual(['platform:web', 'type:app']);
+      expect(warned()).toContain('keeps platform:web');
+      expect(warned()).toContain('platform:native');
     });
   });
 
