@@ -192,6 +192,81 @@ describe('agentsContextSyncGenerator', () => {
       expect(guide).not.toContain('domain/application');
     });
 
+    it('describes the ports library and its row in the matrix', async () => {
+      const guide = await createdGuide();
+
+      expect(guide).toContain('type:ports');
+      expect(guide).toContain('--layers=ports');
+      expect(guide).toContain('ports/src/lib/<x>.port.ts');
+      expect(guide).toContain('src/lib/<x>-config.port.ts');
+      // Ports reach contracts only; core and infrastructure-<p> reach ports
+      // (the `type:ports` entries of `DEP_CONSTRAINTS`).
+      expect(guide).toContain(
+        '| **`<domain>/ports`** (`type:ports`) | ✅ | ❌ | ❌ | ✅ | ❌ | — | ❌ | ✅ | ❌ |',
+      );
+      expect(guide).toContain(
+        '| **`<domain>/core`** | ✅ | ✅ | ❌ | ✅ | — | ✅ | ❌ | ✅ | ❌ |',
+      );
+      expect(guide).toContain(
+        '| **`<domain>/infrastructure-<p>`** | ✅ | ✅ | ✅ | ✅ | ❌ | ✅ | — | ✅ | ❌ |',
+      );
+      // A platform port is no longer a `contracts` interface (TD-0024).
+      expect(guide).not.toContain('src/lib/interfaces/<x>.interface.ts');
+    });
+
+    it('declares a sibling from the first file that imports it', async () => {
+      await agentsContextSyncGenerator(tree, { prefix: '@my-org' });
+
+      const guide = tree.read('AGENTS.md', 'utf-8') ?? '';
+
+      expect(guide).toContain('@my-org/<context>-ports');
+      expect(guide).toContain('from the first file');
+      expect(guide).toContain('@nx/dependency-checks');
+    });
+
+    it('names the HTTP transport and the resolver base', async () => {
+      const guide = await createdGuide();
+
+      expect(guide).toContain('HttpTransport.$');
+      expect(guide).toContain('FetchHttpTransport');
+      expect(guide).toContain('FetchHttpTransportConfigPort');
+      // An older workspace may implement `HttpTransport` with another class.
+      expect(guide).toContain(
+        '`FetchHttpTransport` when the shared kernel scaffolded it',
+      );
+      expect(guide).toContain('extends HttpResolver');
+      expect(guide).not.toContain('HttpClient');
+      expect(guide).not.toContain('`Store`');
+    });
+
+    it('says where Loadable is created', async () => {
+      const guide = await createdGuide();
+
+      expect(guide).toContain('`Loadable`');
+      expect(guide).toContain('loading()');
+      expect(guide).toContain('ready(');
+      expect(guide).toContain('failed(');
+      expect(guide).toContain('returns the watch unchanged');
+    });
+
+    it('cites only shipped, accepted records', async () => {
+      const guide = await createdGuide();
+      const cited = [...new Set(guide.match(/TD-\d{4}/g) ?? [])];
+
+      expect(cited.length).toBeGreaterThan(0);
+      for (const id of cited) {
+        const file = shippedRecords().find((name) => name.startsWith(`${id}-`));
+        expect(file).toBeDefined();
+        const status = readFileSync(resolve(ADR_SOURCE, file ?? ''), 'utf-8')
+          .split('\n')
+          .find((line) => line.startsWith('- **Status:**'));
+        expect({
+          id,
+          status: status?.replace('- **Status:**', '').trim(),
+        }).toEqual({ id, status: expect.stringMatching(/^accepted/) });
+      }
+    });
+
     it('says a facade carries no lifecycle', async () => {
       const guide = await createdGuide();
 

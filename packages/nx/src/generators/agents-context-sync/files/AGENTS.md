@@ -23,18 +23,19 @@ Read this before adding or moving any file.
 
 ### Allowed-dependency matrix
 
-| From ↓ \ May import → | shared/contracts | shared/utils | `shared/infrastructure[-<p>]` | own contracts | own core | own `infrastructure-<p>` | another domain's **contracts** | another domain's core/ui/features/infrastructure |
-| --------------------- | :--------------: | :----------: | :---------------------------: | :-----------: | :------: | :----------------------: | :----------------------------: | :----------------------------------------------: |
-| **shared/contracts** | — | ❌ | ❌ | — | — | — | — | — |
-| **shared/utils** | ✅ | — | ❌ | — | — | — | — | — |
-| **`shared/infrastructure[-<p>]`** | ✅ | ✅ | — | — | — | — | — | — |
-| **`<domain>/contracts`** | ✅ | ❌ | ❌ | — | ❌ | ❌ | ❌ | ❌ |
-| **`<domain>/core`** | ✅ | ✅ | ❌ | ✅ | — | ❌ | ✅ | ❌ |
-| **`<domain>/ui[-<p>]`, `/features[-<p>]`** | ✅ | ✅ | ❌ | ✅ | ❌ | ❌ | ✅ | ❌ |
-| **`<domain>/infrastructure-<p>`** | ✅ | ✅ | ✅ | ✅ | ❌ | — | ✅ | ❌ |
-| **`apps/<app>`** (`type:app`) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| From ↓ \ May import → | shared/contracts | shared/utils | `shared/infrastructure[-<p>]` | own contracts | own core | own ports | own `infrastructure-<p>` | another domain's **contracts** | another domain's core/ports/ui/features/infrastructure |
+| --------------------- | :--------------: | :----------: | :---------------------------: | :-----------: | :------: | :-------: | :----------------------: | :----------------------------: | :----------------------------------------------------: |
+| **shared/contracts** | — | ❌ | ❌ | — | — | — | — | — | — |
+| **shared/utils** | ✅ | — | ❌ | — | — | — | — | — | — |
+| **`shared/infrastructure[-<p>]`** | ✅ | ✅ | — | — | — | — | — | — | — |
+| **`<domain>/contracts`** | ✅ | ❌ | ❌ | — | ❌ | ❌ | ❌ | ❌ | ❌ |
+| **`<domain>/ports`** (`type:ports`) | ✅ | ❌ | ❌ | ✅ | ❌ | — | ❌ | ✅ | ❌ |
+| **`<domain>/core`** | ✅ | ✅ | ❌ | ✅ | — | ✅ | ❌ | ✅ | ❌ |
+| **`<domain>/ui[-<p>]`, `/features[-<p>]`** | ✅ | ✅ | ❌ | ✅ | ❌ | ❌ | ❌ | ✅ | ❌ |
+| **`<domain>/infrastructure-<p>`** | ✅ | ✅ | ✅ | ✅ | ❌ | ✅ | — | ✅ | ❌ |
+| **`apps/<app>`** (`type:app`) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 
-❌ = will fail `nx lint`. The shared kernel must stay business-agnostic; domains stay isolated from each other except through published contracts. On top of the matrix, a `platform:<p>` project only reaches projects of the same platform or of none (see [§3](#3-tags--boundaries-the-law)). `features` reaches its own domain through `<Name>Facade.$`; only the application — the composition root — imports a `core` or an infrastructure library.
+❌ = will fail `nx lint`. The shared kernel must stay business-agnostic; domains stay isolated from each other except through published contracts. On top of the matrix, a `platform:<p>` project only reaches projects of the same platform or of none (see [§3](#3-tags--boundaries-the-law)). `features` reaches its own domain through `<Name>Facade.$`; only the application — the composition root — imports a `core` or an infrastructure library. A `ports` library is imported only by its own `core` and `infrastructure-<p>`, by a `type:testing` library and by the application (TD-0024); it imports `contracts` and nothing else.
 
 ---
 
@@ -65,6 +66,7 @@ libs/
     ui-<p>/                # scope:shared  type:ui  platform:<p>               (shared-kernel --platforms, web|native)
   <context>/               # one bounded context; the folder name is its domain:<name>
     contracts/             # scope:domain  domain:<name>  type:contracts
+    ports/                 # scope:domain  domain:<name>  type:ports      (--layers=ports, or with --layers=infrastructure)
     core/                  # scope:domain  domain:<name>  type:core
     ui/                    # scope:domain  domain:<name>  type:ui  platform:<preset's>        (preset only)
     features/              # scope:domain  domain:<name>  type:features  platform:<preset's>  (preset only)
@@ -102,24 +104,28 @@ them to import rules. The tag vocabulary:
 - **Domain** — `domain:<name>` (e.g. `domain:auth`). A per-domain rule confines a
   domain to itself, the shared kernel, and other domains' `type:contracts`. This is
   what actually prevents `domain:auth` from importing `domain:payments` internals.
-- **Type** — the layer: `type:contracts`, `type:core`, `type:utils`,
-  `type:infrastructure`, `type:ui`, `type:features`, and `type:app` for an
-  application — the composition root, the only project that may import a `core`
-  or an infrastructure library.
+- **Type** — the layer: `type:contracts`, `type:ports`, `type:core`,
+  `type:utils`, `type:infrastructure`, `type:ui`, `type:features`, and
+  `type:app` for an application — the composition root, the only project that
+  may import a `core` or an infrastructure library. `type:ports` is a context's
+  `ports` library (TD-0024): it depends on `type:contracts` and `type:ports`
+  only, and only `type:core`, `type:infrastructure`, `type:testing` and
+  `type:app` may depend on it.
 - **Platform** — `platform:node`, `platform:web` or `platform:native`, carried by
   every `<layer>-<platform>` library (`ui-web`, `features-native`,
   `infrastructure-node`, …), by a preset's unsuffixed `ui`/`features` (react, vue,
   lit → `platform:web`; react-native → `platform:native`; none → no platform tag)
-  and by applications. `contracts`, `core` and
+  and by applications. `contracts`, `ports`, `core` and
   `shared/{contracts,utils,infrastructure}` never carry one: they run everywhere.
 
 Platform rules:
 
 - A `platform:*` project never depends on a project of another platform,
   directly or transitively (`notDependOnLibsWithTags` in the root ESLint config).
-- An infrastructure library of a context is always `infrastructure-<platform>`;
-  there is no unsuffixed `infrastructure` inside a context. Code that needs no
-  platform SDK (ports and pure JS) stays in `core/src/lib/infrastructure/`.
+- An infrastructure library of a context is always `infrastructure-<platform>`,
+  behind a port in its context's `ports` library (TD-0024); there is no
+  unsuffixed `infrastructure` inside a context. Code that needs no platform SDK
+  (ports and pure JS) stays in `core/src/lib/infrastructure/`.
 - Every `platform:web` and `platform:native` project carries a `node:*`
   `no-restricted-imports` block in its own ESLint config. When code there needs a
   Node built-in, move it to a `-node` library behind a port — never relax the
@@ -136,10 +142,10 @@ Global building blocks reused everywhere. **No business logic.**
 
 | Library | Put here | Never put here | May import |
 | ------- | -------- | -------------- | ---------- |
-| **shared/contracts** | Global interfaces & DI tokens (`HttpClient`, `Store`), shared DTOs, API request/response shapes, global type aliases/enums. | Implementations, anything that imports another lib. | nothing |
+| **shared/contracts** | Global interfaces & DI tokens: `HttpTransport` with its `HttpTransport.$` token, the `EventBus` token, the port of any other business-agnostic shared adapter (there is no `libs/shared/ports`). Shared DTOs, API request/response shapes, global type aliases/enums. | Implementations, anything that imports another lib. | nothing |
 | **shared/utils** | Pure, side-effect-free helpers: date/string/number/math, array/object transforms, type guards. | I/O, framework code, business rules. | shared/contracts |
-| **shared/infrastructure** | Concrete adapters for cross-cutting tech that need no platform SDK (ports and pure JS): HTTP/WS clients implementing `HttpClient`, query-client setup. | Types-only declarations, business/domain logic, a platform SDK or a Node built-in. | shared/contracts, shared/utils |
-| **`shared/infrastructure-<p>`** | Adapters for cross-cutting tech that need the platform: storage implementing `Store` on the device, a Node HTTP agent. Tagged `platform:<p>`. | Business words, a re-export from `shared/infrastructure`. | shared/contracts, shared/utils, shared/infrastructure |
+| **shared/infrastructure** | Concrete adapters for cross-cutting tech that need no platform SDK (ports and pure JS): the `HttpTransport` adapter — `FetchHttpTransport` over the global `fetch` when the shared kernel scaffolded it, with its config port `FetchHttpTransportConfigPort` beside it (`fetch-http-transport-config.port.ts`, implemented by the application), or whatever already implements `HttpTransport` in an older workspace; query-client setup. | Types-only declarations, business/domain logic, a platform SDK or a Node built-in. | shared/contracts, shared/utils |
+| **`shared/infrastructure-<p>`** | Adapters for cross-cutting tech that need the platform: storage over the device's API implementing a `shared/contracts` port, a Node HTTP agent. Tagged `platform:<p>`. | Business words, a re-export from `shared/infrastructure`. | shared/contracts, shared/utils, shared/infrastructure |
 | **`shared/ui-<p>`** | The design system for one platform (web or native): presentational building blocks. Tagged `platform:<p>`. | Business words, imports of a domain library or of another platform. | shared/contracts, shared/utils, `shared/ui-<p>` |
 
 ---
@@ -158,10 +164,40 @@ Global building blocks reused everywhere. **No business logic.**
   its own facade command. Never inject `<Name>Facade.$` typed as
   `Core<Name>Facade`.
 - A port another library implements (a platform adapter, the application's
-  config) is published here as `src/lib/interfaces/<x>.interface.ts` with its
-  `$` token.
+  config) is **not** declared here: it goes to the context's `ports` library, described
+  below (TD-0024). `contracts` is what other contexts and screens read.
 - Domain events, DTOs, and the public types other domains are allowed to consume.
 - **Types only**, plus DI tokens and string `enum`s (statuses, kinds — closed sets of published values). No behaviour. May import `shared/contracts`. Nothing may reach past this into `core`.
+
+### `<domain>/ports` — the ports implemented outside core
+*(created on demand: `--layers=ports`, or by a run that writes an infrastructure
+layer when the context has none; a context with no platform adapter and no
+config port has none)*
+
+- The ports of this context that something **outside `core`** implements
+  (TD-0024, TD-0025): a port an `infrastructure-<platform>` library implements
+  (`src/lib/<x>.port.ts` — a storage, a device, a driver) and a config port the
+  application implements (`src/lib/<x>-config.port.ts`). One port and its `$`
+  token per file, re-exported from `src/index.ts`. A port whose adapter lives in
+  `core/src/lib/infrastructure/` stays in `core/src/lib/application/ports/`.
+- **Types and `$` tokens only**, as in `contracts`: no class, no function, no
+  `*.spec.ts`. A port's signatures speak platform-neutral values (strings,
+  numbers, DTOs from `contracts`) — never a domain object or a platform type.
+- Tagged `scope:domain`, `domain:<name>`, `type:ports`: no `platform:*` tag, no
+  platform suffix, at most one per context (`<%= prefix ? prefix + '/' : '' %><context>-ports`).
+- May import `shared/contracts`, its own `contracts` and other domains'
+  `contracts`, plus `import type { ServiceIdentifier } from 'inversify'` —
+  nothing else.
+- Imported only by its own `core` (which injects the port), its own
+  `infrastructure-<platform>` (which implements it), a testing library and the
+  application (which binds the adapter and implements the config ports) — never
+  by `features`, `ui`, `utils`, `contracts`, the shared kernel or another
+  context. The shared kernel has no `ports` library: the port of a
+  business-agnostic shared adapter is declared in `shared/contracts`.
+- A library's `package.json` declares `<%= prefix ? prefix + '/' : '' %><context>-ports` from the first file
+  that imports it, not before: `@nx/dependency-checks` reports a declaration no
+  file uses as well as a missing one, and `nx lint --fix` adds the missing one
+  (TD-0024).
 
 ### `<domain>/core` — the business logic (framework-agnostic)
 Pure domain logic + the facade implementation. Internally split into Clean
@@ -188,10 +224,26 @@ core/src/lib/
   `infrastructure/adapters/<x>.adapter.ts` when it uses only ports and pure JS.
 - An adapter that needs a **platform SDK** (a browser API, a native module, a
   Node built-in) lives in `libs/<context>/infrastructure-<platform>`. It
-  implements a port the context publishes in
-  `contracts/src/lib/interfaces/<x>.interface.ts`, imports no `core`, and is
-  bound by `<name><Platform>InfrastructureModule`, which only the application's
-  composition root loads.
+  implements a port the context declares in `ports/src/lib/<x>.port.ts`,
+  imported from `<%= prefix ? prefix + '/' : '' %><context>-ports` (TD-0024, TD-0025), imports no `core`,
+  and is bound by `<name><Platform>InfrastructureModule`, which only the
+  application's composition root loads. `core` injects the same token and never
+  names the adapter.
+- A **remote call** gets a port `type XPort = Resolver<In, Out>` in
+  `application/ports/<x>.port.ts` and one resolver per endpoint in
+  `infrastructure/resolvers/<x>.resolver.ts`. The resolver
+  `extends HttpResolver` from `@tactical-ddd/core`, takes the transport by
+  `@inject(HttpTransport.$)` — the token from `shared/contracts` — and passes
+  it to `super` (TD-0016). Nothing outside `infrastructure` names a url, a verb
+  or a status code.
+- **`Loadable` has one owner.** A value that must stay fresh is owned by a state
+  or query port; that port's adapter in `core/src/lib/infrastructure/` creates
+  every `Loadable`, in one mapping function, with `loading()`,
+  `ready(value, stale?)` and `failed(reason, value?)` from `@tactical-ddd/core`
+  — never an object literal. `catchError` belongs to that adapter and returns
+  `failed(reason, lastValue)`, so a watch never ends on a failure. The facade
+  returns the port's watch unchanged; use cases and repository ports never take
+  or return a `Loadable` (TD-0008).
 - **Dependency injection is inversify.** Classes carry `@injectable()`; every
   constructor parameter carries `@inject(Token.$)`, including class-typed ones;
   every binding is `.inSingletonScope()` unless a comment says why not.
@@ -205,7 +257,7 @@ core/src/lib/
 - A module **never binds another domain's token**: it `@inject`s
   `OtherFacade.$` from that domain's `contracts` and the composition root
   satisfies it. A config port the application must implement is declared in
-  this domain's `contracts`.
+  this domain's `ports` as `src/lib/<x>-config.port.ts` (TD-0025).
 - `core` never instantiates a `Container` (no `new Container()`, `load` or
   `get` outside the start hook and tests): bindings of one domain resolve
   against other domains' facades, so only one `Container`, at the
@@ -213,9 +265,9 @@ core/src/lib/
 - A machine that models **business state** (a session, the stages of a sync run)
   lives in `core/src/lib/application`, its actor held by an application service
   and published through the facade as watches and commands.
-- `core` may import `shared/contracts`, `shared/utils`, its own `contracts`, and
-  other domains' `contracts` — never `shared/infrastructure` or an
-  infrastructure library: it reaches them through ports.
+- `core` may import `shared/contracts`, `shared/utils`, its own `contracts`, its
+  own `ports`, and other domains' `contracts` — never `shared/infrastructure` or
+  an infrastructure library: it reaches them through ports.
 
 ### `<domain>/ui` & `<domain>/features` *(generated only with `--preset`)*
 - Under a preset they are unsuffixed `ui`/`features` with the preset's platform
@@ -251,7 +303,10 @@ core/src/lib/
 Exactly one `Container` per application, created by `initAppContainer()` in
 `apps/<app>/src/composition-root.ts` (written by
 `nx g @tactical-ddd/nx:composition-root <app>`): it binds the shared
-infrastructure adapters and the config ports, loads every domain's `core`
+infrastructure adapters (`HttpTransport.$` to the `HttpTransport` adapter —
+`FetchHttpTransport` when the shared kernel scaffolded it) and the config
+ports (`FetchHttpTransportConfigPort.$` beside that adapter, each context's
+`<x>-config.port.ts`), loads every domain's `core`
 module and the `features` module of the application's platform (a
 `<name><Platform>InfrastructureModule` is loaded by hand, in an application on
 that platform only), calls each `start<Name>(container)` and returns
@@ -269,7 +324,8 @@ application instantiates the `Container` that resolves them.
 ## 6. Cross-domain communication
 
 A domain may depend on another domain's **`contracts` only** (the published
-language). Never import another domain's `core`/`ui`/`features`/`infrastructure`.
+language). Never import another domain's
+`core`/`ports`/`ui`/`features`/`infrastructure`.
 
 To use another domain:
 1. Import its facade interface + token from `<%= prefix ? prefix + '/' : '' %><other>-contracts`.
@@ -306,11 +362,16 @@ direct calls.
 | The facade **implementation** | `<domain>/core` → `src/lib/application` | `Core<Name>Facade implements <Name>Facade`. |
 | A repository/gateway **port** `core` needs | `<domain>/core` → `src/lib/application/ports/<x>.port.ts` | With its `$` token; the adapter goes to `infrastructure`. |
 | A resolver/repository/adapter using only ports and pure JS | `<domain>/core` → `src/lib/infrastructure/{resolvers,repositories,adapters}/` | `<x>.resolver.ts`, `<x>.repository.ts`, `<x>.adapter.ts`; wired via DI. |
-| An adapter that needs a platform SDK | `<domain>/infrastructure-<platform>` | Its port is a `contracts` `src/lib/interfaces/<x>.interface.ts`; bound by `<name><Platform>InfrastructureModule`; imports no `core`. |
+| A remote call (one endpoint) | `<domain>/core` → `src/lib/infrastructure/resolvers/<x>.resolver.ts` | `extends HttpResolver` from `@tactical-ddd/core`, `@inject(HttpTransport.$)`; its port is `type XPort = Resolver<In, Out>` in `application/ports/<x>.port.ts` (TD-0016). |
+| A value that must stay fresh (a watch of `Loadable`) | `<domain>/core` → a state or query port in `src/lib/application/ports`, its adapter in `src/lib/infrastructure/` | The adapter creates `Loadable` with `loading()`/`ready()`/`failed()`; the facade returns the watch unchanged (TD-0008). |
+| A **port** a platform adapter implements | `<domain>/ports` → `src/lib/<x>.port.ts` | With its `$` token, types only; `core` injects it. Never a `contracts` interface (TD-0024). |
+| An adapter that needs a platform SDK | `<domain>/infrastructure-<platform>` | Its port is `libs/<context>/ports/src/lib/<x>.port.ts` (TD-0025); bound by `<name><Platform>InfrastructureModule`; imports no `core`. |
+| A context's config **port** | `<domain>/ports` → `src/lib/<x>-config.port.ts` | Implemented by the application's config service in `apps/<app>/src`; bound by the composition root (TD-0025). |
 | A domain-specific DTO / event / type | `<domain>/contracts` | If other domains consume it, it *must* live here. |
 | A global DTO / API shape / interface | `shared/contracts` | Reused across domains. |
 | A pure helper (format/parse/transform) | `shared/utils` | Or a domain-local helper inside `core` if domain-specific. |
-| A global HTTP/WS client (no platform SDK) | `shared/infrastructure` | Implements a `shared/contracts` interface. |
+| A global HTTP/WS adapter (no platform SDK) | `shared/infrastructure` | Implements a `shared/contracts` interface: the `HttpTransport` adapter (`FetchHttpTransport` when the shared kernel scaffolded it) implements `HttpTransport`; the composition root binds `HttpTransport.$` to it. |
+| A shared adapter's config **port** | beside the adapter, `<x>-config.port.ts`, exported from that library's `src/index.ts` | `FetchHttpTransportConfigPort` is one, when the shared kernel scaffolded `FetchHttpTransport`; implemented and bound by the application (TD-0025). |
 | A global adapter that needs a platform SDK | `shared/infrastructure-<platform>` | Implements a `shared/contracts` interface; tagged `platform:<p>`. |
 | A presentational component / hook | `<domain>/ui` | No business logic. |
 | The root navigator, the config service, the app's resources | `apps/<app>/src` | Never moved into a library. |
@@ -336,7 +397,11 @@ tsconfig, boundary rules, and the facade scaffolding.
 # A new bounded domain (libs/<name>/{contracts,core,...})
 nx g @tactical-ddd/nx:domain <name> --directory=libs/<name>
 
-# A platform adapter library of an existing context (libs/<name>/infrastructure-<p>)
+# The ports library of an existing context (libs/<name>/ports)
+nx g @tactical-ddd/nx:domain <name> --directory=libs/<name> --layers=ports
+
+# A platform adapter library of an existing context (libs/<name>/infrastructure-<p>);
+# it creates libs/<name>/ports when the context has none
 nx g @tactical-ddd/nx:domain <name> --directory=libs/<name> --layers=infrastructure --platform=<node|web|native>
 
 # (Re)scaffold the Shared Kernel, with platform libraries for web
@@ -362,13 +427,20 @@ Add files *within* the generated layers by hand, following [§7](#7-where-do-i-p
   (contracts); `.entity.ts`, `.value-object.ts`, `.error.ts` (domain);
   `.facade.ts`, `.use-case.ts`, `.port.ts`, `.event-handler.ts` (application);
   `.resolver.ts`, `.repository.ts`, `.adapter.ts` (infrastructure); `.module.ts`;
-  `.testing.ts`. No synonyms (`.types.ts`, `.usecase.ts`), and a `.port.ts`
-  never goes in `contracts`. This is the default the generators write; the
+  `.testing.ts`. No synonyms (`.types.ts`, `.usecase.ts`). A `.port.ts` is in
+  `core/src/lib/application/ports/`, in the context's `ports` library, or
+  beside the shared adapter it configures — never in `contracts`. This is the
+  default the generators write; the
   workspace may record its own scheme instead. The full table is TD-0023 in the
   decision records linked under [Architecture decisions](#architecture-decisions).
 - **Module naming.** `<name>CoreModule` + `start<Name>` in
   `core/src/lib/<name>-core.module.ts`; `<name>FeaturesModule` in
   `features/src/lib/<name>-features.module.ts`; `use<Name>Facade` next to it.
+- **Dependencies.** A library's `package.json` declares a workspace sibling
+  (`<context>-ports`, `<context>-contracts`, …) from the first file that
+  imports it, and nothing its sources do not import: `@nx/dependency-checks`
+  reports an unused declaration as well as a missing one, and `nx lint --fix`
+  adds the missing one (TD-0024).
 - **Decorators.** `core` compiles with `experimentalDecorators` and
   `emitDecoratorMetadata` (set by the generator); no `reflect-metadata` import.
 - **Module format.** Match the workspace's module system in barrel re-exports
