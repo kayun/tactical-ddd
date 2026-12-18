@@ -5,7 +5,7 @@ description: When a ui, features or infrastructure layer becomes its own <layer>
 
 import { FileTree } from '@astrojs/starlight/components';
 
-A bounded context is written once — its `contracts` and `core` run everywhere — but its screens, bindings and adapters often run on one platform only. `@tactical-ddd` gives each such layer its own library, named and tagged by its platform (TD-0020), and keeps the platforms apart with tag rules checked by `@nx/enforce-module-boundaries` (TD-0021).
+A bounded context is written once — its `contracts`, `ports` and `core` run everywhere — but its screens, bindings and adapters often run on one platform only. `@tactical-ddd` gives each such layer its own library, named and tagged by its platform (TD-0020), and keeps the platforms apart with tag rules checked by `@nx/enforce-module-boundaries` (TD-0021).
 
 ## 1. Three platforms
 
@@ -19,16 +19,31 @@ A library that imports one of these SDKs belongs to exactly one platform. A libr
 
 ## 2. When a layer is its own library
 
-`contracts` and `core` are the part every platform shares: they never take a platform suffix and never carry a `platform:*` tag. The `ui`, `features` and `infrastructure` layers become `<layer>-<platform>` libraries when they need a platform SDK. A platform is always a `-<platform>` suffix of the layer, never a folder: library paths keep three segments (TD-0019).
+`contracts`, `ports` and `core` are the part every platform shares: they never take a platform suffix and never carry a `platform:*` tag. A context's `ports` library (TD-0024) holds the ports that a library outside `core` implements, as types and `$` tokens only. The `ui`, `features` and `infrastructure` layers become `<layer>-<platform>` libraries when they need a platform SDK. A platform is always a `-<platform>` suffix of the layer, never a folder: library paths keep three segments (TD-0019).
 
-| What the code imports                                                                     | Where it lives                                                                 |
-| ----------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
-| only ports (`shared/contracts`, its own `contracts`, its own `core`) and pure-JS packages | `libs/<context>/core/src/lib/infrastructure/` (TD-0004), with `core`'s tags    |
-| a platform SDK, in an adapter                                                             | `libs/<context>/infrastructure-<platform>`                                     |
-| a framework, in `ui` or `features`, while the context has one platform for that layer     | the unsuffixed `ui` / `features` a preset writes, tagged with its platform     |
-| a framework, for a second platform of the same layer                                      | `libs/<context>/<layer>-<platform>` (e.g. `features-web` next to a native one) |
+Every port and its adapter are placed by one table (TD-0025). `<name>` is the context's name in a module's identifier.
 
-A context has **no unsuffixed `infrastructure` library**. A platform adapter implements a port declared in its context's `contracts` (or in `shared/contracts` for the shared kernel), never imports `core`, and is bound by one `ContainerModule`, `<name><Platform>InfrastructureModule`. Only the composition root of an application on that platform loads it.
+| Case                                                          | Declared by                                                    | In the file                                                                          | Implemented by                                     | Where                                                                                                                                                       | Bound by                                                                                                          |
+| ------------------------------------------------------------- | -------------------------------------------------------------- | ------------------------------------------------------------------------------------ | -------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| 1. A port `core` needs, whose adapter imports no platform SDK | `core`                                                         | `libs/<context>/core/src/lib/application/ports/<x>.port.ts`                          | an adapter of the same `core`                      | `libs/<context>/core/src/lib/infrastructure/adapters/<x>.adapter.ts`                                                                                        | `<name>CoreModule`                                                                                                |
+| 2. A port whose adapter imports a platform SDK                | the context's `ports` library                                  | `libs/<context>/ports/src/lib/<x>.port.ts`                                           | a platform adapter of the same context             | `libs/<context>/infrastructure-<platform>/src/lib/<x>.adapter.ts`                                                                                           | `<name><Platform>InfrastructureModule`                                                                            |
+| 3. A repository over platform storage                         | `core`, for the repository; the storage port under it is row 2 | `libs/<context>/core/src/lib/application/ports/<x>.port.ts`                          | a repository adapter that injects the storage port | `libs/<context>/core/src/lib/infrastructure/repositories/<x>.repository.ts`                                                                                 | `<name>CoreModule`                                                                                                |
+| 4. A context's config port                                    | the context's `ports` library                                  | `libs/<context>/ports/src/lib/<x>-config.port.ts`                                    | the application's config service                   | `apps/<app>/src/`                                                                                                                                           | the application's composition root                                                                                |
+| 5. A business-agnostic shared port                            | `shared/contracts`                                             | `libs/shared/contracts/src/lib/interfaces/<x>.interface.ts`                          | a shared adapter                                   | `libs/shared/infrastructure/src/lib/<x>.adapter.ts`; `libs/shared/infrastructure-<platform>/src/lib/<x>.adapter.ts` when the adapter imports a platform SDK | the composition root, for `shared/infrastructure`; `shared<Platform>InfrastructureModule`, for a platform variant |
+| 6. A shared adapter's config port                             | the library of the adapter it configures                       | `<x>-config.port.ts` beside the adapter, exported from that library's `src/index.ts` | the application's config service                   | `apps/<app>/src/`                                                                                                                                           | the application's composition root                                                                                |
+| 7. A driving port a transport declares                        | the transport, in `shared/contracts`                           | `libs/shared/contracts/src/lib/interfaces/<x>.interface.ts`                          | the context that answers the call                  | `libs/<context>/core/src/lib/application/`, beside the facade                                                                                               | `<name>CoreModule`, on the transport's token                                                                      |
+| 8. A remote call                                              | `core`, as `type XPort = Resolver<In, Out>`                    | `libs/<context>/core/src/lib/application/ports/<x>.port.ts`                          | one resolver per endpoint, `extends HttpResolver`  | `libs/<context>/core/src/lib/infrastructure/resolvers/<x>.resolver.ts`                                                                                      | `<name>CoreModule`                                                                                                |
+
+**The imports decide the library.** An adapter that imports a platform SDK — `node:*` or a Node-only package, `react-native` or a native module, a DOM-only package — goes to an `infrastructure-<platform>` library: the context's own when it serves one context, the shared kernel's when it is business-agnostic. An adapter that imports only ports, the kernel and pure-JavaScript packages stays in `core/src/lib/infrastructure/` or in `shared/infrastructure`. `HttpTransport` is the usual row 5 port: declared once in `shared/contracts`, implemented once in `shared/infrastructure`, injected by every resolver of row 8.
+
+Screens and bindings are not ports; the preset places them:
+
+| What the code imports                                                                 | Where it lives                                                                 |
+| ------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
+| a framework, in `ui` or `features`, while the context has one platform for that layer | the unsuffixed `ui` / `features` a preset writes, tagged with its platform     |
+| a framework, for a second platform of the same layer                                  | `libs/<context>/<layer>-<platform>` (e.g. `features-web` next to a native one) |
+
+A context has **no unsuffixed `infrastructure` library**. A platform adapter implements a port declared in its context's `ports` library (`libs/<context>/ports`, TD-0024) — or in `shared/contracts` for the shared kernel — never in `contracts`, never imports `core`, and is bound by one `ContainerModule`, `<name><Platform>InfrastructureModule`. Only the composition root of an application on that platform loads it.
 
 A context that runs on React Native and on the web, with a Node adapter, and a shared kernel with a Node adapter library and a web design system:
 
@@ -37,6 +52,7 @@ A context that runs on React Native and on the web, with a Node adapter, and a s
 - libs/
   - orders/
     - contracts/
+    - ports/
     - core/
     - features/ (React Native preset, `platform:native`)
     - ui/
@@ -96,7 +112,7 @@ depConstraints: [
 - **Transitive.** `notDependOnLibsWithTags` is checked against every project reachable from the import, so a web library cannot reach a Node library through an agnostic one either; the lint error prints the path.
 - **Untagged means every platform.** A source without a `platform:*` tag matches none of the three entries, and a target without one is in no forbidden list.
 - **Added only when missing.** Each entry is written only when no constraint with that source tag exists, so a workspace's own extension — for example `bannedExternalImports: ['react-native', 'react-native-*']` on `platform:web` — survives every later generator run. The generators write no `bannedExternalImports`: that list is the workspace's.
-- **Node built-ins are one path rule.** The project graph cannot see `node:fs`, so every `platform:web` and `platform:native` project with an ESLint config gets a `no-restricted-imports` block rejecting `node:*` in its own flat config (specs excluded; bare names such as `fs` are left to the bundler's polyfills). Code that needs a built-in moves to a `-node` library behind a port in `contracts`.
+- **Node built-ins are one path rule.** The project graph cannot see `node:fs`, so every `platform:web` and `platform:native` project with an ESLint config gets a `no-restricted-imports` block rejecting `node:*` in its own flat config (specs excluded; bare names such as `fs` are left to the bundler's polyfills). Every `type:core`, `type:contracts` and `type:ports` library gets the same block too — every application of the context loads them, whatever its platform; a `core` library repeats the `node:*` pattern in its `domain/` and `application/` layering blocks (TD-0021, amended 2026-12-18). Code that needs a built-in moves to a `-node` library behind a port in its context's `ports` or in `shared/contracts`.
 
 ## 5. Generators
 
@@ -143,7 +159,9 @@ When nothing classifies the application, no platform tag is added and a warning 
 - **TD-0018** — only the composition root depends on `core` and infrastructure; the `type:app` tag.
 - **TD-0019** — libraries organised by bounded context; a platform is a suffix, never a folder.
 - **TD-0020** — a layer that depends on a platform is its own library, named and tagged by its platform.
-- **TD-0021** — platform boundaries are tag rules; the `node:*` block; the 0.6.0 migration.
+- **TD-0021** — platform boundaries are tag rules; the `node:*` block, also in `core`, `contracts` and `ports`; the 0.6.0 migration.
+- **TD-0024** — a context's ports for adapters outside `core` live in its `ports` library.
+- **TD-0025** — a port and its adapter have one placement table.
 - **ADR-0005** — `--platform=preset` behaves exactly like omitting the option.
 
 The full text of every record is in the [ADR reference](../../adr/), e.g. [TD-0020](../../adr/#td-0020--a-layer-that-depends-on-a-platform-is-its-own-library-named-and-tagged-by-its-platform) and [TD-0021](../../adr/#td-0021--platform-boundaries-are-tag-rules-a-project-of-one-platform-never-depends-on-another-platforms-library). The generator options are listed on the [`@tactical-ddd/nx` page](../../packages/nx/).
