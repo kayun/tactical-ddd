@@ -251,8 +251,10 @@ core/src/lib/
 Exactly one `Container` per application, created by `initAppContainer()` in
 `apps/<app>/src/composition-root.ts` (written by
 `nx g @tactical-ddd/nx:composition-root <app>`): it binds the shared
-infrastructure adapters and the config ports, loads every domain's `core`,
-`features` and `<name><Platform>InfrastructureModule` modules, calls each `start<Name>(container)` and returns
+infrastructure adapters and the config ports, loads every domain's `core`
+module and the `features` module of the application's platform (a
+`<name><Platform>InfrastructureModule` is loaded by hand, in an application on
+that platform only), calls each `start<Name>(container)` and returns
 `{ container, dispose }` — `dispose` runs the disposers in reverse. **It is the
 only file in the workspace that imports a `core` module or an infrastructure
 adapter.** A React app mounts `<DIProvider container={container}>` from

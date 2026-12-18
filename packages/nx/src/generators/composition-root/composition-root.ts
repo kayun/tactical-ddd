@@ -77,7 +77,10 @@ export async function compositionRootGenerator(
     );
   }
 
-  const domains = discoverDomains(tree, projects);
+  // The platform comes first: it decides which `features` library of a context
+  // this application may load (TD-0020, TD-0021).
+  const platform = tagApplication(tree, options.project, app, options.preset);
+  const domains = discoverDomains(tree, projects, platform);
   const sharedContractsPackage = discoverSharedContracts(tree, projects);
   const target = joinPathFragments(
     app.sourceRoot ?? joinPathFragments(app.root, 'src'),
@@ -186,8 +189,6 @@ export async function compositionRootGenerator(
     });
   }
 
-  const platform = tagApplication(tree, options.project, app, options.preset);
-
   // A browser or React Native bundle cannot load a Node built-in, so the app's
   // own ESLint config rejects `node:*` imports (TD-0021). An app without its
   // own config is allowed: the record asks for the block "with an ESLint config".
@@ -276,12 +277,23 @@ function tagApplication(
  * barrel re-exports a `-core.module`/`-features.module` file. A library tagged
  * but not yet exporting a module (a hand-written one, or one generated before
  * TD-0017) is skipped rather than imported for a symbol it does not have.
+ *
+ * `core` has no platform, so every application loads it. A `features` library
+ * is loaded only by an application of its platform (TD-0020, TD-0021): one
+ * tagged with another `platform:*` is left out and named in the log, because
+ * the platform constraint would reject its import. A context has at most one
+ * `features` library per platform; `appPlatform` picks it. Without
+ * `appPlatform` (an application nothing classified) a context's only
+ * `features` library is loaded, and several are left out with a warning —
+ * nothing says which one this application runs.
  */
 export function discoverDomains(
   tree: Tree,
   projects: Map<string, ProjectConfiguration>,
+  appPlatform?: LibraryPlatform,
 ): DomainModules[] {
   const byDomain = new Map<string, DomainModules>();
+  const featuresByDomain = new Map<string, FeaturesCandidate[]>();
   const aliases = pathAliases(tree);
 
   for (const [projectName, project] of projects) {
@@ -324,13 +336,84 @@ export function discoverDomains(
     if (layer === 'core') {
       entry.corePackage = importPath;
     } else {
-      entry.featuresPackage = importPath;
+      featuresByDomain.set(name, [
+        ...(featuresByDomain.get(name) ?? []),
+        {
+          importPath,
+          root: project.root,
+          platform: PLATFORMS.find((platform) => tags.includes(platform)),
+        },
+      ]);
     }
 
     byDomain.set(name, entry);
   }
 
-  return [...byDomain.values()].sort((a, b) => a.name.localeCompare(b.name));
+  for (const [name, candidates] of featuresByDomain) {
+    const entry = byDomain.get(name);
+
+    if (entry) {
+      entry.featuresPackage = chooseFeatures(name, candidates, appPlatform);
+    }
+  }
+
+  return [...byDomain.values()]
+    .filter((domain) => domain.corePackage ?? domain.featuresPackage)
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/** A `features` library of a context that exports a container module. */
+interface FeaturesCandidate {
+  importPath: string;
+  root: string;
+  /** Its `platform:*` tag; none under a hand-made, platform-free library. */
+  platform: LibraryPlatform | undefined;
+}
+
+/**
+ * The one `features` library of a context an application of `appPlatform`
+ * loads, or `undefined` when none fits. The choice never depends on the order
+ * projects are read in: the library tagged with the application's platform
+ * wins over a platform-free one, then the first by root.
+ */
+function chooseFeatures(
+  domain: string,
+  candidates: FeaturesCandidate[],
+  appPlatform: LibraryPlatform | undefined,
+): string | undefined {
+  const sorted = [...candidates].sort((a, b) => a.root.localeCompare(b.root));
+  const describe = (list: FeaturesCandidate[]): string =>
+    list
+      .map(({ importPath, platform }) =>
+        platform === undefined ? importPath : `${importPath} (${platform})`,
+      )
+      .join(', ');
+
+  if (appPlatform === undefined) {
+    if (sorted.length > 1) {
+      warning(
+        `${domain} has several features libraries — ${describe(sorted)} — and the application carries no platform tag: none was loaded. Tag the application platform:node, platform:web or platform:native and run the generator again, or load one by hand (TD-0021).`,
+      );
+      return undefined;
+    }
+
+    return sorted[0]?.importPath;
+  }
+
+  const foreign = sorted.filter(
+    ({ platform }) => platform !== undefined && platform !== appPlatform,
+  );
+  if (foreign.length > 0) {
+    info(
+      `Not loaded into a ${appPlatform} application: ${describe(foreign)} (TD-0021).`,
+    );
+  }
+
+  const chosen =
+    sorted.find(({ platform }) => platform === appPlatform) ??
+    sorted.find(({ platform }) => platform === undefined);
+
+  return chosen?.importPath;
 }
 
 /**

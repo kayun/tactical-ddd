@@ -652,6 +652,182 @@ describe('composition-root generator', () => {
     });
   });
 
+  describe('features by platform (TD-0020, TD-0021)', () => {
+    const logged = (): string =>
+      log.mock.calls.map((call) => String(call[0])).join('\n');
+    const warned = (): string =>
+      warn.mock.calls.map((call) => String(call[0])).join('\n');
+
+    /** A hand-registered `features` library that exports its module. */
+    const features = (
+      context: string,
+      folder: string,
+      platform?: 'node' | 'web' | 'native',
+    ): void => {
+      const root = `libs/${context}/${folder}`;
+      addProjectConfiguration(tree, `@proj/${context}-${folder}`, {
+        root,
+        sourceRoot: `${root}/src`,
+        projectType: 'library',
+        tags: [
+          'scope:domain',
+          `domain:${context}`,
+          'type:features',
+          ...(platform ? [`platform:${platform}`] : []),
+        ],
+      });
+      tree.write(
+        `${root}/src/index.ts`,
+        `export * from './lib/${context}-features.module';\n`,
+      );
+    };
+
+    const asNodeApp = (): void =>
+      updateJson(tree, 'apps/web/project.json', (project) => ({
+        ...project,
+        targets: { serve: { executor: '@nx/js:node', options: {} } },
+      }));
+    const asNativeApp = (): void =>
+      tree.write('apps/web/metro.config.js', 'module.exports = {};\n');
+    const asWebApp = (): void =>
+      tree.write('apps/web/vite.config.ts', 'export default {};\n');
+
+    it('does not load a web features library into a Node application', async () => {
+      await domain('orders', ['contracts', 'core', 'features']);
+      writeJson(tree, 'apps/web/package.json', { name: 'web' });
+      asNodeApp();
+      log.mockClear();
+
+      await compositionRootGenerator(tree, { project: APP });
+
+      expect(read()).toContain('ordersCoreModule');
+      expect(read()).toContain('startOrders(container)');
+      expect(read()).not.toContain('ordersFeaturesModule');
+      expect(read()).not.toContain('orders-features');
+      expect(
+        readJson(tree, 'apps/web/package.json').dependencies,
+      ).not.toHaveProperty('@proj/orders-features');
+      expect(logged()).toContain(
+        'Not loaded into a platform:node application: @proj/orders-features (platform:web) (TD-0021).',
+      );
+    });
+
+    it('loads a web features library into a browser application', async () => {
+      await domain('orders', ['contracts', 'core', 'features']);
+      asWebApp();
+
+      await compositionRootGenerator(tree, { project: APP });
+
+      expect(read()).toContain(
+        `import { ordersFeaturesModule } from '@proj/orders-features'`,
+      );
+    });
+
+    it.each([
+      ['native', asNativeApp, '@proj/orders-features-native'],
+      ['web', asWebApp, '@proj/orders-features-web'],
+    ] as const)(
+      'picks the features library of a %s application among several, whatever their order',
+      async (_platform, asApp, expected) => {
+        await domain('orders');
+        // The registration order is the same in both cases, so "the last one
+        // read wins" would satisfy only one of them.
+        features('orders', 'features-web', 'web');
+        features('orders', 'features-native', 'native');
+        asApp();
+
+        await compositionRootGenerator(tree, { project: APP });
+
+        expect(read()).toContain(
+          `import { ordersFeaturesModule } from '${expected}'`,
+        );
+        expect(read().match(/ordersFeaturesModule } from/g)).toHaveLength(1);
+        expect(read().match(/ordersFeaturesModule,/g)).toHaveLength(1);
+      },
+    );
+
+    it('prefers the library tagged with the application platform over a platform-free one', async () => {
+      await domain('orders');
+      features('orders', 'features');
+      features('orders', 'features-native', 'native');
+      asNativeApp();
+
+      await compositionRootGenerator(tree, { project: APP });
+
+      expect(read()).toContain(
+        `import { ordersFeaturesModule } from '@proj/orders-features-native'`,
+      );
+    });
+
+    it('loads a platform-free features library into any application', async () => {
+      await domain('orders');
+      features('orders', 'features');
+      asNodeApp();
+
+      await compositionRootGenerator(tree, { project: APP });
+
+      expect(read()).toContain(
+        `import { ordersFeaturesModule } from '@proj/orders-features'`,
+      );
+    });
+
+    it('follows a platform tag the application already carries', async () => {
+      await domain('orders', ['contracts', 'core', 'features']);
+      updateJson(tree, 'apps/web/project.json', (project) => ({
+        ...project,
+        tags: ['platform:node'],
+      }));
+
+      await compositionRootGenerator(tree, { project: APP });
+
+      expect(read()).not.toContain('ordersFeaturesModule');
+    });
+
+    it('leaves out a context whose only module is for another platform', async () => {
+      features('catalog', 'features-native', 'native');
+      asWebApp();
+
+      await compositionRootGenerator(tree, { project: APP });
+
+      expect(read()).not.toContain('catalog');
+    });
+
+    it('loads the only features library when nothing classifies the application', async () => {
+      await domain('orders', ['contracts', 'core', 'features']);
+
+      await compositionRootGenerator(tree, { project: APP });
+
+      expect(read()).toContain('ordersFeaturesModule');
+    });
+
+    it('loads none of several features libraries when nothing classifies the application, and says so', async () => {
+      await domain('orders');
+      features('orders', 'features-web', 'web');
+      features('orders', 'features-native', 'native');
+      warn.mockClear();
+
+      await compositionRootGenerator(tree, { project: APP });
+
+      expect(read()).toContain('ordersCoreModule');
+      expect(read()).not.toContain('ordersFeaturesModule');
+      expect(warned()).toContain(
+        'orders has several features libraries — @proj/orders-features-native (platform:native), @proj/orders-features-web (platform:web) — and the application carries no platform tag: none was loaded.',
+      );
+    });
+
+    it('names a module of the right platform as missing from an existing root', async () => {
+      await domain('orders', ['contracts', 'core', 'features']);
+      asNodeApp();
+      tree.write(ROOT_FILE, '// the application wiring\n');
+      warn.mockClear();
+
+      await compositionRootGenerator(tree, { project: APP });
+
+      expect(warned()).toContain('ordersCoreModule');
+      expect(warned()).not.toContain('ordersFeaturesModule');
+    });
+  });
+
   describe('an application whose sourceRoot is its root', () => {
     // `@nx/next:application` and `@nx/remix:application` register
     // `sourceRoot === root`; the file must land where the existence check looks.
