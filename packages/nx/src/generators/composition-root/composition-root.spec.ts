@@ -1036,6 +1036,15 @@ describe('composition-root generator', () => {
       for (const tag of APP_DEP_CONSTRAINT.onlyDependOnLibsWithTags ?? []) {
         expect(config).toMatch(new RegExp(`["']${tag}["']`));
       }
+      // The application binds config ports, so its list names them (TD-0024).
+      const appList = config
+        .replace(/\s/g, '')
+        .replace(/'/g, '"')
+        .match(
+          /"?sourceTag"?:"type:app","?onlyDependOnLibsWithTags"?:(\[[^\]]*\])/,
+        )?.[1];
+      expect(appList).toBeDefined();
+      expect(JSON.parse(appList ?? '[]')).toContain('type:ports');
       expect(config).toMatch(entry('platform:web'));
       expect(config).toMatch(entry('platform:native'));
       expect(config).toMatch(entry('platform:node'));

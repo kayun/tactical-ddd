@@ -19,8 +19,13 @@
  * `bannedExternalImports`) survives every later run (TD-0021).
  */
 
+import type { Tree } from '@nx/devkit';
+
 import { LibraryPlatform, LibraryScope, LibraryType } from '../../types';
-import type { DepConstraint } from '../../utils/eslint-module-boundaries';
+import {
+  updateDepConstraints,
+  type DepConstraint,
+} from '../../utils/eslint-module-boundaries';
 
 export type { DepConstraint };
 
@@ -35,12 +40,23 @@ export const APP_DEP_CONSTRAINT: DepConstraint = {
   onlyDependOnLibsWithTags: [
     LibraryType.Contracts,
     LibraryType.Utils,
+    LibraryType.Ports,
     LibraryType.Infrastructure,
     LibraryType.Core,
     LibraryType.Ui,
     LibraryType.Features,
     LibraryType.Testing,
   ],
+};
+
+/**
+ * A context's ports library (TD-0024): port interfaces and their tokens, so it
+ * reaches contracts and other ports only. Exported on its own so `init`, the
+ * append-only edit below and the migration share one definition (ADR-0007).
+ */
+export const PORTS_DEP_CONSTRAINT: DepConstraint = {
+  sourceTag: LibraryType.Ports,
+  onlyDependOnLibsWithTags: [LibraryType.Contracts, LibraryType.Ports],
 };
 
 export const DEP_CONSTRAINTS: DepConstraint[] = [
@@ -89,30 +105,37 @@ export const DEP_CONSTRAINTS: DepConstraint[] = [
     onlyDependOnLibsWithTags: [LibraryType.Contracts],
   },
 
+  // Ports: the interfaces core injects and infrastructure implements (see
+  // PORTS_DEP_CONSTRAINT above).
+  PORTS_DEP_CONSTRAINT,
+
   // Utils: pure functions. Know only contracts and other utils.
   {
     sourceTag: LibraryType.Utils,
     onlyDependOnLibsWithTags: [LibraryType.Contracts, LibraryType.Utils],
   },
 
-  // Infrastructure: I/O, API clients. Know types and helpers.
+  // Infrastructure: I/O, API clients. Know types and helpers, and the ports
+  // they implement (TD-0024).
   {
     sourceTag: LibraryType.Infrastructure,
     onlyDependOnLibsWithTags: [
       LibraryType.Contracts,
       LibraryType.Utils,
+      LibraryType.Ports,
       LibraryType.Infrastructure,
     ],
   },
 
-  // Core: business logic. Reaches infrastructure only through ports in
-  // contracts; its own adapters live in `src/lib/infrastructure/` (TD-0004,
-  // TD-0018).
+  // Core: business logic. Reaches infrastructure only through the ports of
+  // its context's `ports` library (TD-0024); its own adapters live in
+  // `src/lib/infrastructure/` (TD-0004, TD-0018).
   {
     sourceTag: LibraryType.Core,
     onlyDependOnLibsWithTags: [
       LibraryType.Contracts,
       LibraryType.Utils,
+      LibraryType.Ports,
       LibraryType.Core,
     ],
   },
@@ -133,12 +156,13 @@ export const DEP_CONSTRAINTS: DepConstraint[] = [
   },
 
   // Testing: mocks and fixtures. A test-time composition root, so it keeps
-  // core and infrastructure (TD-0018).
+  // core and infrastructure (TD-0018) and the ports between them (TD-0024).
   {
     sourceTag: LibraryType.Testing,
     onlyDependOnLibsWithTags: [
       LibraryType.Contracts,
       LibraryType.Utils,
+      LibraryType.Ports,
       LibraryType.Infrastructure,
       LibraryType.Core,
       LibraryType.Ui,
@@ -185,3 +209,79 @@ export const PLATFORM_DEP_CONSTRAINTS: DepConstraint[] = [
     notDependOnLibsWithTags: [LibraryPlatform.Web, LibraryPlatform.Native],
   },
 ];
+
+/**
+ * The source tags whose list names `type:ports` (TD-0024): the two sides of a
+ * port, and the two composition roots that bind them. No other list gains it.
+ */
+const PORTS_CONSUMER_TAGS: readonly string[] = [
+  LibraryType.Core,
+  LibraryType.Infrastructure,
+  LibraryType.Testing,
+  LibraryType.App,
+];
+
+/**
+ * The append-only edit behind {@link applyPortsDepConstraints}: every entry it
+ * does not change is returned as the object it received.
+ */
+function withPortsDepConstraints(current: DepConstraint[]): DepConstraint[] {
+  const next = current.map((entry) => {
+    const allowed = entry.onlyDependOnLibsWithTags;
+    if (
+      !PORTS_CONSUMER_TAGS.includes(entry.sourceTag) ||
+      !Array.isArray(allowed) ||
+      allowed.includes(LibraryType.Ports)
+    ) {
+      return entry;
+    }
+    return {
+      ...entry,
+      onlyDependOnLibsWithTags: [...allowed, LibraryType.Ports],
+    };
+  });
+
+  if (next.some((entry) => entry.sourceTag === LibraryType.Ports)) {
+    return next;
+  }
+  return [
+    ...next,
+    {
+      ...PORTS_DEP_CONSTRAINT,
+      onlyDependOnLibsWithTags: [
+        ...(PORTS_DEP_CONSTRAINT.onlyDependOnLibsWithTags ?? []),
+      ],
+    },
+  ];
+}
+
+/**
+ * Brings the `type:ports` constraints (TD-0024) into a root ESLint config that
+ * already has the boundary rule, without replacing anything (ADR-0007):
+ *
+ * - adds the {@link PORTS_DEP_CONSTRAINT} entry when no entry has the
+ *   `type:ports` source tag; an existing one is left as the workspace wrote it;
+ * - appends `type:ports` to the `onlyDependOnLibsWithTags` list of the existing
+ *   `type:core`, `type:infrastructure`, `type:testing` and `type:app` entries
+ *   that lack it, keeping every other tag and key of the entry.
+ *
+ * A consumer entry that is missing is not created, and one without an
+ * `onlyDependOnLibsWithTags` list is left alone — giving it a list would narrow
+ * what it allows. No other list is touched.
+ *
+ * Returns `true` when the config changed. Returns `false` when everything was
+ * already in place, and (with the warning of `updateDepConstraints`) when
+ * there is no supported ESLint config or the config has no boundary rule — the
+ * rule is never created here.
+ */
+export function applyPortsDepConstraints(tree: Tree): boolean {
+  let changed = false;
+  const edited = updateDepConstraints(tree, (current) => {
+    const next = withPortsDepConstraints(current);
+    if (JSON.stringify(next) !== JSON.stringify(current)) {
+      changed = true;
+    }
+    return next;
+  });
+  return edited && changed;
+}

@@ -429,9 +429,53 @@ describe('init generator', () => {
         ]),
       );
       expect(listOf('type:core')).toBe(
-        JSON.stringify(['type:contracts', 'type:utils', 'type:core']),
+        JSON.stringify([
+          'type:contracts',
+          'type:utils',
+          'type:ports',
+          'type:core',
+        ]),
       );
       expect(listOf('type:core')).not.toContain('type:infrastructure');
+    });
+
+    it('writes one type:ports entry and names it only where TD-0024 allows', async () => {
+      await initGenerator(tree, baseOptions);
+
+      const config = compact(tree.read(ESLINT_CONFIG, 'utf-8') ?? '').replace(
+        /'/g,
+        '"',
+      );
+      const listOf = (tag: string): string[] => {
+        const list = config.match(
+          new RegExp(
+            `sourceTag"?:"${tag}","?onlyDependOnLibsWithTags"?:(\\[[^\\]]*\\])`,
+          ),
+        )?.[1];
+        expect(list).toBeDefined();
+        return JSON.parse(list ?? '[]') as string[];
+      };
+
+      expect(config.match(sourceTagPattern('type:ports'))).toHaveLength(1);
+      expect(listOf('type:ports')).toEqual(['type:contracts', 'type:ports']);
+      for (const tag of [
+        'type:core',
+        'type:infrastructure',
+        'type:testing',
+        'type:app',
+      ]) {
+        expect(listOf(tag)).toContain('type:ports');
+      }
+      for (const tag of [
+        'type:features',
+        'type:ui',
+        'type:utils',
+        'type:contracts',
+        'scope:shared',
+        'scope:domain',
+      ]) {
+        expect(listOf(tag)).not.toContain('type:ports');
+      }
     });
 
     it('keeps a platform:web entry the workspace extended across re-runs (TD-0021)', async () => {

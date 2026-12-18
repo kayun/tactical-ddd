@@ -13,6 +13,12 @@ export enum LibraryType {
   Testing = 'type:testing',
   Infrastructure = 'type:infrastructure',
   /**
+   * A context's ports library (TD-0024): the ports its `core` injects and its
+   * `infrastructure-<platform>` libraries or the application implement.
+   * Platform-neutral — never combined with a `platform:*` tag.
+   */
+  Ports = 'type:ports',
+  /**
    * An application that owns a composition root (TD-0018), which binds the
    * `type:core` and `type:infrastructure` libraries. Never put on a library.
    */
