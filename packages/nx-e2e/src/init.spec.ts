@@ -181,14 +181,29 @@ describe.each(WORKSPACE_TYPES)(
 
         expect(
           existsSync(
-            join(contractsSrc, 'lib', 'interfaces', 'http-client.interface.ts'),
+            join(
+              contractsSrc,
+              'lib',
+              'interfaces',
+              'http-transport.interface.ts',
+            ),
           ),
         ).toBe(true);
         expect(
           existsSync(
-            join(contractsSrc, 'lib', 'interfaces', 'store.interface.ts'),
+            join(contractsSrc, 'lib', 'interfaces', 'event-bus.interface.ts'),
           ),
         ).toBe(true);
+        expect(
+          existsSync(
+            join(contractsSrc, 'lib', 'interfaces', 'http-client.interface.ts'),
+          ),
+        ).toBe(false);
+        expect(
+          existsSync(
+            join(contractsSrc, 'lib', 'interfaces', 'store.interface.ts'),
+          ),
+        ).toBe(false);
       });
     });
 

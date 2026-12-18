@@ -13,7 +13,7 @@ export type { EventHandler } from '@tactical-ddd/core';
 export type EventBus<TEvent extends DomainEvent = DomainEvent> =
   KernelEventBus<TEvent>;
 
-/** DI token of the bus (TD-0022), typed like `HttpClient.$`. */
+/** DI token of the bus (TD-0022), typed like `HttpTransport.$`. */
 export const EventBus = {
   $: Symbol.for('EventBus') as ServiceIdentifier<EventBus>,
 };

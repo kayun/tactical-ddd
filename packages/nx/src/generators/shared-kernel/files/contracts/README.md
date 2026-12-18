@@ -10,9 +10,10 @@ language every layer is allowed to depend on.
 
 ## What goes here
 
-- Cross-cutting interfaces and their DI tokens (e.g. `HttpClient`, `Store`),
-  and the `EventBus` alias over the kernel port with its `EventBus.$` token
-  (TD-0022).
+- Cross-cutting ports and their DI tokens: the `HttpTransport` alias over the
+  kernel port with its `HttpTransport.$` token and the `HttpRequest`,
+  `HttpMethod` and `HttpQuery` types (TD-0016), and the `EventBus` alias over
+  the kernel port with its `EventBus.$` token (TD-0022).
 - Shared DTOs and API request/response shapes.
 - Global type aliases, enums and union types reused across domains.
 

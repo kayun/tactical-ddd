@@ -14,8 +14,21 @@ the whole workspace.
 - String, number and math helpers.
 - Array/object transformation utilities, type guards and predicates.
 
-Functions here should be deterministic and dependency-light, so they are safe to
-import from anywhere (`shared/*` and every domain's `contracts`/`core`).
+Functions here should be deterministic and dependency-light, so every layer
+that lint lets reach them can use them safely.
+
+## Who may import it
+
+`@nx/enforce-module-boundaries` allows the import from:
+
+- other `shared/utils` code, `shared/infrastructure*` and `shared/ui-*`;
+- a domain's `core`, `infrastructure-*`, `ui-*`, `features*` and `testing`
+  libraries;
+- the application.
+
+It rejects the import from a `contracts` or a `ports` library, shared or a
+domain's: contracts import only other contracts and the kernel's types
+(TD-0001), and ports import only contracts (TD-0024).
 
 ## What does NOT go here
 

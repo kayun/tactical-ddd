@@ -1,6 +1,6 @@
 # TD-0023 — A file's role is in its name
 
-- **Status:** accepted; amended 2026-12-18 (the table is the default convention; binding only for the files generators write; `.port.ts` means not published, in `core`, in the context's `ports` library or beside the shared adapter it configures; `.repository.ts` and `.resolver.ts` only in `core`, see TD-0024, TD-0025; a domain interceptor is attached by `start<Name>` only, see TD-0016)
+- **Status:** accepted; amended 2026-12-18 (the table is the default convention; binding only for the files generators write; `.port.ts` means not published, in `core`, in the context's `ports` library or beside the shared adapter it configures; `.repository.ts` and `.resolver.ts` only in `core`, see TD-0024, TD-0025; a domain interceptor is attached by `start<Name>` only, see TD-0016; the `shared-kernel` template writes `{http-transport,event-bus}.interface.ts`, see TD-0016, TD-0022)
 - **Date:** 2026-12-17
 - **Scope:** the names of the files under `libs/*/{contracts,ports,core,features}/src/lib/**` and `libs/shared/{contracts,infrastructure*}/src/lib/**` — which suffix states which role, in which layer and folder a suffix may appear, and what a generator template is allowed to write; extends the file-name line of [TD-0011](./TD-0011-one-primitive-per-concept.md)
 
@@ -32,7 +32,8 @@ What exists today agrees on most names and drifts on the rest:
   `features/src/lib/<name>-features.module.ts`,
   `features/src/lib/controllers/<name>-facade.controller.ts` (Lit),
   `hooks/use-<name>-facade.ts` / `composables/use-<name>-facade.ts`, and
-  `shared/contracts/src/lib/interfaces/{http-client,store}.interface.ts`.
+  `shared/contracts/src/lib/interfaces/{http-transport,event-bus}.interface.ts`.
+  _(Amended 2026-12-18.)_
 - A workspace built on these records names the rest itself:
   `application/use-cases/*.use-case.ts`, `application/ports/*.port.ts`,
   `application/machines/*.machine.ts`, `infrastructure/resolvers/*.resolver.ts`,
@@ -104,7 +105,7 @@ of the context that declares it — imported from outside its `core` it is a
 deep import, and in a `ports` library it is visible to that context and the
 application only
 ([TD-0024](./TD-0024-a-contexts-ports-live-in-its-ports-library.md)).
-A port every context may consume (`HttpClient`, `Store`, `EventBus`, a
+A port every context may consume (`HttpTransport`, `EventBus`, a
 transport's driving port) is published, so it is a `shared/contracts`
 `.interface.ts` — as the `shared-kernel` template already names it. A port a
 platform adapter or the application implements is a `.port.ts` in the
