@@ -47,3 +47,20 @@ export type Loadable<T> =
       reason: LoadFailure;
       value?: T;
     }>;
+
+/** Nothing is known yet: the first read is still running (TD-0008). */
+export function loading<T>(): Loadable<T> {
+  return { status: LoadStatus.Loading };
+}
+
+/** A value; `stale` says a refresh is in flight behind it, not that a TTL passed (TD-0008). */
+export function ready<T>(value: T, stale = false): Loadable<T> {
+  return { status: LoadStatus.Ready, value, stale };
+}
+
+/** A read that failed, keeping the last known value when there was one (TD-0008). */
+export function failed<T>(reason: LoadFailure, value?: T): Loadable<T> {
+  return value === undefined
+    ? { status: LoadStatus.Failed, reason }
+    : { status: LoadStatus.Failed, reason, value };
+}

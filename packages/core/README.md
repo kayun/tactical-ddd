@@ -335,6 +335,85 @@ Worth knowing:
 - **`LoadFailureKind` names failures by what the caller can do**, not by where they broke. `Unavailable` (no answer: no connectivity, an unreadable store, a timeout) and `Retryable` are worth another attempt, `Rejected` (forbidden, missing, conflicting) is not, and `Unknown` is the honest fallback. Naming them by remedy is what lets one vocabulary cover a socket and a SQLite file.
 - **`cause` keeps the original error** for logs, without letting its type leak into the domain.
 
+#### Constructors
+
+`loading()`, `ready(value, stale?)` and `failed(reason, value?)` build the three cases, so nobody writes the `{ status: LoadStatus.… }` literal by hand. They are called in one place: the adapter of a state or query port, in the domain's `core/src/lib/infrastructure/`, which is the code that knows whether a read is running, answered or broke. The facade returns that state unchanged, and a use case never sees a `Loadable` at all (TD-0008).
+
+```ts
+// core/src/lib/infrastructure/beneficiaries-state.adapter.ts
+import {
+  failed,
+  loading,
+  LoadFailureKind,
+  ready,
+  type Watch,
+} from '@tactical-ddd/core';
+import {
+  BehaviorSubject,
+  catchError,
+  from,
+  map,
+  of,
+  startWith,
+  switchMap,
+} from 'rxjs';
+
+export class BeneficiariesStateAdapter implements BeneficiariesStatePort {
+  private readonly refresh$ = new BehaviorSubject<void>(undefined);
+  private last: Beneficiary[] | undefined;
+
+  // ListBeneficiariesPort = Resolver<void, Beneficiary[]>
+  constructor(private readonly list: ListBeneficiariesPort) {}
+
+  observeAll(): Watch<Beneficiary[]> {
+    return this.refresh$.pipe(
+      switchMap(() =>
+        from(this.list.resolve()).pipe(
+          map((value) => ready((this.last = value))),
+          // Only the first read is `loading`; a refresh keeps the value on screen.
+          startWith(
+            this.last === undefined
+              ? loading<Beneficiary[]>()
+              : ready(this.last, true),
+          ),
+          // Caught per read, so a failure never ends the watch.
+          catchError((cause: unknown) =>
+            of(
+              failed(
+                {
+                  kind: LoadFailureKind.Unavailable,
+                  message: 'Beneficiaries are unavailable',
+                  cause,
+                },
+                this.last,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  refresh(): void {
+    this.refresh$.next();
+  }
+}
+```
+
+```ts
+// core/src/lib/application/beneficiaries.facade.ts — returned as the adapter built it
+observeAll(): Watch<Beneficiary[]> {
+  return this.state.observeAll();
+}
+```
+
+Worth knowing:
+
+- **`ready(value)` is fresh.** `stale` defaults to `false`; pass `true` while a refresh runs behind a value that is already on screen.
+- **`failed(reason)` has no `value` key**, not `value: undefined`. Pass the last known value as the second argument and it is kept; leave it out, or pass `undefined`, and the state carries the reason alone.
+- **`loading()` needs its type where nothing infers it** — `loading<Beneficiary[]>()` inside an operator chain; a declared return type or variable type is enough elsewhere.
+- **rxjs is the adapter's dependency, not this package's.** The constructors return plain objects; `@tactical-ddd/core` still depends on nothing.
+
 ### Facade
 
 A facade is the one surface a domain shows the outside world, and its methods are not all of one kind. Some read, some write, and among the reads some answer once while others keep answering. Left to a flat interface, which is which is something a reader infers from the return type of each method — and something nothing stops from being inconsistent.
