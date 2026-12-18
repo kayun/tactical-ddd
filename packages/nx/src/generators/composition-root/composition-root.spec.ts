@@ -9,8 +9,17 @@ import {
   writeJson,
 } from '@nx/devkit';
 
-import { compositionRootGenerator } from './composition-root';
+import {
+  appTestRunner,
+  compositionRootGenerator,
+  discoverDomains,
+  facadesToResolve,
+} from './composition-root';
 import { CORE_PACKAGE, coreVersion } from '../../utils/core-runtime';
+import {
+  CONTAINER_TRANSFORM_IGNORE_PATTERN,
+  KERNEL_TRANSFORM_IGNORE_PATTERN,
+} from '../../utils/jest-container-transform';
 import { APP_DEP_CONSTRAINT } from '../init/module-boundaries';
 import { domainGenerator } from '../domain/domain';
 import { sharedKernelGenerator } from '../shared-kernel/shared-kernel';
@@ -169,6 +178,21 @@ describe('composition-root generator', () => {
       expect(content).toContain(
         '[...disposers].reverse().forEach((dispose) => dispose())',
       );
+    });
+
+    it('shows the fetch transport and its config port as the infrastructure binding (TD-0026)', () => {
+      const content = read();
+
+      expect(content).toContain(
+        '//    container.bind(HttpTransport.$).to(FetchHttpTransport).inSingletonScope();',
+      );
+      expect(content).toContain(
+        '//    container.bind(FetchHttpTransportConfigPort.$).toConstantValue({',
+      );
+      expect(content).toContain(
+        '//      getFetchHttpTransportConfig: () => ({ baseUrl }),',
+      );
+      expect(content).not.toContain('HttpClient');
     });
 
     it('declares the container and the loaded packages in the app manifest when it has one', async () => {
@@ -649,6 +673,560 @@ describe('composition-root generator', () => {
       expect(read()).toContain(
         `import { catalogCoreModule, startCatalog } from '@proj/catalog-core'`,
       );
+    });
+  });
+
+  describe('discovery of the facade tokens (TD-0003)', () => {
+    it('records the contracts library of a domain and the name of its facade token', async () => {
+      await domain('orders');
+      await domain('order-items');
+
+      expect(discoverDomains(tree, getProjects(tree))).toEqual([
+        expect.objectContaining({
+          name: 'order-items',
+          facade: 'OrderItemsFacade',
+          contractsPackage: '@proj/order-items-contracts',
+        }),
+        expect.objectContaining({
+          name: 'orders',
+          facade: 'OrdersFacade',
+          contractsPackage: '@proj/orders-contracts',
+        }),
+      ]);
+    });
+
+    it('imports a contracts library without a manifest by its tsconfig path alias', () => {
+      for (const layer of ['contracts', 'core']) {
+        addProjectConfiguration(tree, `catalog-${layer}`, {
+          root: `libs/catalog/${layer}`,
+          sourceRoot: `libs/catalog/${layer}/src`,
+          projectType: 'library',
+          tags: ['scope:domain', 'domain:catalog', `type:${layer}`],
+        });
+      }
+      tree.write(
+        'libs/catalog/contracts/src/index.ts',
+        "export * from './lib/interfaces/catalog-facade.interface';\n",
+      );
+      tree.write(
+        'libs/catalog/core/src/index.ts',
+        "export * from './lib/catalog-core.module';\n",
+      );
+      updateJson(tree, 'tsconfig.base.json', (json) => {
+        json.compilerOptions ??= {};
+        json.compilerOptions.paths = {
+          ...json.compilerOptions.paths,
+          '@acme/catalog-contracts': ['libs/catalog/contracts/src/index.ts'],
+        };
+        return json;
+      });
+
+      expect(
+        facadesToResolve(discoverDomains(tree, getProjects(tree))),
+      ).toEqual([
+        {
+          facade: 'CatalogFacade',
+          contractsPackage: '@acme/catalog-contracts',
+        },
+      ]);
+    });
+
+    it('skips a contracts library whose barrel exports no facade interface', async () => {
+      await domain('orders');
+      tree.write('libs/orders/contracts/src/index.ts', 'export {};\n');
+
+      const [orders] = discoverDomains(tree, getProjects(tree));
+
+      expect(orders.corePackage).toBe('@proj/orders-core');
+      expect(orders.contractsPackage).toBeUndefined();
+      expect(facadesToResolve([orders])).toEqual([]);
+    });
+
+    it('still drops a domain that has a contracts library only', async () => {
+      await domain('orders', ['contracts']);
+
+      expect(discoverDomains(tree, getProjects(tree))).toEqual([]);
+    });
+
+    it('resolves no facade of a domain loaded for its features module only', () => {
+      expect(
+        facadesToResolve([
+          {
+            name: 'catalog',
+            coreModule: 'catalogCoreModule',
+            startHook: 'startCatalog',
+            featuresModule: 'catalogFeaturesModule',
+            featuresPackage: '@proj/catalog-features',
+            contractsPackage: '@proj/catalog-contracts',
+            facade: 'CatalogFacade',
+          },
+        ]),
+      ).toEqual([]);
+    });
+  });
+
+  describe('the test runner of the application', () => {
+    it.each(['cts', 'ts', 'cjs', 'js', 'mjs'])(
+      'reads a jest.config.%s as jest',
+      (extension) => {
+        tree.write(`apps/web/jest.config.${extension}`, 'export default {};\n');
+
+        expect(appTestRunner(tree, 'apps/web')).toEqual({
+          name: 'jest',
+          globals: true,
+        });
+      },
+    );
+
+    it('reads a vitest.config.* as vitest, whatever it contains', () => {
+      tree.write('apps/web/vitest.config.mts', 'export default {};\n');
+
+      expect(appTestRunner(tree, 'apps/web')).toEqual({
+        name: 'vitest',
+        globals: false,
+      });
+    });
+
+    it('reads a vite.config.* as vitest only when it has a test block', () => {
+      tree.write('apps/web/vite.config.ts', 'export default {};\n');
+      expect(appTestRunner(tree, 'apps/web')).toBeUndefined();
+
+      tree.write(
+        'apps/web/vite.config.ts',
+        "export default defineConfig({ test: { environment: 'node' } });\n",
+      );
+      expect(appTestRunner(tree, 'apps/web')).toEqual({
+        name: 'vitest',
+        globals: false,
+      });
+    });
+
+    it('sees the globals of a vitest configuration', () => {
+      tree.write(
+        'apps/web/vite.config.ts',
+        'export default defineConfig({ test: { globals: true } });\n',
+      );
+
+      expect(appTestRunner(tree, 'apps/web')).toEqual({
+        name: 'vitest',
+        globals: true,
+      });
+    });
+
+    it('prefers jest when the application has both configurations', () => {
+      tree.write('apps/web/jest.config.ts', 'export default {};\n');
+      tree.write(
+        'apps/web/vite.config.ts',
+        'export default defineConfig({ test: {} });\n',
+      );
+
+      expect(appTestRunner(tree, 'apps/web')?.name).toBe('jest');
+    });
+
+    it('finds no runner in an application without a test configuration', () => {
+      expect(appTestRunner(tree, 'apps/web')).toBeUndefined();
+    });
+  });
+
+  describe('the root spec (TD-0003)', () => {
+    const SPEC_FILE = 'apps/web/src/composition-root.spec.ts';
+    const JEST_CONFIG_FILE = 'apps/web/jest.config.ts';
+    /** What `@nx/jest` writes for the workspace preset. */
+    const JEST_PRESET = `const nxPreset = require('@nx/jest/preset').default;
+
+module.exports = { ...nxPreset };
+`;
+    /** What `@nx/jest` writes for an application on that preset. */
+    const JEST_CONFIG = `export default {
+  displayName: 'web',
+  preset: '../../jest.preset.js',
+  testEnvironment: 'node',
+  transform: {
+    '^.+\\\\.[tj]s$': ['ts-jest', { tsconfig: '<rootDir>/tsconfig.spec.json' }],
+  },
+  moduleFileExtensions: ['ts', 'js', 'html'],
+  coverageDirectory: '../../coverage/apps/web',
+};
+`;
+    const VITEST_CONFIG = `import { defineConfig } from 'vite';
+
+export default defineConfig({
+  test: { environment: 'node' },
+});
+`;
+
+    const spec = (): string => tree.read(SPEC_FILE, 'utf-8') ?? '';
+    const jestConfig = (): string => tree.read(JEST_CONFIG_FILE, 'utf-8') ?? '';
+    /** The info lines that speak about the spec. */
+    const specLines = (): string[] =>
+      log.mock.calls
+        .map((call) => String(call[0]))
+        .filter((line) => line.includes('composition-root.spec.ts'));
+    const asJestApp = (): void => {
+      tree.write('jest.preset.js', JEST_PRESET);
+      tree.write(JEST_CONFIG_FILE, JEST_CONFIG);
+    };
+    const asVitestApp = (config = VITEST_CONFIG): void =>
+      tree.write('apps/web/vite.config.ts', config);
+
+    beforeEach(async () => {
+      await domain('orders', ['contracts', 'core', 'features']);
+      await domain('billing');
+      log.mockClear();
+    });
+
+    describe('in a jest application', () => {
+      beforeEach(async () => {
+        asJestApp();
+        await compositionRootGenerator(tree, { project: APP });
+      });
+
+      it('is written beside the root, as the template lays it out', () => {
+        // prettier is stubbed to the identity, so this is the template's own
+        // output.
+        expect(spec())
+          .toBe(`import { BillingFacade } from '@proj/billing-contracts';
+import { OrdersFacade } from '@proj/orders-contracts';
+
+import { initAppContainer } from './composition-root';
+
+/**
+ * Builds the application's one container the way start-up does and resolves
+ * every facade the root loads (TD-0003, TD-0017). A binding the root forgot,
+ * or two domains whose facades inject each other, fails here rather than on
+ * the first screen that needs the facade.
+ */
+describe('composition root', () => {
+  it('resolves every facade it loads and disposes', () => {
+    const app = initAppContainer();
+
+    try {
+      expect(app.container.get(BillingFacade.$)).toBeDefined();
+      expect(app.container.get(OrdersFacade.$)).toBeDefined();
+    } finally {
+      app.dispose();
+    }
+  });
+});
+`);
+      });
+
+      it('uses the globals of jest: no runner is imported', () => {
+        expect(spec()).not.toContain('vitest');
+        expect(spec()).not.toContain('@jest/globals');
+      });
+
+      it('imports nothing but the root and the contracts of the domains it loads', () => {
+        const imported = [...spec().matchAll(/from '([^']+)'/g)].map(
+          (match) => match[1],
+        );
+
+        expect(imported).toEqual([
+          '@proj/billing-contracts',
+          '@proj/orders-contracts',
+          './composition-root',
+        ]);
+      });
+
+      it('says nothing about a spec it wrote', () => {
+        expect(specLines()).toEqual([]);
+      });
+
+      it('lets the container and the kernel through the transform of the application', () => {
+        expect(jestConfig()).toContain(
+          `transformIgnorePatterns: ['${KERNEL_TRANSFORM_IGNORE_PATTERN}'],`,
+        );
+        expect(jestConfig()).toContain(CORE_PACKAGE);
+        // The workspace preset keeps naming the container only.
+        expect(tree.read('jest.preset.js', 'utf-8')).toContain(
+          `transformIgnorePatterns: ['${CONTAINER_TRANSFORM_IGNORE_PATTERN}'],`,
+        );
+        expect(tree.read('jest.preset.js', 'utf-8')).not.toContain(
+          CORE_PACKAGE,
+        );
+      });
+
+      it('leaves the spec, the jest config and the preset byte-identical on a second run', async () => {
+        const before = [spec(), jestConfig(), tree.read('jest.preset.js')];
+        log.mockClear();
+
+        await compositionRootGenerator(tree, { project: APP });
+
+        expect([spec(), jestConfig(), tree.read('jest.preset.js')]).toEqual(
+          before,
+        );
+        // The root exists now, so the spec step is not reached at all.
+        expect(specLines()).toEqual([]);
+      });
+    });
+
+    // Regression: a `jest.config.mjs` application got the spec, but the
+    // transform helper did not know the name and wrote nothing, silently.
+    it.each(['cts', 'ts', 'cjs', 'js', 'mjs'])(
+      'lets the kernel through a jest.config.%s, the config the spec was written for',
+      async (extension) => {
+        const file = `apps/web/jest.config.${extension}`;
+        tree.write('jest.preset.js', JEST_PRESET);
+        tree.write(file, JEST_CONFIG);
+
+        await compositionRootGenerator(tree, { project: APP });
+
+        expect(tree.exists(SPEC_FILE)).toBe(true);
+        expect(tree.read(file, 'utf-8')).toContain(
+          `transformIgnorePatterns: ['${KERNEL_TRANSFORM_IGNORE_PATTERN}'],`,
+        );
+      },
+    );
+
+    it('does not name the kernel in the jest config of a root without a live bus', async () => {
+      removeSharedContracts();
+      asJestApp();
+
+      await compositionRootGenerator(tree, { project: APP });
+
+      expect(tree.exists(SPEC_FILE)).toBe(true);
+      // The root's kernel import is commented out (TD-0022): the preset's
+      // container entry is all its spec needs.
+      expect(jestConfig()).toBe(JEST_CONFIG);
+      expect(tree.read('jest.preset.js', 'utf-8')).toContain(
+        CONTAINER_TRANSFORM_IGNORE_PATTERN,
+      );
+    });
+
+    describe('in a vitest application', () => {
+      it('imports the runner API it uses', async () => {
+        asVitestApp();
+
+        await compositionRootGenerator(tree, { project: APP });
+
+        expect(spec()).toMatch(
+          /^import \{ describe, expect, it \} from 'vitest';\n\nimport \{ BillingFacade \} from '@proj\/billing-contracts';\nimport \{ OrdersFacade \} from '@proj\/orders-contracts';\n\nimport \{ initAppContainer \} from '.\/composition-root';\n\n\/\*\*/,
+        );
+        expect(spec()).toContain(
+          'expect(app.container.get(OrdersFacade.$)).toBeDefined();',
+        );
+        expect(spec()).toContain('app.dispose();');
+        expect(specLines()).toEqual([]);
+      });
+
+      it('imports no runner API when the configuration makes it global', async () => {
+        asVitestApp(
+          VITEST_CONFIG.replace(
+            "environment: 'node'",
+            "globals: true, environment: 'node'",
+          ),
+        );
+
+        await compositionRootGenerator(tree, { project: APP });
+
+        expect(tree.exists(SPEC_FILE)).toBe(true);
+        expect(spec()).not.toContain('vitest');
+        expect(spec()).toContain(
+          `import { initAppContainer } from './composition-root';`,
+        );
+      });
+
+      it('is written for a vitest.config.* of its own', async () => {
+        tree.write('apps/web/vitest.config.mts', 'export default {};\n');
+
+        await compositionRootGenerator(tree, { project: APP });
+
+        expect(spec()).toContain(
+          `import { describe, expect, it } from 'vitest';`,
+        );
+      });
+
+      it('touches no jest file', async () => {
+        asVitestApp();
+        tree.write('jest.preset.js', JEST_PRESET);
+
+        await compositionRootGenerator(tree, { project: APP });
+
+        expect(tree.read('jest.preset.js', 'utf-8')).toBe(JEST_PRESET);
+      });
+    });
+
+    it('is not written without a test configuration, and one line says why', async () => {
+      // A Vite config without a `test` block is a bundler config, not a runner.
+      tree.write('apps/web/vite.config.ts', 'export default {};\n');
+
+      await compositionRootGenerator(tree, { project: APP });
+
+      expect(tree.exists(SPEC_FILE)).toBe(false);
+      expect(specLines()).toHaveLength(1);
+      expect(specLines()[0]).toContain(
+        `web has no jest or vitest configuration: ${SPEC_FILE} was not written.`,
+      );
+    });
+
+    it('leaves an existing spec byte-identical, and one line says so', async () => {
+      const own = "it.todo('the application wrote this');\n";
+      asJestApp();
+      tree.write(SPEC_FILE, own);
+
+      await compositionRootGenerator(tree, { project: APP });
+
+      expect(tree.exists(ROOT_FILE)).toBe(true);
+      expect(spec()).toBe(own);
+      expect(specLines()).toHaveLength(1);
+      expect(specLines()[0]).toContain(
+        `${SPEC_FILE} already exists and was left untouched.`,
+      );
+      // What comes with the written spec does not come without it.
+      expect(jestConfig()).toBe(JEST_CONFIG);
+    });
+
+    it('is not written beside a root that already exists', async () => {
+      const own = '// the application wired this by hand\n';
+      asJestApp();
+      tree.write(ROOT_FILE, own);
+
+      await compositionRootGenerator(tree, { project: APP });
+
+      expect(read()).toBe(own);
+      expect(tree.exists(SPEC_FILE)).toBe(false);
+      expect(specLines()).toEqual([]);
+      expect(jestConfig()).toBe(JEST_CONFIG);
+    });
+
+    it('is written beside the root of an application whose sourceRoot is its root', async () => {
+      updateJson(tree, 'apps/web/project.json', (project) => ({
+        ...project,
+        sourceRoot: 'apps/web',
+      }));
+      asVitestApp();
+
+      await compositionRootGenerator(tree, { project: APP });
+
+      expect(tree.exists('apps/web/composition-root.ts')).toBe(true);
+      expect(tree.exists('apps/web/composition-root.spec.ts')).toBe(true);
+      expect(tree.exists(SPEC_FILE)).toBe(false);
+    });
+
+    it('names the emitted file in an application whose files are ES modules', async () => {
+      writeJson(tree, 'apps/web/package.json', { name: 'web', type: 'module' });
+      asVitestApp();
+
+      await compositionRootGenerator(tree, { project: APP });
+
+      expect(spec()).toContain(
+        `import { initAppContainer } from './composition-root.js';`,
+      );
+    });
+
+    it('resolves no facade of a domain the root loads for its features module only', async () => {
+      // Hand-registered: `features` exports its module, `core` exports none.
+      addProjectConfiguration(tree, '@proj/catalog-features', {
+        root: 'libs/catalog/features',
+        sourceRoot: 'libs/catalog/features/src',
+        projectType: 'library',
+        tags: ['scope:domain', 'domain:catalog', 'type:features'],
+      });
+      tree.write(
+        'libs/catalog/features/src/index.ts',
+        "export * from './lib/catalog-features.module';\n",
+      );
+      addProjectConfiguration(tree, '@proj/catalog-contracts', {
+        root: 'libs/catalog/contracts',
+        sourceRoot: 'libs/catalog/contracts/src',
+        projectType: 'library',
+        tags: ['scope:domain', 'domain:catalog', 'type:contracts'],
+      });
+      tree.write(
+        'libs/catalog/contracts/src/index.ts',
+        "export * from './lib/interfaces/catalog-facade.interface';\n",
+      );
+      writeJson(tree, 'apps/web/package.json', { name: 'web' });
+      asVitestApp();
+
+      await compositionRootGenerator(tree, { project: APP });
+
+      expect(read()).toContain('catalogFeaturesModule');
+      expect(spec()).not.toContain('CatalogFacade');
+      expect(
+        readJson(tree, 'apps/web/package.json').dependencies,
+      ).not.toHaveProperty('@proj/catalog-contracts');
+    });
+
+    it('still builds the container and disposes in a workspace without domains', async () => {
+      for (const [name, project] of getProjects(tree)) {
+        if ((project.tags ?? []).some((tag) => tag.startsWith('domain:'))) {
+          removeProjectConfiguration(tree, name);
+        }
+      }
+      asVitestApp();
+
+      await compositionRootGenerator(tree, { project: APP });
+
+      expect(spec()).toContain(
+        `it('builds the container and disposes', () => {`,
+      );
+      expect(spec()).toContain('const app = initAppContainer();');
+      expect(spec()).toContain('app.dispose();');
+      expect(spec()).not.toContain('Facade');
+    });
+
+    describe('the application manifest', () => {
+      const dependencies = (): Record<string, string> =>
+        readJson(tree, 'apps/web/package.json').dependencies ?? {};
+
+      beforeEach(() => {
+        tree.write('pnpm-lock.yaml', '');
+        writeJson(tree, 'apps/web/package.json', { name: 'web' });
+      });
+
+      it('declares the contracts packages the spec imports through the workspace protocol', async () => {
+        asVitestApp();
+
+        await compositionRootGenerator(tree, { project: APP });
+
+        expect(dependencies()['@proj/orders-contracts']).toBe('workspace:*');
+        expect(dependencies()['@proj/billing-contracts']).toBe('workspace:*');
+        // What the root imports is declared as before.
+        expect(dependencies()['@proj/orders-core']).toBe('workspace:*');
+        expect(dependencies().inversify).toBe('^8.0.0');
+      });
+
+      it('declares the runner nowhere and writes no ignoredDependencies', async () => {
+        asVitestApp();
+
+        await compositionRootGenerator(tree, { project: APP });
+
+        const manifest = tree.read('apps/web/package.json', 'utf-8') ?? '';
+
+        expect(manifest).not.toContain('vitest');
+        expect(manifest).not.toContain('ignoredDependencies');
+      });
+
+      it('declares no contracts package when the spec is not written', async () => {
+        await compositionRootGenerator(tree, { project: APP });
+
+        expect(tree.exists(SPEC_FILE)).toBe(false);
+        expect(dependencies()).not.toHaveProperty('@proj/orders-contracts');
+        expect(dependencies()).not.toHaveProperty('@proj/billing-contracts');
+      });
+
+      it('is left unchanged by a second run', async () => {
+        asVitestApp();
+        await compositionRootGenerator(tree, { project: APP });
+        const before = tree.read('apps/web/package.json', 'utf-8');
+        const written = spec();
+
+        await compositionRootGenerator(tree, { project: APP });
+
+        expect(tree.read('apps/web/package.json', 'utf-8')).toBe(before);
+        expect(spec()).toBe(written);
+      });
+
+      it('is not created for an application that has none', async () => {
+        tree.delete('apps/web/package.json');
+        asVitestApp();
+
+        await compositionRootGenerator(tree, { project: APP });
+
+        expect(tree.exists(SPEC_FILE)).toBe(true);
+        expect(tree.exists('apps/web/package.json')).toBe(false);
+      });
     });
   });
 

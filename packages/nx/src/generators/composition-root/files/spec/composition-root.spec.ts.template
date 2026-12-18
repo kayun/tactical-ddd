@@ -1,0 +1,39 @@
+<% if (runnerImport) { -%>
+import { describe, expect, it } from '<%= runnerImport %>';
+
+<% } -%>
+<% facades.forEach(function (entry) { -%>
+import { <%= entry.facade %> } from '<%= entry.contractsPackage %>';
+<% }) -%>
+<% if (facades.length > 0) { -%>
+
+<% } -%>
+import { initAppContainer } from './composition-root<% if (esm) { %>.js<% } %>';
+
+/**
+ * Builds the application's one container the way start-up does and resolves
+ * every facade the root loads (TD-0003, TD-0017). A binding the root forgot,
+ * or two domains whose facades inject each other, fails here rather than on
+ * the first screen that needs the facade.
+ */
+describe('composition root', () => {
+<% if (facades.length > 0) { -%>
+  it('resolves every facade it loads and disposes', () => {
+<% } else { -%>
+  it('builds the container and disposes', () => {
+<% } -%>
+    const app = initAppContainer();
+
+    try {
+<% if (facades.length > 0) { -%>
+<% facades.forEach(function (entry) { -%>
+      expect(app.container.get(<%= entry.facade %>.$)).toBeDefined();
+<% }) -%>
+<% } else { -%>
+      expect(app.container).toBeDefined();
+<% } -%>
+    } finally {
+      app.dispose();
+    }
+  });
+});

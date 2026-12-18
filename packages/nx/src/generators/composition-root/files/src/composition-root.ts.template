@@ -56,9 +56,15 @@ export const initAppContainer = (): AppContainer => {
   // container.bind(EventBus.$).toConstantValue(bus);
 <% } -%>
 
-  //    Then the infrastructure adapters and the config ports the domains
-  //    declare in their contracts, each in singleton scope:
-  //    container.bind(HttpClient.$).to(FetchHttpClient).inSingletonScope();
+  //    Then the infrastructure adapters and the config ports, each in
+  //    singleton scope. `HttpTransport` is imported from the shared contracts,
+  //    `FetchHttpTransport` and `FetchHttpTransportConfigPort` from the shared
+  //    infrastructure (TD-0026), a domain's config port from its `ports`
+  //    library (TD-0017):
+  //    container.bind(HttpTransport.$).to(FetchHttpTransport).inSingletonScope();
+  //    container.bind(FetchHttpTransportConfigPort.$).toConstantValue({
+  //      getFetchHttpTransportConfig: () => ({ baseUrl }),
+  //    });
   //    container.bind(<Domain>ConfigPort.$).toConstantValue(config);
 
   // 2. Domain modules — core bindings first, then the screen-flow modules.

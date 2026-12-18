@@ -7,6 +7,8 @@ import {
   BABEL_PRESET_ENV_VERSION,
   CONTAINER_TRANSFORM_IGNORE_PATTERN,
   ensureContainerJestPreset,
+  JEST_CONFIG_FILES,
+  KERNEL_TRANSFORM_IGNORE_PATTERN,
 } from './jest-container-transform';
 
 const ROOT = 'libs/orders/core';
@@ -291,6 +293,27 @@ describe('applyContainerJestTransform without a workspace preset (fallback)', ()
     }
   });
 
+  it('finds a jest.config.mjs, which jest reads although @nx/jest writes none', () => {
+    expect(JEST_CONFIG_FILES).toEqual([
+      'jest.config.cts',
+      'jest.config.ts',
+      'jest.config.cjs',
+      'jest.config.js',
+      'jest.config.mjs',
+    ]);
+    tree.write(
+      `${ROOT}/jest.config.mjs`,
+      TS_JEST_CONFIG.replace('module.exports =', 'export default'),
+    );
+
+    applyContainerJestTransform(tree, ROOT);
+
+    expect(read('jest.config.mjs')).toMatch(
+      /export default \{\n(\s*\/\/.*\n)*\s*transformIgnorePatterns:/,
+    );
+    expect(warn).not.toHaveBeenCalled();
+  });
+
   it('adds a transform of its own for the container to a babel-jest config', () => {
     tree.write(`${ROOT}/jest.config.ts`, BABEL_JEST_CONFIG);
 
@@ -387,6 +410,245 @@ describe('applyContainerJestTransform without a workspace preset (fallback)', ()
   it('is a no-op on a library without a jest config', () => {
     expect(() => applyContainerJestTransform(tree, ROOT)).not.toThrow();
     expect(tree.exists(`${ROOT}/jest.config.cts`)).toBe(false);
+    expect(warn).not.toHaveBeenCalled();
+  });
+});
+
+describe('applyContainerJestTransform with the kernel (an application)', () => {
+  const APP_ROOT = 'apps/web';
+  const KERNEL_ENTRY = `transformIgnorePatterns: ['${KERNEL_TRANSFORM_IGNORE_PATTERN}'],`;
+  /** What `@nx/jest` writes for an application on the workspace preset. */
+  const APP_CONFIG = TS_JEST_CONFIG.replace(
+    "'../../../jest.preset.js'",
+    "'../../jest.preset.js'",
+  );
+  const APP_BABEL_CONFIG = BABEL_JEST_CONFIG.replace(
+    "'../../../jest.preset.js'",
+    "'../../jest.preset.js'",
+  );
+
+  let tree: Tree;
+  let warn: jest.SpyInstance;
+
+  const read = (file = 'jest.config.ts') =>
+    tree.read(`${APP_ROOT}/${file}`, 'utf-8') ?? '';
+  const preset = () => tree.read('jest.preset.js', 'utf-8') ?? '';
+
+  beforeEach(() => {
+    tree = createTreeWithEmptyWorkspace();
+    tree.write('jest.preset.js', WORKSPACE_PRESET);
+    warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+  });
+
+  afterEach(() => {
+    warn.mockRestore();
+  });
+
+  it('names the container and the kernel in one lookahead', () => {
+    expect(KERNEL_TRANSFORM_IGNORE_PATTERN).toBe(
+      'node_modules/(?!(inversify|@inversifyjs|@tactical-ddd/core)/)',
+    );
+  });
+
+  it('lets through what the container pattern lets through, and the kernel', () => {
+    const container = new RegExp(CONTAINER_TRANSFORM_IGNORE_PATTERN);
+    const kernel = new RegExp(KERNEL_TRANSFORM_IGNORE_PATTERN);
+
+    for (const path of [
+      '/ws/node_modules/inversify/lib/index.js',
+      '/ws/node_modules/@inversifyjs/core/lib/index.js',
+    ]) {
+      expect(container.test(path)).toBe(false);
+      expect(kernel.test(path)).toBe(false);
+    }
+    expect(container.test('/ws/node_modules/@tactical-ddd/core/index.js')).toBe(
+      true,
+    );
+    expect(kernel.test('/ws/node_modules/@tactical-ddd/core/index.js')).toBe(
+      false,
+    );
+    expect(kernel.test('/ws/node_modules/lodash/index.js')).toBe(true);
+  });
+
+  it('writes the superset entry into the application config, although the preset names the container', () => {
+    tree.write(`${APP_ROOT}/jest.config.ts`, APP_CONFIG);
+
+    const install = applyContainerJestTransform(tree, APP_ROOT, {
+      kernel: true,
+    });
+
+    expect(read()).toContain(KERNEL_ENTRY);
+    expect(read()).toMatch(
+      /module\.exports = \{\n(\s*\/\/.*\n)*\s*transformIgnorePatterns:/,
+    );
+    // The preset still gets the container entry every library inherits, and
+    // nothing about the kernel.
+    expect(preset()).toContain(PRESET_ENTRY);
+    expect(preset()).not.toContain('@tactical-ddd/core');
+    expect(install).toBeUndefined();
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it('writes nothing on a second run', () => {
+    tree.write(`${APP_ROOT}/jest.config.ts`, APP_CONFIG);
+    applyContainerJestTransform(tree, APP_ROOT, { kernel: true });
+    const once = [read(), preset()];
+
+    applyContainerJestTransform(tree, APP_ROOT, { kernel: true });
+
+    expect([read(), preset()]).toEqual(once);
+    expect(read().match(/transformIgnorePatterns/g)).toHaveLength(1);
+  });
+
+  it('leaves the default call as it was: the config of a library never names the kernel', () => {
+    tree.write(`${APP_ROOT}/jest.config.ts`, APP_CONFIG);
+
+    applyContainerJestTransform(tree, APP_ROOT);
+    applyContainerJestTransform(tree, APP_ROOT, { kernel: false });
+
+    expect(read()).toBe(APP_CONFIG);
+    expect(preset()).not.toContain('@tactical-ddd/core');
+  });
+
+  it('splices the entry into a config that does not run on the workspace preset', () => {
+    tree.delete('jest.preset.js');
+    tree.write(
+      `${APP_ROOT}/jest.config.ts`,
+      APP_CONFIG.replace("  preset: '../../jest.preset.js',\n", ''),
+    );
+
+    applyContainerJestTransform(tree, APP_ROOT, { kernel: true });
+
+    expect(read()).toContain(KERNEL_ENTRY);
+    expect(tree.exists('jest.preset.js')).toBe(false);
+  });
+
+  it('gives a babel-jest config a transform entry for the container and the kernel', () => {
+    tree.write(`${APP_ROOT}/jest.config.ts`, APP_BABEL_CONFIG);
+
+    const install = applyContainerJestTransform(tree, APP_ROOT, {
+      kernel: true,
+    });
+
+    const config = read();
+
+    expect(config).toContain(KERNEL_ENTRY);
+    expect(config).toContain(
+      "'[\\\\/]node_modules[\\\\/](inversify|@inversifyjs|@tactical-ddd[\\\\/]core)[\\\\/].+\\\\.js$': [",
+    );
+    expect(config).toContain(`'${BABEL_PRESET_ENV_PACKAGE}'`);
+    // First entry wins in jest, so this one precedes the framework's.
+    expect(config.indexOf('@tactical-ddd[')).toBeLessThan(
+      config.indexOf('@nx/react/plugins/jest'),
+    );
+    expect(install).toBeDefined();
+  });
+
+  it('leaves a config that names the kernel by hand alone', () => {
+    const config = APP_CONFIG.replace(
+      'moduleFileExtensions',
+      "transformIgnorePatterns: ['node_modules/(?!(@tactical-ddd/core|inversify|@inversifyjs)/)'],\n  moduleFileExtensions",
+    );
+    tree.write(`${APP_ROOT}/jest.config.ts`, config);
+
+    applyContainerJestTransform(tree, APP_ROOT, { kernel: true });
+
+    expect(read()).toBe(config);
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it('reports, rather than overrides, a transformIgnorePatterns without the kernel', () => {
+    const config = APP_CONFIG.replace(
+      'moduleFileExtensions',
+      `${PRESET_ENTRY}\n  moduleFileExtensions`,
+    );
+    tree.write(`${APP_ROOT}/jest.config.ts`, config);
+
+    applyContainerJestTransform(tree, APP_ROOT, { kernel: true });
+
+    expect(read()).toBe(config);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining('inversify|@inversifyjs|@tactical-ddd/core'),
+    );
+  });
+
+  it('reports, rather than overrides, a framework preset', () => {
+    const config = APP_CONFIG.replace(
+      "preset: '../../jest.preset.js'",
+      "preset: 'react-native'",
+    );
+    tree.write(`${APP_ROOT}/jest.config.ts`, config);
+
+    applyContainerJestTransform(tree, APP_ROOT, { kernel: true });
+
+    expect(read()).toBe(config);
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining('inversify|@inversifyjs|@tactical-ddd/core'),
+    );
+  });
+
+  it('writes nothing when the preset has transformIgnorePatterns of its own, and names the kernel too', () => {
+    const ownPreset = `module.exports = {\n  ...nxPreset,\n  transformIgnorePatterns: ['node_modules/(?!lodash-es/)'],\n};\n`;
+    tree.write('jest.preset.js', ownPreset);
+    tree.write(`${APP_ROOT}/jest.config.ts`, APP_CONFIG);
+
+    const install = applyContainerJestTransform(tree, APP_ROOT, {
+      kernel: true,
+    });
+
+    expect(read()).toBe(APP_CONFIG);
+    expect(preset()).toBe(ownPreset);
+    expect(install).toBeUndefined();
+    expect(warn).toHaveBeenCalledTimes(2);
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining('jest.preset.js sets transformIgnorePatterns'),
+    );
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining(
+        'apps/web/jest.config.ts runs on that preset: add `@tactical-ddd/core`',
+      ),
+    );
+  });
+
+  it('names the kernel when a babel-jest config declares no transform block', () => {
+    const config = `const transform = {
+  '^.+\\\\.[tj]sx?$': ['babel-jest', { presets: ['@nx/react/babel'] }],
+};
+
+export default {
+  displayName: '@proj/web',
+  preset: '../../jest.preset.js',
+  transform,
+  moduleFileExtensions: ['ts', 'tsx', 'js', 'jsx'],
+};
+`;
+    tree.write(`${APP_ROOT}/jest.config.ts`, config);
+
+    const install = applyContainerJestTransform(tree, APP_ROOT, {
+      kernel: true,
+    });
+
+    expect(read()).toBe(config);
+    expect(install).toBeUndefined();
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining(
+        'declares no transform block. Add one with the container and @tactical-ddd/core compiled by',
+      ),
+    );
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining(
+        'so jest can load inversify and @tactical-ddd/core.',
+      ),
+    );
+  });
+
+  it('is a no-op on an application without a jest config', () => {
+    expect(
+      applyContainerJestTransform(tree, APP_ROOT, { kernel: true }),
+    ).toBeUndefined();
+    expect(preset()).toBe(WORKSPACE_PRESET);
     expect(warn).not.toHaveBeenCalled();
   });
 });

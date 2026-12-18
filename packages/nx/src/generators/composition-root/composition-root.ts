@@ -33,6 +33,7 @@ import {
   coreRuntimeDependencies,
   coreVersion,
 } from '../../utils/core-runtime';
+import { declareDependencies } from '../../utils/declare-dependencies';
 import { declaredPackages } from '../../utils/declared-packages';
 import {
   APPLICATION_TSCONFIGS,
@@ -43,6 +44,10 @@ import {
   inversifyRuntimeDependencies,
   inversifyVersion,
 } from '../../utils/inversify-runtime';
+import {
+  applyContainerJestTransform,
+  JEST_CONFIG_FILES,
+} from '../../utils/jest-container-transform';
 import { workspacePackageRange } from '../../utils/workspace-package-range';
 
 /** What the composition root loads from one domain (TD-0017). */
@@ -56,6 +61,19 @@ export interface DomainModules {
   /** Import path of the `features` library, when its barrel exports a module. */
   featuresPackage?: string;
   featuresModule: string;
+  /**
+   * Import path of the `contracts` library, when its barrel exports the facade
+   * interface and with it the `<Name>Facade.$` token.
+   */
+  contractsPackage?: string;
+  /** The facade token's name: `<Name>Facade`, as the `domain` generator names it. */
+  facade: string;
+}
+
+/** A facade token the root's spec resolves, and the package it is imported from. */
+export interface FacadeToken {
+  facade: string;
+  contractsPackage: string;
 }
 
 export async function compositionRootGenerator(
@@ -86,6 +104,8 @@ export async function compositionRootGenerator(
     app.sourceRoot ?? joinPathFragments(app.root, 'src'),
     'composition-root.ts',
   );
+
+  const tasks: GeneratorCallback[] = [];
 
   const modules = domains.flatMap((domain) => [
     ...(domain.corePackage ? [domain.coreModule] : []),
@@ -137,9 +157,18 @@ export async function compositionRootGenerator(
     // that inherits `moduleResolution: node` (an Nx 22 Node app) cannot
     // resolve `inversify`.
     applyDecoratorCompilerOptions(tree, app.root, APPLICATION_TSCONFIGS);
-  }
 
-  const tasks: GeneratorCallback[] = [];
+    // The spec comes with a new root only; when it is written, and when it is
+    // skipped, is ADR-0009's rule.
+    const installTransform = writeRootSpec(tree, options.project, app, {
+      target,
+      domains,
+      kernel: sharedContractsPackage !== undefined,
+    });
+    if (installTransform) {
+      tasks.push(installTransform);
+    }
+  }
 
   // The workspace manifest is read once for every decision below.
   const declared = declaredPackages(tree);
@@ -286,6 +315,11 @@ function tagApplication(
  * `appPlatform` (an application nothing classified) a context's only
  * `features` library is loaded, and several are left out with a warning —
  * nothing says which one this application runs.
+ *
+ * A domain's `contracts` library is recorded beside them when its barrel
+ * re-exports a `-facade.interface` file: the root does not import it, its spec
+ * does ({@link facadesToResolve}). It never makes a domain discovered: one
+ * with neither module is still left out.
  */
 export function discoverDomains(
   tree: Tree,
@@ -308,7 +342,9 @@ export function discoverDomains(
       ? 'core'
       : tags.includes(LibraryType.Features)
         ? 'features'
-        : undefined;
+        : tags.includes(LibraryType.Contracts)
+          ? 'contracts'
+          : undefined;
 
     if (!layer) {
       continue;
@@ -316,11 +352,13 @@ export function discoverDomains(
 
     const name = domainTag.slice('domain:'.length);
     const barrel = barrelOf(project);
-    const exportsModule = (tree.read(barrel, 'utf-8') ?? '').includes(
-      `-${layer}.module`,
+    // What the barrel of a generated library re-exports: the container module
+    // of `core`/`features`, the facade interface (and its token) of `contracts`.
+    const exportsSubject = (tree.read(barrel, 'utf-8') ?? '').includes(
+      layer === 'contracts' ? FACADE_INTERFACE_FILE : `-${layer}.module`,
     );
 
-    if (!exportsModule) {
+    if (!exportsSubject) {
       continue;
     }
 
@@ -330,11 +368,14 @@ export function discoverDomains(
       coreModule: `${variants.propertyName}CoreModule`,
       startHook: `start${variants.className}`,
       featuresModule: `${variants.propertyName}FeaturesModule`,
+      facade: names(`${name}Facade`).className,
     };
     const importPath = importPathOf(tree, projectName, project, aliases);
 
     if (layer === 'core') {
       entry.corePackage = importPath;
+    } else if (layer === 'contracts') {
+      entry.contractsPackage = importPath;
     } else {
       featuresByDomain.set(name, [
         ...(featuresByDomain.get(name) ?? []),
@@ -360,6 +401,23 @@ export function discoverDomains(
   return [...byDomain.values()]
     .filter((domain) => domain.corePackage ?? domain.featuresPackage)
     .sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/** What the barrel of a generated `contracts` library names its facade file by. */
+const FACADE_INTERFACE_FILE = '-facade.interface';
+
+/**
+ * The facade tokens the spec of the root resolves (TD-0003, ADR-0009): one per domain
+ * whose `core` module the root loads — that module is what binds
+ * `<Name>Facade.$` — and whose `contracts` library exports the token. A domain
+ * loaded for its `features` module only binds no facade, so it is left out.
+ */
+export function facadesToResolve(domains: DomainModules[]): FacadeToken[] {
+  return domains.flatMap(({ corePackage, contractsPackage, facade }) =>
+    corePackage !== undefined && contractsPackage !== undefined
+      ? [{ facade, contractsPackage }]
+      : [],
+  );
 }
 
 /** A `features` library of a context that exports a container module. */
@@ -528,6 +586,150 @@ function pathAliases(tree: Tree): Map<string, string> {
   }
 
   return aliases;
+}
+
+/** The test runner of an application, and whether its API is global. */
+interface AppTestRunner {
+  name: 'jest' | 'vitest';
+  /** `describe`/`it`/`expect` need no import: jest always, vitest with `globals`. */
+  globals: boolean;
+}
+
+/** Extensions Vite and Vitest read their config under. */
+const VITE_CONFIG_EXTENSIONS = ['ts', 'mts', 'cts', 'js', 'mjs', 'cjs'];
+
+/** The `test` block that turns a Vite config into a Vitest one. */
+const VITEST_BLOCK = /\btest\s*:/;
+
+/** `globals: true` of a Vitest config. */
+const VITEST_GLOBALS = /\bglobals\s*:\s*true\b/;
+
+/**
+ * The runner the application's specs run under, read from its configuration
+ * through the `Tree`: a `jest.config.*`, else a `vitest.config.*`, else a
+ * `vite.config.*` with a `test` block. Jest wins when both are present, as it
+ * is the one a `test` target was set up for explicitly. `undefined` when the
+ * application has no test configuration of either kind.
+ */
+export function appTestRunner(
+  tree: Tree,
+  appRoot: string,
+): AppTestRunner | undefined {
+  const config = (base: string, extensions: string[]): string | undefined =>
+    extensions
+      .map((extension) => joinPathFragments(appRoot, `${base}.${extension}`))
+      .find((path) => tree.isFile(path));
+
+  // The names `applyContainerJestTransform` edits: a config found here is one
+  // the spec's transform can be written into.
+  if (
+    JEST_CONFIG_FILES.some((name) =>
+      tree.isFile(joinPathFragments(appRoot, name)),
+    )
+  ) {
+    return { name: 'jest', globals: true };
+  }
+
+  const vitestConfig = config('vitest.config', VITE_CONFIG_EXTENSIONS);
+
+  if (vitestConfig !== undefined) {
+    return {
+      name: 'vitest',
+      globals: VITEST_GLOBALS.test(tree.read(vitestConfig, 'utf-8') ?? ''),
+    };
+  }
+
+  const viteConfig = config('vite.config', VITE_CONFIG_EXTENSIONS);
+  const content =
+    viteConfig === undefined ? '' : (tree.read(viteConfig, 'utf-8') ?? '');
+
+  return VITEST_BLOCK.test(content)
+    ? { name: 'vitest', globals: VITEST_GLOBALS.test(content) }
+    : undefined;
+}
+
+/** The file name of the spec written beside the root (TD-0023). */
+const ROOT_SPEC_FILE = 'composition-root.spec.ts';
+
+/**
+ * Writes `composition-root.spec.ts` beside a root this run created: it calls
+ * `initAppContainer()`, resolves every `<Name>Facade.$` the root loads and
+ * calls `dispose`, so a missing binding or two facades injecting each other
+ * fails in CI (TD-0003).
+ *
+ * Written only when the application has a jest or vitest configuration, and
+ * never over an existing file; either way one `info` line says why it was
+ * skipped. With the spec the application's manifest declares the `contracts`
+ * packages the spec imports — the root itself imports none of them
+ * (ADR-0009). A jest application's config lets the root's ESM-only imports
+ * through, the kernel included (ADR-0008, TD-0017). Returns the install
+ * callback of that config change, if any.
+ */
+function writeRootSpec(
+  tree: Tree,
+  projectName: string,
+  app: ProjectConfiguration,
+  root: {
+    /** Path of the root the spec sits beside. */
+    target: string;
+    domains: DomainModules[];
+    /** The root imports the kernel as a value: its bus is live (TD-0022). */
+    kernel: boolean;
+  },
+): GeneratorCallback | undefined {
+  const directory = dirname(root.target);
+  const specPath = joinPathFragments(directory, ROOT_SPEC_FILE);
+
+  if (tree.exists(specPath)) {
+    info(`${specPath} already exists and was left untouched.`);
+    return undefined;
+  }
+
+  const runner = appTestRunner(tree, app.root);
+
+  if (runner === undefined) {
+    info(
+      `${projectName} has no jest or vitest configuration: ${specPath} was not written.`,
+    );
+    return undefined;
+  }
+
+  const facades = facadesToResolve(root.domains);
+
+  generateFiles(tree, resolve(__dirname, 'files/spec'), directory, {
+    facades,
+    runnerImport: runner.globals ? '' : runner.name,
+    esm: isEsmPackage(tree, app.root),
+  });
+
+  // The root declares `core` and `features` of what it loads; the spec is the
+  // one file of the application that imports a domain's `contracts`.
+  const range = workspacePackageRange(tree);
+  declareDependencies(
+    tree,
+    app.root,
+    Object.fromEntries(
+      facades.map(({ contractsPackage }) => [contractsPackage, range]),
+    ),
+  );
+
+  return runner.name === 'jest'
+    ? applyContainerJestTransform(tree, app.root, { kernel: root.kernel })
+    : undefined;
+}
+
+/**
+ * Whether the files of a project are ES modules to Node — its manifest says
+ * `"type": "module"` — in which case a relative import names the emitted file,
+ * extension included.
+ */
+function isEsmPackage(tree: Tree, projectRoot: string): boolean {
+  const manifest = `${projectRoot}/package.json`;
+
+  return (
+    tree.exists(manifest) &&
+    readJson<{ type?: string }>(tree, manifest).type === 'module'
+  );
 }
 
 /**
