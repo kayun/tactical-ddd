@@ -39,6 +39,17 @@ describe('agentsContextSyncGenerator', () => {
     expect(tree.exists(`${TARGET}/README.md`)).toBe(true);
   });
 
+  it('the copied index links every shipped record', async () => {
+    await agentsContextSyncGenerator(tree);
+
+    const index = tree.read(`${TARGET}/README.md`, 'utf-8') ?? '';
+    const unlinked = shippedRecords().filter(
+      (file) => file !== 'README.md' && !index.includes(`](./${file})`),
+    );
+
+    expect(unlinked).toEqual([]);
+  });
+
   it('stamps each copy with the plugin version and a source digest', async () => {
     await agentsContextSyncGenerator(tree);
 
