@@ -1,0 +1,127 @@
+---
+title: Context Map and File Roles
+description: How libraries are organised by bounded context, what an application keeps for itself, the docs/context-map.md the team keeps, and the file-name suffixes that state each file's role.
+---
+
+import { FileTree } from '@astrojs/starlight/components';
+
+A workspace built with `@tactical-ddd` is organised by **bounded context**, not by application or platform (TD-0019). The folder a library sits in names its context, the team keeps a short map of the contexts, and the last dotted segment of a file name states the file's role (TD-0023). Together they let a reader place any file from its path alone.
+
+## 1. A folder under `libs/` is a bounded context
+
+`libs/<context>/<layer>` and `libs/shared/<layer>` are the only shapes under `libs/`. A folder directly under `libs/` is a bounded context — never an application, a platform (`web`, `mobile`, `server`) or a product — and `libs/shared` is the one exception, the shared kernel. The folder name, the `domain:<context>` tag and the `<context>-` prefix of the library names are one word, and nothing sits between the context and the layer: every library path has exactly three segments.
+
+<FileTree>
+
+- libs/
+  - orders/
+    - contracts/
+    - core/
+    - features/
+  - billing/
+    - contracts/
+    - core/
+    - features/
+  - shared/
+    - contracts/
+    - infrastructure/
+    - utils/
+- apps/
+  - web/
+    - src/
+      - composition-root.ts
+  - mobile/
+    - src/
+      - composition-root.ts
+
+</FileTree>
+
+A context is created with the `domain` generator, whose `--directory` is the context folder and whose last segment is its name:
+
+```bash
+npx nx g @tactical-ddd/nx:domain orders --directory=libs/orders
+```
+
+Shapes that break the rule:
+
+- `libs/web/`, `libs/mobile/`, `libs/server/`, `libs/common/`, or a folder named after a project in `apps/` — an application or a platform used as a context.
+- `libs/mobile/auth/core` — a four-segment path, or a generator call `--directory=libs/<x>/<name>`.
+- A `domain:<name>` tag that differs from the folder under `libs/` the library lives in.
+
+A platform-specific layer stays inside its context as a `-<platform>` suffix of the layer (`libs/orders/features-web`), never as a folder — see [Platform Layers](../platform-layers/).
+
+## 2. An application owns only its wiring
+
+A new application never creates a folder in `libs/`. It is a composition root: it imports the contexts it needs and, at most, adds a layer to an existing context (a `features` layer for its framework) or creates a context that did not exist before. Four things belong to the application and stay in `apps/<app>/src`:
+
+- the root navigation — the navigator and its root param list;
+- the application configuration — the config service that implements the config ports;
+- the resources — images, fonts, the shell's strings;
+- the composition root, `apps/<app>/src/composition-root.ts`.
+
+They are not moved into a library to be "reusable": a second application has its own navigation, configuration and resources.
+
+A `features` library describes its own screens and leaves the transitions it does not own to the application. A screen that leads into another context takes the transition as a callback or prop — `onSignedIn`, `onOrderPlaced` — and the application decides where it leads. Whatever the router needs to know about the library's own screens is exported from its barrel, in the shape that router uses; no generator writes a route export, and no file under `libs/**` imports from `apps/**` or declares the root route list.
+
+A library whose only consumer is one application, and which is neither a layer of a context nor part of `libs/shared`, is application code: it moves into `apps/<app>/src`.
+
+## 3. One word, two models — two contexts
+
+When one word names two models — an "order" being placed at checkout, and an "order" being picked and shipped — they share the word and nothing else. They become two contexts with qualified names, `order-placement` and `order-fulfilment`, not one `orders` folder whose types mean different things depending on the caller, and not two `orders` folders under two application folders. The rename happens in the context names; an application folder is never the disambiguator.
+
+## 4. The context map, `docs/context-map.md`
+
+The workspace keeps a living map with one row per `domain:<name>` tag and four columns: **Context**, **Responsible for**, **Libraries**, **Consumers**. The `agents-context-sync` generator (which `init` runs) writes the empty template when the file is missing — with the default `--adrDirectory=docs/adr/td`, it is:
+
+```text
+# Context map
+
+One row per bounded context (`domain:<name>` tag), as [TD-0019](adr/td/TD-0019-libraries-are-organised-by-bounded-context.md) requires. The team keeps it.
+
+| Context | Responsible for | Libraries | Consumers |
+| --- | --- | --- | --- |
+```
+
+The rows belong to the team. A map that already has content is never rewritten, and no generator run — `domain` included — adds, edits or reorders a row. A filled-in row looks like this:
+
+```md
+| orders | Placing an order and tracking it until it is paid | orders-contracts, orders-core, orders-features | web, mobile |
+```
+
+When each cell is written:
+
+- **Context** and **Libraries** — in the change that creates the context; Libraries grows when a layer is added.
+- **Responsible for** — in the same change: one sentence about the model, in the language of the business.
+- **Consumers** — in the change where an application starts importing the context.
+
+A `domain:<name>` tag with no row, or a row whose context has no library, is a gap a reviewer reports. The list of contexts lives only in the map — not in `AGENTS.md`, a record, or the copies of the records under `docs/adr/td/`.
+
+## 5. A file's role is in its name
+
+The role of a file is the last dotted segment before `.ts`; the base name is the concept in kebab-case: `sign-in.use-case.ts`, `sign-in.port.ts`, `sign-in.resolver.ts`. A suffix is written once, singular, and never folded into the base name (`sign-in-use-case.ts`, `auth.types.ts` are not roles). A subset of the default roles:
+
+| Suffix              | The file holds                                                   | Lives in                                                                 |
+| ------------------- | ---------------------------------------------------------------- | ------------------------------------------------------------------------ |
+| `.interface.ts`     | an interface a `contracts` library publishes, with its `$` token | `contracts/src/lib/interfaces/`                                          |
+| `.dto.ts`           | a data shape that crosses a boundary, no behaviour               | `contracts/src/lib/dto/`                                                 |
+| `.event.ts`         | the facts one publisher declares, and its union of them          | `contracts/src/lib/events/`                                              |
+| `.port.ts`          | a port a domain's `core` declares for itself, with its `$` token | `core/src/lib/application/ports/`                                        |
+| `.use-case.ts`      | one `UseCase`                                                    | `core/src/lib/application/use-cases/`                                    |
+| `.facade.ts`        | `Core<Name>Facade`, one per domain                               | `core/src/lib/application/`                                              |
+| `.event-handler.ts` | one `*EventHandler`                                              | `core/src/lib/application/event-handlers/`                               |
+| `.resolver.ts`      | one endpoint, `extends HttpResolver` or implements `Resolver`    | `core/src/lib/infrastructure/resolvers/`, or an `infrastructure` library |
+| `.adapter.ts`       | any other adapter: storage, keychain, socket, device API         | `core/src/lib/infrastructure/adapters/`, or an `infrastructure` library  |
+| `.module.ts`        | a library's `ContainerModule`, one per library                   | `src/lib/` of the library it binds                                       |
+| `.testing.ts`       | test doubles — a fake port, an in-memory adapter, a builder      | beside what it doubles, or in a `type:testing` library                   |
+
+The full table — entities, value objects, errors, services, machines, repositories, interceptors, controllers and more — is in TD-0023. Three names sit outside it on purpose: `index.ts` (the barrel), a hook or composable named by the framework's prefix (`use-<x>.ts`), and `*.spec.ts`, which takes the full name of its subject and sits beside it.
+
+**`.interface.ts` is published, `.port.ts` is private.** A `contracts` library holds no `.port.ts`, and a `core` library holds no `.interface.ts`. A port that another library or the application implements — `HttpClient`, `Store`, a config port — is published, so it is an `.interface.ts`. The suffix then answers the facade question without the path: a `.port.ts` imported from outside its `core` is a deep import.
+
+**The layer folder is the rule; the subfolder is the convention.** `domain/`, `application/` and `infrastructure/` are fixed (TD-0004); the subfolders above are where a new file goes. A suffix in the wrong layer — a `.resolver.ts` in `application/` — is a violation whatever folder it sits in.
+
+**The table is the default, not a closed list.** It is binding for every file a generator writes, and the convention a workspace follows unless it records its own naming. A workspace may add roles (`.guard.ts`, `.mapper.ts`) or replace the scheme, and records which in its `docs/adr/`; what stays fixed is one naming scheme per workspace, a role read from the name, and no synonyms within it. Generators never rename a file that already exists.
+
+## 6. Records
+
+The full text of the records is in the [ADR reference](../../adr/): [TD-0019](../../adr/#td-0019--libraries-are-organised-by-bounded-context-an-application-owns-only-its-wiring) for the layout and the context map, [TD-0023](../../adr/#td-0023--a-files-role-is-in-its-name) for the file roles. The `agents-context-sync` and `domain` generators are described on the [`@tactical-ddd/nx` page](../../packages/nx/).

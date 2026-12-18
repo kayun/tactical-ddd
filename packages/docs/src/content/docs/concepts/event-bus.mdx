@@ -1,0 +1,186 @@
+---
+title: Event Bus
+description: The EventBus.$ token in shared/contracts, the one DomainEventBus each composition root binds, how a fact is declared and published after a write, and how a handler subscribes with on.
+---
+
+Bounded contexts that must not know about each other still have to react to each other. The event bus carries the **facts** one context states to whoever is listening. A workspace has exactly one bus per application: the kernel's `DomainEventBus`, created and bound by the composition root on a token from the shared kernel (TD-0022).
+
+## 1. Facts, not requests
+
+The bus carries what has already happened — `orders.OrderPlaced`, never `PlaceOrder` or `GetOrder` (TD-0014). It has no reply, no correlation id and no timeout:
+
+- a **request** is a facade call: a command returns nothing or an outcome, a query returns a value (TD-0010);
+- **state** is a watch, `Watch<T>` on the facade (TD-0009);
+- **coordination** — which subsystem starts first, which stops when another fails — is an order, written in `initAppContainer` or in an orchestrating actor, never inferred from facts.
+
+## 2. The token: `EventBus.$` in `shared/contracts`
+
+The `shared-kernel` generator writes the token beside the `HttpClient` and `Store` ports, in `libs/shared/contracts/src/lib/interfaces/event-bus.interface.ts`, and exports it from the barrel:
+
+```ts
+import type {
+  DomainEvent,
+  EventBus as KernelEventBus,
+} from '@tactical-ddd/core';
+import type { ServiceIdentifier } from 'inversify';
+
+export type { EventHandler } from '@tactical-ddd/core';
+
+/** The kernel's bus port, under the name its token merges with (TD-0001). */
+export type EventBus<TEvent extends DomainEvent = DomainEvent> =
+  KernelEventBus<TEvent>;
+
+export const EventBus = {
+  $: Symbol.for('EventBus') as ServiceIdentifier<EventBus>,
+};
+```
+
+The type is an alias rather than `export type { EventBus } from '@tactical-ddd/core'`, because a re-exported name cannot merge with a local `const` (TypeScript reports TS2323). Both imports are type-only, which contracts allow (TD-0001), and the file names no event and no domain, so it stays business-agnostic. Every class that publishes or subscribes injects `@inject(EventBus.$)`, typed `EventBus<…>` with the facts it handles; it never constructs a bus.
+
+## 3. One bus per composition root
+
+The `composition-root` generator writes the bus into `apps/<app>/src/composition-root.ts`, bound before any module is loaded, so that every module can inject `EventBus.$`:
+
+```ts
+import { DomainEventBus, type DomainEvent } from '@tactical-ddd/core';
+import { EventBus } from '@acme/shared-contracts';
+
+/** Every fact this application's bus carries: the publishers' event unions. */
+export type AppEvent = never;
+
+export const initAppContainer = (): AppContainer => {
+  const container = new Container();
+
+  const bus = new DomainEventBus<AppEvent>({
+    onError: (error: unknown, event: DomainEvent) => {
+      console.error('Event handler failed', { eventType: event.type, error });
+    },
+  });
+  container.bind(EventBus.$).toConstantValue(bus);
+  // … infrastructure, modules, start hooks
+};
+```
+
+- **One instance, `toConstantValue`.** `new DomainEventBus` appears in a composition root, in specs and in `type:testing` libraries — nowhere else. A micro-frontend whose root receives the host's bus binds that instance instead of creating a second one.
+- **Bound even before the first fact.** A use case that publishes injects `EventBus.$` the day it is written; an unbound token would fail at the first resolution, at run time. An idle bus costs one object.
+- **`onError` reports the event type and the error.** The generated root writes to `console.error`; an application that binds a logger routes the same two fields through it. The callback's `event` is typed `DomainEvent`, so it compiles while `AppEvent` is `never`.
+- **No cast.** The kernel port bounds `on`'s type parameter by `string` and its argument by the union's types, so a `DomainEventBus<AppEvent>` is assignable to the plain `EventBus` the token carries, whatever the union holds (`@tactical-ddd/core` 0.6.0 and later):
+
+```ts
+on<TType extends string>(
+  type: TType & TEvent['type'],
+  handler: EventHandler<Extract<TEvent, { type: TType }>>,
+): Unsubscribe;
+```
+
+When `libs/shared/contracts` does not exist yet, the generator writes the bus lines and their imports commented out, with a warning, so the root still compiles; uncomment them after running `shared-kernel`. A root written before TD-0022 is not rewritten: add the three lines by hand.
+
+## 4. Declaring a fact
+
+A fact is declared in the **publisher's** `contracts`, in `libs/<publisher>/contracts/src/lib/events/<name>.event.ts`, which exports each fact and the context's union and is re-exported from the barrel:
+
+```ts
+// libs/orders/contracts/src/lib/events/order-placed.event.ts
+import type { DomainEvent } from '@tactical-ddd/core';
+
+export type OrderPlaced = DomainEvent<
+  'orders.OrderPlaced',
+  { orderId: string; lineCount: number }
+>;
+
+export type OrdersEvent = OrderPlaced;
+```
+
+- **Name:** `'<context>.<PastTenseFact>'` — the publishing context, a dot, and the fact in the past tense. One bus carries every context's facts; two contexts that both say `Created` would otherwise make `on` narrow to both.
+- **Payload:** primitives only — `string`, `number`, `boolean`, `null` and readonly arrays of them — for every fact, so replacing the transport never changes a payload.
+- **When:** in the change that adds its first subscriber. A fact nobody subscribes to is not declared, and the `domain` generator writes no `events` folder. In the same change, `AppEvent` in the composition root gains the publisher's union:
+
+```ts
+import type { OrdersEvent } from '@acme/orders-contracts';
+
+export type AppEvent = OrdersEvent;
+```
+
+A root-level `bus.on(…)` is checked against `AppEvent`, which is how the union is kept up to date. Contexts never see `AppEvent`: a publisher injects `EventBus<ItsOwnEvents>`, a subscriber `EventBus<ThePublisherEvents>`.
+
+## 5. Publishing after a write
+
+An aggregate records its facts while it changes (`this.recordEvent(…)`). The use case stores it first and announces second; publishing is its last statement, and a repository never takes the bus (TD-0015):
+
+```ts
+// libs/orders/core/src/lib/application/use-cases/place-order.use-case.ts
+import { EventBus } from '@acme/shared-contracts';
+import type { OrdersEvent } from '@acme/orders-contracts';
+import type { UseCase } from '@tactical-ddd/core';
+import { inject, injectable } from 'inversify';
+import { Order } from '../../domain/aggregates/order.aggregate';
+import {
+  OrderRepositoryPort,
+  type OrderRepository,
+} from '../ports/order-repository.port';
+
+@injectable()
+export class PlaceOrderUseCase implements UseCase<
+  [sku: string, quantity: number],
+  Promise<void>
+> {
+  constructor(
+    @inject(OrderRepositoryPort.$)
+    private readonly orders: OrderRepository,
+    @inject(EventBus.$)
+    private readonly bus: EventBus<OrdersEvent>,
+  ) {}
+
+  async execute(sku: string, quantity: number): Promise<void> {
+    const order = Order.place(sku, quantity); // records 'orders.OrderPlaced'
+    await this.orders.save(order);
+    this.bus.publishAll(order.pullEvents());
+  }
+}
+```
+
+If `save` throws, nothing is announced. A fact that must survive a crash between the write and the publish is the job of an outbox behind the repository, not of the bus.
+
+## 6. Handlers subscribe with `on`
+
+A long-lived subscription lives in the subscribing context's `core`, in an `*EventHandler` that injects the bus typed by the **publisher's** union and returns the `Unsubscribe` from `start()`. The context's `start<Name>(container)` starts it, and the function it returns stops it (TD-0017):
+
+```ts
+// libs/billing/core/src/lib/application/event-handlers/issue-invoice-on-order-placed.event-handler.ts
+@injectable()
+export class IssueInvoiceOnOrderPlacedEventHandler {
+  constructor(
+    @inject(EventBus.$) private readonly bus: EventBus<OrdersEvent>,
+    @inject(IssueInvoiceUseCase) private readonly issue: IssueInvoiceUseCase,
+  ) {}
+
+  start(): Unsubscribe {
+    return this.bus.on('orders.OrderPlaced', ({ orderId }) =>
+      this.issue.execute(orderId),
+    );
+  }
+}
+
+// libs/billing/core/src/lib/billing-core.module.ts
+export const startBilling = (container: Container): (() => void) => {
+  const stop = container.get(IssueInvoiceOnOrderPlacedEventHandler).start();
+  return () => stop();
+};
+```
+
+`on` narrows the handler's event by its type — `orderId` is typed without a cast — and a type string the union does not hold does not compile. A subscription that needs nothing injected is made in `initAppContainer` on the local `bus`, and its `Unsubscribe` joins the root's disposers, so `dispose` ends it in reverse order with the start hooks. No subscription is made in a constructor, a module definition or at import time.
+
+## 7. Delivery guarantees
+
+The delivery contract is part of `DomainEventBus`, not folklore:
+
+- **A failing subscriber cannot take the bus down.** Thrown errors and rejected promises go to `onError`; the other handlers still run, `publish` does not throw, and the handler that failed stays subscribed.
+- **Delivery is synchronous, re-entrant publishing is queued.** Handlers run inside `publish` in subscription order; an event published by a handler is delivered after the current one.
+- **Subscribing returns `Unsubscribe`**, safe to call twice. Unsubscribing during delivery takes effect immediately; subscribing during delivery does not join the round in progress.
+- **The test double is this class.** No timing differs between test and production.
+
+How far an event travels — this JavaScript context, other tabs, a worker — belongs to an `EventTransport` passed to the same bus; no subscriber changes. See [`@tactical-ddd/core`](../../packages/core/) for the API.
+
+## 8. Records
+
+The full text of the records is in the [ADR reference](../../adr/): [TD-0009](../../adr/#td-0009--notifications-go-to-the-bus-state-goes-to-a-watch) (facts to the bus, state to a watch), [TD-0014](../../adr/#td-0014--the-bus-carries-facts-only-and-never-fails-loudly) (the bus and its delivery contract), [TD-0015](../../adr/#td-0015--announcing-is-not-part-of-the-write) (publishing after the write) and [TD-0022](../../adr/#td-0022--one-event-bus-per-composition-root-bound-on-the-shared-eventbus-token) (the token, the one bus, declaring a fact, handlers).

@@ -16,10 +16,10 @@ npm install -D @tactical-ddd/nx
 | Generator             | Command                                            | Purpose                                                                                                                                                                                             |
 | --------------------- | -------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `init`                | `nx g @tactical-ddd/nx:init`                       | One-shot workspace bootstrap: generator defaults in `nx.json`, `@nx/enforce-module-boundaries` rules, Shared Kernel, and optional framework preset (`react`, `react-native`, `vue`, `lit`, `none`). |
-| `shared-kernel`       | `nx g @tactical-ddd/nx:shared-kernel`              | Scaffolds `libs/shared/{contracts,utils,infrastructure}` with `HttpClient` and `Store` contracts.                                                                                                   |
-| `domain`              | `nx g @tactical-ddd/nx:domain <name>`              | Scaffolds a bounded business domain (`contracts`, `core`, `ui`, `features`), its Inversify `ContainerModule`s, and cross-domain ESLint isolation.                                                   |
-| `composition-root`    | `nx g @tactical-ddd/nx:composition-root <project>` | Writes `apps/<project>/src/composition-root.ts` (`initAppContainer()`) creating the single Inversify `Container` (TD-0017).                                                                         |
-| `agents-context-sync` | `nx g @tactical-ddd/nx:agents-context-sync`        | Syncs the `TD-0001`..`TD-0017` Architecture Decision Records into `docs/adr/td` and wires `AGENTS.md` / `CLAUDE.md`.                                                                                |
+| `shared-kernel`       | `nx g @tactical-ddd/nx:shared-kernel`              | Scaffolds `libs/shared/{contracts,utils,infrastructure}` with `HttpClient`, `Store` and `EventBus` contracts, plus `infrastructure-<platform>` and `ui-<platform>` libraries for `--platforms`.     |
+| `domain`              | `nx g @tactical-ddd/nx:domain <name>`              | Scaffolds a bounded business domain (`contracts`, `core`, `ui`, `features`, `infrastructure-<platform>`), its Inversify `ContainerModule`s, and cross-domain ESLint isolation.                      |
+| `composition-root`    | `nx g @tactical-ddd/nx:composition-root <project>` | Writes `apps/<project>/src/composition-root.ts` (`initAppContainer()`) creating the single Inversify `Container` (TD-0017), and tags the app `type:app` + `platform:<p>`.                           |
+| `agents-context-sync` | `nx g @tactical-ddd/nx:agents-context-sync`        | Syncs the `TD-0001`..`TD-0023` Architecture Decision Records into `docs/adr/td` and wires `AGENTS.md` / `CLAUDE.md`.                                                                                |
 
 ---
 
@@ -49,14 +49,23 @@ npx nx g @tactical-ddd/nx:init \
 ## 2. `shared-kernel` — Shared Kernel (`libs/shared/*`)
 
 ```bash
-npx nx g @tactical-ddd/nx:shared-kernel --directory=libs/shared
+npx nx g @tactical-ddd/nx:shared-kernel --directory=libs/shared --platforms=web,native
 ```
 
 Creates three business-agnostic libraries (TD-0005):
 
-- `libs/shared/contracts` (`scope:shared`, `type:contracts`) — seeded with `HttpClient` (`HttpClient.$`) and `Store` (`Store.$`) typed as `ServiceIdentifier<T>` (TD-0001, TD-0017).
+- `libs/shared/contracts` (`scope:shared`, `type:contracts`) — seeded with `HttpClient` (`HttpClient.$`), `Store` (`Store.$`) and `EventBus` (`EventBus.$`, the application's one event bus, TD-0022) typed as `ServiceIdentifier<T>` (TD-0001, TD-0017).
 - `libs/shared/utils` (`scope:shared`, `type:utils`) — pure helper functions.
-- `libs/shared/infrastructure` (`scope:shared`, `type:infrastructure`) — concrete technical adapters.
+- `libs/shared/infrastructure` (`scope:shared`, `type:infrastructure`) — platform-free technical adapters written with pure-JS packages. It carries no `platform:*` tag and re-exports nothing from a platform variant.
+
+and, for each `--platforms` value (TD-0020, TD-0021):
+
+- `libs/shared/infrastructure-<platform>` (`scope:shared`, `type:infrastructure`, `platform:<platform>`) — adapters over a platform SDK, each implementing a port from `libs/shared/contracts`, bound in one `ContainerModule`, `shared<Platform>InfrastructureModule` (e.g. `sharedWebInfrastructureModule`), which only the composition root of an application on that platform loads.
+- `libs/shared/ui-<platform>` (`scope:shared`, `type:ui`, `platform:<platform>`, `web` and `native` only) — the shared design system of that platform.
+
+| Option      | Type       | Default | Description                                                                                                                                                           |
+| ----------- | ---------- | ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `platforms` | `string[]` | `[]`    | Any of `node`, `web`, `native` (multiselect prompt). None keeps the kernel platform-agnostic; a second run with another platform adds only that platform's libraries. |
 
 ---
 
@@ -67,13 +76,31 @@ npx nx g @tactical-ddd/nx:domain orders \
   --directory=libs/orders \
   --layers=contracts,core,features \
   --preset=react
+
+npx nx g @tactical-ddd/nx:domain payments \
+  --directory=libs/payments \
+  --layers=contracts,core,infrastructure \
+  --platform=node
 ```
 
-Generates the selected layers under `libs/<name>/`:
+Generates the selected layers under `libs/<name>/` — any of `contracts`, `core`, `ui`, `features`, `infrastructure`:
 
 - **`contracts`:** `<Name>Facade` and `<Name>Facade.$` (`Symbol.for(...) as ServiceIdentifier<<Name>Facade>`).
 - **`core`:** `domain/`, `application/use-cases/`, `application/ports/`, `application/<name>.facade.ts`, `infrastructure/`, and `<name>-core.module.ts`. The barrel (`core/src/index.ts`) exports only `<name>CoreModule` and `start<Name>` (TD-0002, TD-0017), and ESLint `no-restricted-imports` enforces `domain` ← `application` ← `infrastructure` (TD-0004, TD-0006).
-- **`features`:** Exports `<name>FeaturesModule` and `use<Name>Facade()` hook/composable resolving `<Name>Facade.$` via `useInjection` (TD-0017).
+- **`features`:** Exports `<name>FeaturesModule` and `use<Name>Facade()` hook/composable resolving `<Name>Facade.$` via `useInjection` (TD-0017). Like `ui`, it carries the preset's platform tag (`react`, `vue`, `lit` → `platform:web`; `react-native` → `platform:native`; `none` → none).
+- **`infrastructure-<platform>`** (`type:infrastructure`, `platform:<platform>`): `<name><Platform>InfrastructureModule` (e.g. `paymentsNodeInfrastructureModule`), the one `ContainerModule` binding the context's platform adapters to the ports its `contracts` declare. It never imports `core`; only the composition root of an application on that platform loads it. A context has no unsuffixed `infrastructure` (TD-0020).
+
+`start<Name>` is the domain's lifecycle, called only by the composition root; the facade has none.
+
+| Option     | Type       | Default          | Description                                                                                                                       |
+| ---------- | ---------- | ---------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| `layers`   | `string[]` | `contracts,core` | Any of `contracts`, `core`, `ui`, `features`, `infrastructure`. `infrastructure` needs a platform: `--platform`, or the preset's. |
+| `platform` | `string`   | —                | One of `preset`, `node`, `web`, `native`; omitted is the same as `preset` (ADR-0005).                                             |
+
+- **Omitted or `preset`:** the preset's platform, with unsuffixed `ui` and `features`. **`node`, `web`, `native`:** suffixed `ui-<platform>` and `features-<platform>`, tagged `platform:<platform>`; `infrastructure` is always `infrastructure-<platform>`.
+- A `--platform` that contradicts the preset while `ui` or `features` is written is rejected, and so is `infrastructure` with no effective platform (no `--platform` under `--preset=none`).
+- A rerun adds only the libraries that are missing: a context has at most one library per layer and platform.
+- Every `platform:web` and `platform:native` library gets the `node:*` `no-restricted-imports` block in its own ESLint config, and the platform constraints are added to the root config when missing (TD-0021). See [Platform Layers](../../concepts/platform-layers/).
 
 ---
 
@@ -83,7 +110,9 @@ Generates the selected layers under `libs/<name>/`:
 npx nx g @tactical-ddd/nx:composition-root web-app --preset=react
 ```
 
-Generates `apps/<project>/src/composition-root.ts` with `initAppContainer()`, which creates the application's single Inversify `Container`, loads every domain's `<name>CoreModule` and `<name>FeaturesModule`, runs `start<Name>(container)` hooks, and returns `{ container, dispose }` (TD-0017). Never overwrites an existing `composition-root.ts`.
+Generates `apps/<project>/src/composition-root.ts` with `initAppContainer()`, which creates the application's single Inversify `Container`, loads every domain's `<name>CoreModule` and `<name>FeaturesModule`, runs `start<Name>(container)` hooks, and returns `{ container, dispose }` (TD-0017). Before loading any module, the root binds one `DomainEventBus` on `EventBus.$` from `shared/contracts` (TD-0022). Never overwrites an existing `composition-root.ts`.
+
+The generator tags the application `type:app` and `platform:<platform>`, idempotently, and adds the `type:app` and platform constraints to the root ESLint config when missing (TD-0018, TD-0021). The platform is classified from the application's own configuration, in this order: React Native signs → `native`; Node signs → `node`; browser signs → `web`; otherwise `--preset` (`react-native` → `native`; `react`, `vue`, `lit` → `web`). When nothing classifies it, no platform tag is added and a warning names the three tags to add by hand; a tag is never removed. A `web` or `native` application gets the `node:*` block in its own ESLint config. Infrastructure modules — `shared<Platform>InfrastructureModule`, `<name><Platform>InfrastructureModule` — are loaded in the root by hand, and only in an application on that platform.
 
 ---
 
@@ -96,3 +125,23 @@ npx nx g @tactical-ddd/nx:agents-context-sync --prefix=@my-org
 # Verify in CI that records have not drifted
 npx nx g @tactical-ddd/nx:agents-context-sync --check
 ```
+
+---
+
+## Upgrading to 0.6.0
+
+Workspaces created with an earlier version get the new boundaries through a migration:
+
+```bash
+nx migrate @tactical-ddd/nx@0.6.0
+nx migrate --run-migrations
+```
+
+`0-6-0-boundaries-by-tags` removes `type:core` and `type:infrastructure` from the `type:features` constraint and `type:infrastructure` from the `type:core` constraint, adds the `type:app` constraint when it is missing and tags `type:app` on the applications that own a `src/composition-root.ts` (TD-0018). It then adds the `platform:web`/`native`/`node` constraints when missing, tags `platform:<p>` on `-node`/`-web`/`-native` libraries, on preset `ui`/`features` libraries and on classifiable composition-root apps, and adds the `node:*` block to the own ESLint config of every `platform:web` and `platform:native` project (TD-0021).
+
+- It never removes a tag, and a second run changes nothing.
+- A workspace without a module boundary rule is skipped with a warning.
+- A composition root written before 0.6.0 is not rewritten: add the `AppEvent` type and the event bus lines by hand.
+- Run `nx run-many -t lint` afterwards: an import of `core` or infrastructure from a `features` library is now an error.
+
+See [Platform Layers](../../concepts/platform-layers/) and the [ADR reference](../../adr/) for TD-0018, TD-0020 and TD-0021.

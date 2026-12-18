@@ -70,6 +70,21 @@ export default defineConfig({
               translations: { ru: 'Почему Tactical DDD вместо FSD' },
               slug: 'concepts/why-tactical-ddd-vs-fsd',
             },
+            {
+              label: 'Platform Layers',
+              translations: { ru: 'Платформенные слои' },
+              slug: 'concepts/platform-layers',
+            },
+            {
+              label: 'Context Map and File Roles',
+              translations: { ru: 'Карта контекстов и роли файлов' },
+              slug: 'concepts/context-map',
+            },
+            {
+              label: 'Event Bus',
+              translations: { ru: 'Шина событий' },
+              slug: 'concepts/event-bus',
+            },
           ],
         },
         {
@@ -103,8 +118,8 @@ export default defineConfig({
           translations: { ru: 'Архитектурные решения (ADR)' },
           items: [
             {
-              label: 'ADR Reference (TD-0001..TD-0017)',
-              translations: { ru: 'Справочник ADR (TD-0001..TD-0017)' },
+              label: 'ADR Reference (TD-0001..TD-0023)',
+              translations: { ru: 'Справочник ADR (TD-0001..TD-0023)' },
               slug: 'adr',
             },
           ],

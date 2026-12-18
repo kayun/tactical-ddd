@@ -28,17 +28,26 @@ npm install @tactical-ddd/core
 | `Resolver<TInput, TOutput>` и `HttpResolver<TInput, TOutput, TResponse>` | TD-0016                   | Шлюз к одному серверному эндпоинту с `resolve(input)` и опциональным `map()`, без внутреннего кэширования.                                   |
 | `ServiceToken<T>`                                                        | TD-0017                   | Форма `ServiceIdentifier<T>` из inversify без импорта контейнера: то, что разрешают мосты React, Vue и Lit.                                  |
 
+Где привязывается шина и как объявляется факт: [Шина событий](../../concepts/event-bus/).
+
 ---
 
 ## Пример моделирования предметной области
 
 ```ts
-import {
-  AggregateRoot,
-  DomainError,
-  type DomainEvent,
-  ValueObject,
-} from '@tactical-ddd/core';
+// libs/orders/contracts/src/lib/events/order-paid.event.ts
+import type { DomainEvent } from '@tactical-ddd/core';
+
+export type OrderPaidEvent = DomainEvent<
+  'orders.OrderPaid',
+  { orderId: string }
+>;
+```
+
+```ts
+// libs/orders/core/src/lib/domain/order.aggregate.ts
+import type { OrderPaidEvent } from '@acme/orders-contracts';
+import { AggregateRoot, DomainError, ValueObject } from '@tactical-ddd/core';
 
 export class InvalidAmountError extends DomainError {
   constructor(
@@ -64,8 +73,6 @@ export class Money extends ValueObject {
   }
 }
 
-export type OrderPaidEvent = DomainEvent<'OrderPaid', { orderId: string }>;
-
 export class Order extends AggregateRoot<string, OrderPaidEvent> {
   private paid = false;
 
@@ -80,7 +87,7 @@ export class Order extends AggregateRoot<string, OrderPaidEvent> {
     if (this.paid) return;
     this.paid = true;
     this.recordEvent({
-      type: 'OrderPaid',
+      type: 'orders.OrderPaid',
       orderId: this.id,
     });
   }
@@ -90,9 +97,11 @@ export class Order extends AggregateRoot<string, OrderPaidEvent> {
 ## Сценарий использования (UseCase): сначала сохрани, затем оповести (TD-0015)
 
 ```ts
-import type { EventBus, Repository, UseCase } from '@tactical-ddd/core';
+import type { OrderPaidEvent } from '@acme/orders-contracts';
+import { EventBus } from '@acme/shared-contracts';
+import type { Repository, UseCase } from '@tactical-ddd/core';
 import { inject, injectable } from 'inversify';
-import type { Order, OrderPaidEvent } from '../domain/order.aggregate';
+import type { Order } from '../domain/order.aggregate';
 import { OrderRepositoryPort } from './ports/order-repository.port';
 
 @injectable()

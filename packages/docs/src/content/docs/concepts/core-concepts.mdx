@@ -16,11 +16,11 @@ The ecosystem is divided into two strictly separated worlds:
 
 Every workspace begins with a business-agnostic **Shared Kernel** split into three libraries:
 
-| Library                      | Nx Tags                               | Responsibility                                                                                                                     | Allowed Imports                    |
-| ---------------------------- | ------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------- |
-| `libs/shared/contracts`      | `scope:shared`, `type:contracts`      | Transport-agnostic interfaces (`HttpClient`, `Store`), DTO shapes, string `enum`s, and `ServiceIdentifier<T>` DI tokens (TD-0001). | None                               |
-| `libs/shared/utils`          | `scope:shared`, `type:utils`          | Pure, stateless helper functions with zero side effects.                                                                           | `shared/contracts`                 |
-| `libs/shared/infrastructure` | `scope:shared`, `type:infrastructure` | Concrete technical adapters (Axios/Fetch HTTP client, IndexedDB/localStorage store, loggers, `EventBus` adapters).                 | `shared/contracts`, `shared/utils` |
+| Library                      | Nx Tags                               | Responsibility                                                                                                                                 | Allowed Imports                    |
+| ---------------------------- | ------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------- |
+| `libs/shared/contracts`      | `scope:shared`, `type:contracts`      | Transport-agnostic interfaces (`HttpClient`, `Store`, `EventBus`), DTO shapes, string `enum`s, and `ServiceIdentifier<T>` DI tokens (TD-0001). | None                               |
+| `libs/shared/utils`          | `scope:shared`, `type:utils`          | Pure, stateless helper functions with zero side effects.                                                                                       | `shared/contracts`                 |
+| `libs/shared/infrastructure` | `scope:shared`, `type:infrastructure` | Concrete technical adapters (Axios/Fetch HTTP client, IndexedDB/localStorage store, loggers, `EventTransport` adapters).                       | `shared/contracts`, `shared/utils` |
 
 The Shared Kernel never imports anything from any business domain (`scope:domain`).
 
@@ -34,6 +34,8 @@ Each business capability (e.g., `orders`, `payments`, `beneficiaries`) lives in 
   - `application/` — `UseCase` classes, port interfaces (`*RepositoryPort`, `*ResolverPort`), and `Core<Name>Facade` (depends only on `domain/`).
   - `infrastructure/` — Concrete port implementations (`Http*Resolver`, `Sqlite*Repository`) implementing `application/` ports.
 - **`libs/<domain>/features`** (`scope:domain`, `type:features`, `domain:<name>`) — Framework-specific presentation and state glue (`use<Name>Facade()`, `<name>FeaturesModule`, components/screens). Consumes the domain exclusively through `<Name>Facade` from `contracts`.
+
+The folder under `libs/` is the bounded context: its name is the `domain:<name>` tag, every library path has three segments (`libs/<context>/<layer>`), an application adds no folder there, and the team lists the contexts in `docs/context-map.md`. See [Context Map and File Roles](../context-map/) (TD-0019, TD-0023).
 
 ```
 ┌───────────────────────────────────────────────────────────────────┐
@@ -103,8 +105,11 @@ Aggregates record domain events via `this.recordEvent(event)` during mutations. 
 - Transient facts (notifications, cross-domain reactions) flow through `EventBus`.
 - Cross-domain listeners subscribe to events defined in `contracts` — never importing another domain's `core`.
 
+Every publisher and subscriber injects the bus by the `EventBus.$` token declared in `shared/contracts`; how a fact is declared, published and handled is on the [Event Bus](../event-bus/) page (TD-0022).
+
 ## 6. Inversify Modules and the Composition Root (TD-0017)
 
 - Each domain's `core/src/index.ts` exports **only** `<name>CoreModule` (an Inversify `ContainerModule` binding ports, use cases, and `<Name>Facade.$` in `.inSingletonScope()`) and `start<Name>(container)`.
 - Each domain's `features/src/index.ts` exports `<name>FeaturesModule` and `use<Name>Facade()`.
 - `apps/<app>/src/composition-root.ts` (`initAppContainer()`) is the **only** file in the workspace that calls `new Container()`, loads the domain modules, invokes `start<Name>(container)`, and returns `{ container, dispose }`.
+- Before loading the modules, the composition root creates the one `DomainEventBus` and binds it on `EventBus.$` with `toConstantValue` (TD-0022) — see [Event Bus](../event-bus/).

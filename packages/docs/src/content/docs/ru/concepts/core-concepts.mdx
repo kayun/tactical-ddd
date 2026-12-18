@@ -16,11 +16,11 @@ description: Архитектурный фундамент @tactical-ddd — р�
 
 Каждое рабочее пространство начинается с бизнес-агностичного **Shared Kernel**, разделённого на три библиотеки:
 
-| Библиотека                   | Теги Nx                               | Назначение                                                                                                                      | Разрешённые импорты                |
-| ---------------------------- | ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------- |
-| `libs/shared/contracts`      | `scope:shared`, `type:contracts`      | Транспортно-независимые интерфейсы (`HttpClient`, `Store`), DTO, строковые `enum` и DI-токены `ServiceIdentifier<T>` (TD-0001). | Нет                                |
-| `libs/shared/utils`          | `scope:shared`, `type:utils`          | Чистые функции-утилиты без побочных эффектов и состояния.                                                                       | `shared/contracts`                 |
-| `libs/shared/infrastructure` | `scope:shared`, `type:infrastructure` | Технические адаптеры (HTTP-клиент Axios/Fetch, хранилище IndexedDB/localStorage, логгеры, транспорт для `EventBus`).            | `shared/contracts`, `shared/utils` |
+| Библиотека                   | Теги Nx                               | Назначение                                                                                                                                  | Разрешённые импорты                |
+| ---------------------------- | ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------- |
+| `libs/shared/contracts`      | `scope:shared`, `type:contracts`      | Транспортно-независимые интерфейсы (`HttpClient`, `Store`, `EventBus`), DTO, строковые `enum` и DI-токены `ServiceIdentifier<T>` (TD-0001). | Нет                                |
+| `libs/shared/utils`          | `scope:shared`, `type:utils`          | Чистые функции-утилиты без побочных эффектов и состояния.                                                                                   | `shared/contracts`                 |
+| `libs/shared/infrastructure` | `scope:shared`, `type:infrastructure` | Технические адаптеры (HTTP-клиент Axios/Fetch, хранилище IndexedDB/localStorage, логгеры, транспорт для `EventBus`).                        | `shared/contracts`, `shared/utils` |
 
 Shared Kernel никогда не импортирует код из бизнес-доменов (`scope:domain`).
 
@@ -34,6 +34,8 @@ Shared Kernel никогда не импортирует код из бизне�
   - `application/` — классы `UseCase`, интерфейсы портов (`*RepositoryPort`, `*ResolverPort`) и `Core<Name>Facade` (зависит только от `domain/`).
   - `infrastructure/` — конкретные реализации портов (`Http*Resolver`, `Sqlite*Repository`), реализующие интерфейсы из `application/`.
 - **`libs/<domain>/features`** (`scope:domain`, `type:features`, `domain:<name>`) — Привязка к UI-фреймворку (`use<Name>Facade()`, `<name>FeaturesModule`, экраны и виджеты). Взаимодействует с доменом исключительно через `<Name>Facade` из `contracts`.
+
+Папка в `libs/` — это ограниченный контекст: её имя совпадает с тегом `domain:<name>`, путь любой библиотеки состоит из трёх сегментов (`libs/<context>/<layer>`), приложение не создаёт там папок, а список контекстов команда ведёт в `docs/context-map.md`. Подробнее — [Карта контекстов и роли файлов](../context-map/) (TD-0019, TD-0023).
 
 ```
 ┌───────────────────────────────────────────────────────────────────┐
@@ -103,8 +105,11 @@ export const OrdersFacade = {
 - События-уведомления и междоменные реакции передаются через `EventBus`.
 - Подписчики из других доменов зависят только от контрактов событий в `contracts`, никогда не импортируя чужой `core`.
 
+Публикующие и подписывающиеся классы получают шину по токену `EventBus.$`, объявленному в `shared/contracts`; как объявить, опубликовать и обработать факт — на странице [Шина событий](../event-bus/) (TD-0022).
+
 ## 6. Модули Inversify и Composition Root (TD-0017)
 
 - Публичный индекс `core/src/index.ts` каждого домена экспортирует **только** `<name>CoreModule` (`ContainerModule` из Inversify, связывающий порты, use-case и `<Name>Facade.$` в `.inSingletonScope()`) и функцию запуска `start<Name>(container)`.
 - Публичный индекс `features/src/index.ts` экспортирует `<name>FeaturesModule` и `use<Name>Facade()`.
 - `apps/<app>/src/composition-root.ts` (`initAppContainer()`) — **единственный** файл в монорепозитории, который создаёт `new Container()`, загружает модули доменов, вызывает `start<Name>(container)` и возвращает `{ container, dispose }`.
+- До загрузки модулей Composition Root создаёт единственную `DomainEventBus` и привязывает её к `EventBus.$` через `toConstantValue` (TD-0022) — см. [Шина событий](../event-bus/).
