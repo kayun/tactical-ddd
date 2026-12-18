@@ -33,6 +33,15 @@ const BUNDLER_COMPATIBLE_MODULES = [
 
 type ChainedOption = 'module' | 'moduleResolution';
 
+/** The tsconfigs of a library the helpers below update by default. */
+const LIBRARY_TSCONFIGS = ['tsconfig.lib.json', 'tsconfig.spec.json'] as const;
+
+/** The tsconfigs of an application, for the `composition-root` generator. */
+export const APPLICATION_TSCONFIGS = [
+  'tsconfig.app.json',
+  'tsconfig.spec.json',
+] as const;
+
 /**
  * The value a tsconfig ends up with for `option`, following its `extends`
  * chain through the tree. `undefined` when no file in the chain sets one (or
@@ -97,10 +106,15 @@ function effectiveCompilerOption(
  * CommonJS for a `"type": "commonjs"` library, and TypeScript ≥ 5.8 accepts a
  * `require()` of an ESM-only package under it. A chain whose resolution
  * already reads `exports` is left alone. Idempotent: every write is a set,
- * never an append.
+ * never an append. `files` names the tsconfigs to update: a library's by
+ * default, an application's (`tsconfig.app.json`) from `composition-root`.
  */
-export function applyExportsAwareResolution(tree: Tree, root: string): void {
-  for (const file of ['tsconfig.lib.json', 'tsconfig.spec.json']) {
+export function applyExportsAwareResolution(
+  tree: Tree,
+  root: string,
+  files: readonly string[] = LIBRARY_TSCONFIGS,
+): void {
+  for (const file of files) {
     const path = `${root}/${file}`;
 
     if (!tree.exists(path)) {
@@ -154,10 +168,15 @@ export function applyExportsAwareResolution(tree: Tree, root: string): void {
  * metadata, a `target` the library sets below `es2022` raised to it (one it
  * inherits is left to the base config), and — through
  * {@link applyExportsAwareResolution} — a `moduleResolution` that finds the
- * container. Idempotent: every write is a set, never an append.
+ * container. Idempotent: every write is a set, never an append. `files` as for
+ * {@link applyExportsAwareResolution}.
  */
-export function applyDecoratorCompilerOptions(tree: Tree, root: string): void {
-  for (const file of ['tsconfig.lib.json', 'tsconfig.spec.json']) {
+export function applyDecoratorCompilerOptions(
+  tree: Tree,
+  root: string,
+  files: readonly string[] = LIBRARY_TSCONFIGS,
+): void {
+  for (const file of files) {
     const path = `${root}/${file}`;
 
     if (!tree.exists(path)) {
@@ -181,7 +200,7 @@ export function applyDecoratorCompilerOptions(tree: Tree, root: string): void {
     });
   }
 
-  applyExportsAwareResolution(tree, root);
+  applyExportsAwareResolution(tree, root, files);
 
   for (const file of ['.swcrc', '.spec.swcrc']) {
     const path = `${root}/${file}`;

@@ -35,6 +35,10 @@ import {
 } from '../../utils/core-runtime';
 import { declaredPackages } from '../../utils/declared-packages';
 import {
+  APPLICATION_TSCONFIGS,
+  applyDecoratorCompilerOptions,
+} from '../../utils/decorator-compiler-options';
+import {
   INVERSIFY_PACKAGE,
   inversifyRuntimeDependencies,
   inversifyVersion,
@@ -122,6 +126,14 @@ export async function compositionRootGenerator(
       startHooks,
       sharedContractsPackage: sharedContractsPackage ?? '',
     });
+
+    // The root imports inversify (ESM, `exports` only) and compiles the
+    // domains' decorated `core` classes, so the application's tsconfigs need
+    // what `domain` gives `core`: decorators, their metadata and an
+    // `exports`-aware `moduleResolution` (TD-0017). Without it an application
+    // that inherits `moduleResolution: node` (an Nx 22 Node app) cannot
+    // resolve `inversify`.
+    applyDecoratorCompilerOptions(tree, app.root, APPLICATION_TSCONFIGS);
   }
 
   const tasks: GeneratorCallback[] = [];

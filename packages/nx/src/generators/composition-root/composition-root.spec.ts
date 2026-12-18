@@ -693,6 +693,55 @@ describe('composition-root generator', () => {
     });
   });
 
+  describe('the application tsconfigs (TD-0017)', () => {
+    const APP_TSCONFIG = 'apps/web/tsconfig.app.json';
+
+    it('lets an app that inherits commonjs and the node resolution find inversify', async () => {
+      // An Nx 22 Node application: `module: commonjs` in its own config,
+      // `moduleResolution: node` from the base, which cannot read `exports`.
+      updateJson(tree, 'tsconfig.base.json', (json) => {
+        json.compilerOptions = {
+          ...json.compilerOptions,
+          moduleResolution: 'node',
+        };
+        return json;
+      });
+      writeJson(tree, 'apps/web/tsconfig.json', {
+        extends: '../../tsconfig.base.json',
+      });
+      writeJson(tree, APP_TSCONFIG, {
+        extends: './tsconfig.json',
+        compilerOptions: { module: 'commonjs', types: ['node'] },
+      });
+      await domain('orders');
+
+      await compositionRootGenerator(tree, { project: APP });
+
+      expect(readJson(tree, APP_TSCONFIG).compilerOptions).toEqual(
+        expect.objectContaining({
+          module: 'nodenext',
+          moduleResolution: 'nodenext',
+          experimentalDecorators: true,
+          emitDecoratorMetadata: true,
+          types: ['node'],
+        }),
+      );
+    });
+
+    it('leaves the tsconfigs of an app whose root already exists alone', async () => {
+      writeJson(tree, APP_TSCONFIG, {
+        compilerOptions: { module: 'commonjs' },
+      });
+      tree.write(ROOT_FILE, 'export const initAppContainer = () => 1;\n');
+
+      await compositionRootGenerator(tree, { project: APP });
+
+      expect(readJson(tree, APP_TSCONFIG)).toEqual({
+        compilerOptions: { module: 'commonjs' },
+      });
+    });
+  });
+
   describe('an existing root', () => {
     it('is left untouched, with a warning naming the modules it does not load', async () => {
       await domain('orders');
