@@ -17,7 +17,7 @@ import {
 } from './test-utils';
 
 // Booting a real Nx workspace, installing the plugin (plus the React Native
-// runtime), running four generators and linting/building every project is
+// runtime), running five generators and linting/building every project is
 // slow, so give the suite a generous budget.
 jest.setTimeout(600_000);
 
@@ -32,22 +32,28 @@ const NODE_BUILTINS_MESSAGE =
 const READS_FILE_SOURCE = `import { readFileSync } from 'node:fs';\n\nexport const read = readFileSync;\n`;
 
 /**
- * End-to-end coverage for the platform layers (TD-0020) and the platform
- * boundaries (TD-0021) in a real workspace.
+ * End-to-end coverage for the platform layers (TD-0020), the platform
+ * boundaries (TD-0021) and the ports library (TD-0024, ADR-0007) in a real
+ * workspace.
  *
  * A domain gets its `features` layer for React Native and its `infrastructure`
- * layer for Node, the shared kernel gets Node and web platform libraries, and
- * the clean workspace lints and builds. The suite then writes the two kinds
- * of violation TD-0021 forbids — a web project depending on a `-node` library
- * and a `node:*` import in a web or native project — and asserts that `nx lint`
- * reports each with its own message. The suite runs against both
- * project-linking strategies.
+ * layer for Node — which brings the context's `ports` library with it — the
+ * shared kernel gets Node and web platform libraries, a second context gets
+ * only `contracts` and `core`, and the clean workspace lints and builds. The
+ * suite then writes the violations the records forbid — another context
+ * importing the `ports` package, a `node:*` import in `core`, a web project
+ * depending on a `-node` library and a `node:*` import in a web or native
+ * project — and asserts that `nx lint` reports each with its own message. The
+ * suite runs against both project-linking strategies.
  */
 describe.each(WORKSPACE_TYPES)(
   '@tactical-ddd/nx domain platforms (e2e) (%s)',
   (workspaceType) => {
     const PREFIX = '@pf-org';
     const CTX = 'orders';
+    // A second context, without infrastructure and so without a ports library.
+    const OTHER_CTX = 'billing';
+    const PORTS_PACKAGE = `${PREFIX}/${CTX}-ports`;
 
     let projectDirectory: string;
     let ws: WorkspaceReader;
@@ -71,6 +77,9 @@ describe.each(WORKSPACE_TYPES)(
 
     const sortedTags = (libDir: string) => [...ws.readTags(libDir)].sort();
 
+    // A source file that imports the `orders` context's ports package.
+    const USES_PORTS_SOURCE = `import * as ports from '${PORTS_PACKAGE}';\n\nexport const usesPorts = ports;\n`;
+
     beforeAll(() => {
       projectDirectory = createTestProject(
         'test-project-domain-platforms',
@@ -92,6 +101,10 @@ describe.each(WORKSPACE_TYPES)(
       );
       generate(
         `@tactical-ddd/nx:domain ${CTX} --directory=libs/${CTX} --prefix=${PREFIX} --layers=infrastructure --platform=node --linter=eslint --unitTestRunner=jest --bundler=tsc`,
+      );
+      // The context whose core tries to reach the ports of `orders` below.
+      generate(
+        `@tactical-ddd/nx:domain ${OTHER_CTX} --directory=libs/${OTHER_CTX} --prefix=${PREFIX} --layers=contracts --layers=core --linter=eslint --unitTestRunner=jest --bundler=tsc`,
       );
     });
 
@@ -192,6 +205,62 @@ describe.each(WORKSPACE_TYPES)(
       });
     });
 
+    describe('ports library (TD-0024, ADR-0007)', () => {
+      it('brings the ports library with the infrastructure run, as an empty barrel', () => {
+        expect(
+          readFileSync(
+            file('libs', CTX, 'ports', 'src', 'index.ts'),
+            'utf-8',
+          ).trim(),
+        ).toBe('');
+        expect(
+          existsSync(
+            file('libs', CTX, 'ports', 'src', 'lib', `${CTX}-ports.ts`),
+          ),
+        ).toBe(false);
+      });
+
+      it('creates no ports library for a context without infrastructure', () => {
+        expect(existsSync(file('libs', OTHER_CTX, 'ports'))).toBe(false);
+      });
+
+      it('tags ports with exactly its scope, domain and type', () => {
+        expect(sortedTags(`libs/${CTX}/ports`)).toEqual([
+          `domain:${CTX}`,
+          'scope:domain',
+          'type:ports',
+        ]);
+      });
+
+      // A generated library declares only what its generated files import: an
+      // empty barrel imports nothing. `@nx/js` may still declare `tslib`, so
+      // the list is not asserted empty.
+      it('declares neither the container nor a workspace sibling in the ports manifest', () => {
+        expect(
+          ws
+            .declaredPackages(`libs/${CTX}/ports`)
+            .filter(
+              (name) =>
+                name === 'inversify' ||
+                name.startsWith('@tactical-ddd/') ||
+                name.startsWith(`${PREFIX}/`),
+            ),
+        ).toEqual([]);
+      });
+
+      it('leaves core and infrastructure-node without a declared ports package', () => {
+        for (const layer of ['core', 'infrastructure-node']) {
+          expect(ws.declaredPackages(`libs/${CTX}/${layer}`)).not.toContain(
+            PORTS_PACKAGE,
+          );
+        }
+      });
+
+      it('names type:ports in the root ESLint config', () => {
+        expect(ws.readEslintConfig()).toContain('type:ports');
+      });
+    });
+
     // Runs before any violation is written below.
     describe('lint and build', () => {
       it('lints and builds every generated project', () => {
@@ -201,6 +270,106 @@ describe.each(WORKSPACE_TYPES)(
           first === '' ? first : ws.runManyOutput(['lint', 'build']);
 
         expect(output).toBe('');
+      });
+
+      // Naming the projects proves the ports library is in the project graph,
+      // and a clean lint that `@nx/dependency-checks` has neither an unused nor
+      // a missing declaration to report in the three manifests.
+      it('lints the ports, core and infrastructure-node libraries as generated', () => {
+        const projects = [
+          PORTS_PACKAGE,
+          `${PREFIX}/${CTX}-core`,
+          `${PREFIX}/${CTX}-infrastructure-node`,
+        ];
+        const first = ws.runManyOutput(['lint'], projects);
+        // One immediate retry: the boundary lint flakes under plugin workers.
+        const output =
+          first === '' ? first : ws.runManyOutput(['lint'], projects);
+
+        expect(output).toBe('');
+      });
+    });
+
+    // Every file these tests write is taken back by `ws.withFiles`, so the
+    // platform violations below start from the generated workspace.
+    describe('ports boundaries (TD-0024, TD-0021)', () => {
+      // Core does not declare the ports package until its first use case
+      // injects a port (a generated library declares only what its generated
+      // files import), so `@nx/dependency-checks` asks for the declaration
+      // that `nx lint --fix` adds. That report shows the lint saw the import;
+      // the boundary rule has nothing to say about it.
+      it('lets the core of the same context import the ports package', () => {
+        const source = `libs/${CTX}/core/src/lib/uses-own-ports.ts`;
+        const barrel = `libs/${CTX}/core/src/index.ts`;
+        const generatedBarrel = readFileSync(file(barrel), 'utf-8');
+        const extension =
+          ws.moduleFormat(`libs/${CTX}/core`) === 'esm' ? '.js' : '';
+
+        const output = ws.withFiles(
+          {
+            [source]: USES_PORTS_SOURCE,
+            [barrel]: `${generatedBarrel}\nexport * from './lib/uses-own-ports${extension}';\n`,
+          },
+          () =>
+            ws.lintOutputUntil(
+              `${PREFIX}/${CTX}-core`,
+              (o) =>
+                o.includes('@nx/dependency-checks') &&
+                !o.includes('@nx/enforce-module-boundaries'),
+            ),
+        );
+
+        expect(output).not.toContain('@nx/enforce-module-boundaries');
+        expect(output).toContain('@nx/dependency-checks');
+        expect(output).toContain(PORTS_PACKAGE);
+        // The new file is gone and the barrel has its generated content back.
+        expect(existsSync(file(source))).toBe(false);
+        expect(readFileSync(file(barrel), 'utf-8')).toBe(generatedBarrel);
+      });
+
+      // Nx reports only the first constraint a dependency breaks. The edge
+      // `billing-core` -> `orders-ports` passes the scope rule (both are
+      // `scope:domain`), the `domain:*` baseline and the type rule
+      // (`type:core` may import `type:ports`), so the per-domain rule — which
+      // lists `domain:billing`, `scope:shared` and `type:contracts`, never
+      // `type:ports` — is the one that shows.
+      it('rejects another context that imports the ports package', () => {
+        const source = `libs/${OTHER_CTX}/core/src/lib/uses-${CTX}-ports.ts`;
+
+        const output = ws.withFiles({ [source]: USES_PORTS_SOURCE }, () =>
+          ws.lintOutputUntil(`${PREFIX}/${OTHER_CTX}-core`, (o) =>
+            o.includes(`A project tagged with "domain:${OTHER_CTX}"`),
+          ),
+        );
+
+        expect(output).toContain('@nx/enforce-module-boundaries');
+        expect(output).toContain(
+          `A project tagged with "domain:${OTHER_CTX}" can only depend on libs tagged with`,
+        );
+        expect(existsSync(file(source))).toBe(false);
+      });
+
+      // `src/lib/domain/` is covered by core's layering block, which carries
+      // `node:*` beside its own patterns; the spec sits outside the layer
+      // folders, where only the base block applies and specs are excepted.
+      it('rejects a node:* import in core, specs excepted', () => {
+        const source = `libs/${CTX}/core/src/lib/domain/reads-file.ts`;
+        const spec = `libs/${CTX}/core/src/lib/reads-file.spec.ts`;
+
+        const output = ws.withFiles(
+          { [source]: READS_FILE_SOURCE, [spec]: READS_FILE_SOURCE },
+          () =>
+            ws.lintOutputUntil(`${PREFIX}/${CTX}-core`, (o) =>
+              o.includes('(TD-0021)'),
+            ),
+        );
+
+        expect(output).toContain('no-restricted-imports');
+        expect(output).toContain(NODE_BUILTINS_MESSAGE);
+        expect(output).toContain('reads-file.ts');
+        expect(output).not.toContain('reads-file.spec.ts');
+        expect(existsSync(file(source))).toBe(false);
+        expect(existsSync(file(spec))).toBe(false);
       });
     });
 

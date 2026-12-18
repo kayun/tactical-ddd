@@ -1,6 +1,6 @@
 import { execSync } from 'child_process';
 import { join, dirname } from 'path';
-import { existsSync, mkdirSync, readFileSync, rmSync } from 'fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 
 /**
@@ -256,6 +256,72 @@ export function createWorkspaceReader(projectDirectory: string) {
   /** A library's tags, from whichever manifest the workspace shape carries. */
   const readTags = (libDir: string): string[] => readProjectConfig(libDir).tags;
 
+  /**
+   * The names of the packages a library's `package.json` declares, across
+   * `dependencies`, `devDependencies`, `peerDependencies` and
+   * `optionalDependencies`. A bundler-less library of an integrated workspace
+   * has no `package.json` and so declares nothing.
+   *
+   * @param libDir The library's workspace-relative directory.
+   */
+  const declaredPackages = (libDir: string): string[] => {
+    if (!existsSync(resolve(libDir, 'package.json'))) {
+      return [];
+    }
+    const manifest = readManifest(libDir);
+    return [
+      'dependencies',
+      'devDependencies',
+      'peerDependencies',
+      'optionalDependencies',
+    ].flatMap((section) => Object.keys(manifest[section] ?? {}));
+  };
+
+  /**
+   * Writes `files` into the workspace, calls `run`, and puts the workspace back
+   * as it was: a file that existed gets its content back, a file the call
+   * created is removed together with the directories created for it. The
+   * workspace is restored when `run` throws too, so one test's violation never
+   * reaches the next test.
+   *
+   * `run` is synchronous, as every Nx call of this reader is: the files are
+   * restored as soon as it returns.
+   *
+   * @param files Content by workspace-relative path.
+   * @param run What to do while the files are in place.
+   * @returns What `run` returned.
+   */
+  const withFiles = <T>(files: Record<string, string>, run: () => T): T => {
+    const restores: Array<() => void> = [];
+
+    try {
+      for (const [relativePath, content] of Object.entries(files)) {
+        const path = resolve(relativePath);
+
+        if (existsSync(path)) {
+          const previous = readFileSync(path);
+          restores.push(() => writeFileSync(path, previous));
+        } else {
+          // The topmost directory `mkdirSync` had to create, if any: removing
+          // it removes the file and every directory made on the way to it.
+          const created = mkdirSync(dirname(path), { recursive: true });
+          restores.push(() =>
+            rmSync(created ?? path, { recursive: true, force: true }),
+          );
+        }
+
+        writeFileSync(path, content);
+      }
+
+      return run();
+    } finally {
+      // Newest first, so a file goes before the directory created for it.
+      for (const restore of restores.reverse()) {
+        restore();
+      }
+    }
+  };
+
   // Walk a tsconfig's `extends` chain until `compilerOptions.module` is found.
   // tsconfigs may be JSONC, so strip comments/trailing commas before parsing.
   const readTsModuleOption = (
@@ -436,6 +502,8 @@ export function createWorkspaceReader(projectDirectory: string) {
     readManifest,
     readProjectConfig,
     readTags,
+    declaredPackages,
+    withFiles,
     moduleFormat,
     readEslintConfig,
     lintOutput,
