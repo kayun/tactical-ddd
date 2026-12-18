@@ -58,6 +58,7 @@ describe.each(WORKSPACE_TYPES)(
     const DOMAIN = 'orders';
     const APP_DIR = 'apps/api';
     const ROOT_FILE = 'apps/api/src/composition-root.ts';
+    const SPEC_FILE = 'apps/api/src/composition-root.spec.ts';
     const SHARED_CONTRACTS = `${PREFIX}/shared-contracts`;
     const DOMAIN_CONTRACTS = `${PREFIX}/${DOMAIN}-contracts`;
 
@@ -165,10 +166,29 @@ describe.each(WORKSPACE_TYPES)(
         `npm install -D --save-exact --legacy-peer-deps @nx/node@${E2E_NX_VERSION}`,
         { cwd: projectDirectory, stdio: 'inherit', env: process.env },
       );
+      // The app has jest, so the composition root is written with its spec
+      // beside it (ADR-0009).
       generate(
-        `@nx/node:application --directory=${APP_DIR} --name=api --framework=none --bundler=esbuild --unitTestRunner=none --e2eTestRunner=none --linter=eslint`,
+        `@nx/node:application --directory=${APP_DIR} --name=api --framework=none --bundler=esbuild --unitTestRunner=jest --e2eTestRunner=none --linter=eslint`,
       );
       app = appProjectName();
+      // `@nx/node` (Nx 24) leaves `types` out of the app's `tsconfig.json`,
+      // which TypeScript 6 no longer defaults to every `@types` package. Jest
+      // reads `jest.config.cts` through ts-node on a Node without native type
+      // stripping (below 22.18), and ts-node type-checks it against that file:
+      // `module` is unknown (TS2591) and `nx test` fails on the app as
+      // generated, before any tactical-ddd generator runs. The user's fix,
+      // and the one `@nx/js` writes for a library: name the node types.
+      const appTsconfig = join(APP_DIR, 'tsconfig.json');
+      const tsconfig = ws.readJson(appTsconfig);
+      tsconfig.compilerOptions = {
+        ...tsconfig.compilerOptions,
+        types: ['node'],
+      };
+      writeFileSync(
+        file(appTsconfig),
+        `${JSON.stringify(tsconfig, null, 2)}\n`,
+      );
 
       generate(
         `@tactical-ddd/nx:shared-kernel --directory=libs/shared --prefix=${PREFIX} --linter=eslint --unitTestRunner=jest --bundler=tsc`,
@@ -226,6 +246,41 @@ describe.each(WORKSPACE_TYPES)(
 
       it('lints the app', () => {
         expect(ws.lintOutputUntil(app, (output) => output === '')).toBe('');
+      });
+
+      it('writes the root spec beside the new root', () => {
+        expect(existsSync(file(SPEC_FILE))).toBe(true);
+
+        const spec = readFileSync(file(SPEC_FILE), 'utf-8');
+        expect(spec).toContain('initAppContainer');
+        expect(spec).toContain('OrdersFacade.$');
+        expect(spec).toContain('dispose');
+      });
+
+      it('declares the domain contracts the spec imports', () => {
+        if (!existsSync(file(APP_DIR, 'package.json'))) {
+          return;
+        }
+
+        expect(ws.readManifest(APP_DIR).dependencies ?? {}).toHaveProperty([
+          DOMAIN_CONTRACTS,
+        ]);
+      });
+
+      // The kernel transform the generator writes into the app's jest config
+      // lets the root's ESM-only imports through (ADR-0008); the e2e does not
+      // patch it.
+      it('runs the root spec green under nx test', () => {
+        if (workspaceType === 'ts-solution') {
+          expect(run('npx nx sync')).toBe('');
+        }
+        expect(ws.testOutput(app)).toBe('');
+      });
+
+      it('names HttpTransport.$ and FetchHttpTransport in the commented binding', () => {
+        expect(readRoot()).toContain(
+          'container.bind(HttpTransport.$).to(FetchHttpTransport)',
+        );
       });
     });
 
@@ -312,6 +367,7 @@ describe.each(WORKSPACE_TYPES)(
       const FEATURES_MODULE = `${DOMAIN}FeaturesModule`;
 
       let generatorOutput: string;
+      let specBeforeRerun: string;
 
       beforeAll(() => {
         // A browser `features` library for the domain the Node app already
@@ -321,6 +377,7 @@ describe.each(WORKSPACE_TYPES)(
           `@tactical-ddd/nx:domain ${DOMAIN} --directory=libs/${DOMAIN} --prefix=${PREFIX} --layers=features --linter=eslint --unitTestRunner=none --bundler=tsc --preset=lit`,
         );
 
+        specBeforeRerun = readFileSync(file(SPEC_FILE), 'utf-8');
         rmSync(file(ROOT_FILE));
         generatorOutput = execSync(
           `npx nx g @tactical-ddd/nx:composition-root ${app} --preset=none --no-interactive 2>&1`,
@@ -376,6 +433,15 @@ describe.each(WORKSPACE_TYPES)(
         expect(typecheckOutput(app, APP_DIR, 'tsconfig.app.json')).toBe('');
         expect(ws.buildOutput(app)).toBe('');
         expect(ws.lintOutputUntil(app, (output) => output === '')).toBe('');
+      });
+
+      // The root is new, the spec beside it is not: the rerun never writes
+      // over an existing spec (ADR-0009).
+      it('leaves the existing root spec untouched', () => {
+        expect(generatorOutput).toContain(
+          `${SPEC_FILE} already exists and was left untouched.`,
+        );
+        expect(readFileSync(file(SPEC_FILE), 'utf-8')).toBe(specBeforeRerun);
       });
 
       // The control: the import the generator used to write. It must be the
