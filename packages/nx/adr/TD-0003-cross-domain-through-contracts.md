@@ -1,6 +1,6 @@
 # TD-0003 — Cross-domain communication goes through contracts, never through shared code
 
-- **Status:** accepted
+- **Status:** accepted; amended 2026-12-18 (two `core` libraries importing each other's `contracts` form no project cycle; mutual facade injection fails when the container resolves the first facade, and the composition root's spec catches it; events travel over the one bus of [TD-0022](./TD-0022-one-event-bus-per-composition-root.md))
 - **Date:** 2026-08-09
 - **Scope:** all `scope:domain` libraries; the rule the shared kernel exists to protect
 
@@ -47,10 +47,19 @@ module to `shared/*`.
   code path means one cache key, hence one request. Two private copies of the
   same fetch means two.
 - A one-directional notification is an event; a synchronous need for data is a
-  facade call. If A needs B's facade _and_ B needs A's, that is a project cycle
-  Nx will reject — one direction must become an event.
-- Events are declared in the publisher's `contracts` as types; the bus, if any,
-  is an infrastructure concern.
+  facade call. If A's `core` injects B's facade _and_ B's `core` injects A's,
+  each library still imports only the other's `contracts`, so
+  no project cycle forms and neither lint nor `nx graph` reports anything. The
+  failure comes at run time: the container fails when it resolves the first
+  of the two facades. The spec the `composition-root` generator writes beside
+  the root, `apps/<app>/src/composition-root.spec.ts`, resolves every
+  `<Name>Facade.$` the root loads, so it fails in CI — one direction must
+  become an event. _(Amended 2026-12-18.)_
+- Events are declared in the publisher's `contracts` as types. They travel
+  over the one `DomainEventBus` the composition root creates and binds on
+  `EventBus.$`
+  ([TD-0022](./TD-0022-one-event-bus-per-composition-root.md)).
+  _(Amended 2026-12-18.)_
 
 ## Signals you are violating it
 
@@ -58,9 +67,11 @@ module to `shared/*`.
   term in a type name.
 - The same request appears in two domains' repositories.
 - Two domains reference the same cache-key string.
-- `nx graph` shows a cycle between two domains.
+- `@inject(<B>Facade.$)` in a file of A's `core` and `@inject(<A>Facade.$)` in
+  a file of B's `core`. _(Amended 2026-12-18.)_
 
 ## Related
 
 - [TD-0002](./TD-0002-facade-is-the-only-public-surface.md) — the surface consumers use
 - [TD-0005](./TD-0005-shared-kernel-stays-business-agnostic.md) — what may live in shared instead
+- [TD-0022](./TD-0022-one-event-bus-per-composition-root.md) — the one bus the events travel over, and where a fact is declared

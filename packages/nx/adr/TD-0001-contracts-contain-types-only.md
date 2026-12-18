@@ -1,6 +1,6 @@
 # TD-0001 — Contracts contain types only
 
-- **Status:** accepted; amended 2026-11-05 (the token is typed with a type-only import of `inversify`, see [TD-0017](./TD-0017-inversify-is-the-container.md))
+- **Status:** accepted; amended 2026-11-05 (the token is typed with a type-only import of `inversify`, see [TD-0017](./TD-0017-inversify-is-the-container.md)), 2026-12-18 (the token example is the shared `HttpTransport` port, see [TD-0016](./TD-0016-one-resolver-per-endpoint.md))
 - **Date:** 2026-08-09
 - **Scope:** every `type:contracts` library — `shared/contracts` and `<domain>/contracts`
 
@@ -33,17 +33,25 @@ A `type:contracts` library exports **types and interfaces**, plus two kinds of
 runtime shape.
 
 Tokens use declaration merging so that one name serves as both the type and the
-token:
+token. The example is the transport port of `shared/contracts`
+([TD-0016](./TD-0016-one-resolver-per-endpoint.md)) _(amended 2026-12-18)_:
 
 ```ts
-export interface HttpClientPort {
-  get<T>(url: string): Promise<T>;
-}
+// libs/shared/contracts/src/lib/interfaces/http-transport.interface.ts
+import type { HttpTransport as KernelHttpTransport } from '@tactical-ddd/core';
+import type { ServiceIdentifier } from 'inversify';
 
-export const HttpClientPort = {
-  $: Symbol.for('HttpClientPort') as ServiceIdentifier<HttpClientPort>,
+export type HttpTransport = KernelHttpTransport;
+
+export const HttpTransport = {
+  $: Symbol.for('HttpTransport') as ServiceIdentifier<HttpTransport>,
 };
 ```
+
+The type is an alias of the kernel's port rather than a re-export, because a
+re-exported name cannot merge with a local `const`
+([TD-0022](./TD-0022-one-event-bus-per-composition-root.md)). Both imports are
+type-only, so the file holds a type and an inert token and nothing else.
 
 The `ServiceIdentifier` cast comes from a type-only import of the container
 package ([TD-0017](./TD-0017-inversify-is-the-container.md)); it emits nothing
@@ -112,4 +120,6 @@ export enum VerifyStatus {
 - [TD-0002](./TD-0002-facade-is-the-only-public-surface.md) — what contracts publish
 - [TD-0003](./TD-0003-cross-domain-through-contracts.md) — why other domains only see this layer
 - [TD-0010](./TD-0010-commands-return-no-data.md) — the status enums that outcomes are built from
+- [TD-0016](./TD-0016-one-resolver-per-endpoint.md) — the `HttpTransport` port the token example shows
 - [TD-0017](./TD-0017-inversify-is-the-container.md) — the container the token is typed for
+- [TD-0022](./TD-0022-one-event-bus-per-composition-root.md) — the other shared token of the same shape, and why the type is an alias

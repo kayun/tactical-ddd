@@ -1,8 +1,8 @@
 # TD-0016 — One resolver per endpoint, and no cache inside it
 
-- **Status:** accepted; amended 2026-12-17 (an interceptor that needs its domain's state lives in that domain's `core`, see TD-0023)
+- **Status:** accepted; amended 2026-12-17 (an interceptor that needs its domain's state lives in that domain's `core`, see TD-0023), 2026-12-18 (a domain interceptor is attached to the transport by the domain's `start<Name>` hook only; the composition root does not bind it; the transport is injected by `HttpTransport.$` from `shared/contracts`; the resolver example is complete under [TD-0017](./TD-0017-inversify-is-the-container.md); a caching decorator is bound in `<name>CoreModule`; the adapter of the state or query port builds `Loadable`, see [TD-0008](./TD-0008-value-and-freshness-are-one-state.md))
 - **Date:** 2026-09-23
-- **Scope:** remote calls made from `<domain>/core` — their ports in `application`, their adapters in `infrastructure`
+- **Scope:** remote calls made from `<domain>/core` — their ports in `application`, their adapters in `infrastructure` — and the `HttpTransport` port in `shared/contracts` they are sent through
 
 ## Context
 
@@ -34,37 +34,72 @@ export interface Resolver<TInput, TOutput> {
 The port is declared in `application`, named for the call and typed as a
 resolver; the adapter lives in `infrastructure` and declares only what makes its
 endpoint different — the verb, the url, the body, the mapping from wire shape to
-domain shape. `@tactical-ddd/core` ships `HttpResolver` for exactly that:
+domain shape. `@tactical-ddd/core` ships `HttpResolver` for exactly that
+_(example amended 2026-12-18)_:
 
 ```ts
-// application
-export type SignInPort = Resolver<Credentials, TokenSet>;
-export const SignInPort = { $: Symbol.for('auth/SignInPort') };
+// libs/auth/core/src/lib/application/ports/sign-in.port.ts
+import type { Resolver } from '@tactical-ddd/core';
+import type { ServiceIdentifier } from 'inversify';
 
-// infrastructure
+export type SignInPort = Resolver<Credentials, TokenSet>;
+
+export const SignInPort = {
+  $: Symbol.for('auth/SignInPort') as ServiceIdentifier<SignInPort>,
+};
+```
+
+```ts
+// libs/auth/core/src/lib/infrastructure/resolvers/sign-in.resolver.ts
+import { HttpMethod, HttpResolver } from '@tactical-ddd/core';
+import { HttpTransport } from '@acme/shared-contracts';
+import { inject, injectable } from 'inversify';
+
+@injectable()
 export class SignInResolver extends HttpResolver<Credentials, TokenSet> {
   protected readonly method = HttpMethod.Post;
+
+  constructor(@inject(HttpTransport.$) transport: HttpTransport) {
+    super(transport);
+  }
+
   protected url(): string {
     return '/auth/signin';
   }
+
   protected override body(credentials: Credentials): unknown {
     return credentials;
   }
 }
 ```
 
+The class carries `@injectable()` and its constructor names the transport by
+`@inject(HttpTransport.$)` before passing it to `super`, as
+[TD-0017](./TD-0017-inversify-is-the-container.md) asks of every class in
+`core`. `HttpTransport.$` is the token of the port in `shared/contracts`; the
+resolver never names the class in `shared/infrastructure` that implements it
+([TD-0018](./TD-0018-only-the-composition-root-depends-on-core-and-infrastructure.md)).
+`authCoreModule` binds `SignInPort.$` to `SignInResolver`
+([TD-0025](./TD-0025-a-port-and-its-adapter-have-one-placement-table.md),
+row 8).
+
 A resolver holds no state and keeps no cache. It returns what the server said,
 every time, and lets a transport failure through untouched. Three things follow:
 
 - **Freshness lives in the port that reads.** A value that is rendered or
   reacted to is owned by a state port or a query port, which is the source of
-  truth for its watch and the one place that builds `Loadable` from it. That
-  port may call a resolver to fill itself; the resolver does not know it is
-  being cached.
+  truth for its watch. Its adapter in `core/src/lib/infrastructure/` is the
+  one place that builds `Loadable` from it, with the kernel's `loading()`,
+  `ready()` and `failed()`
+  ([TD-0008](./TD-0008-value-and-freshness-are-one-state.md)). That adapter
+  may call a resolver to fill itself; the resolver does not know it is being
+  cached. _(Amended 2026-12-18.)_
 - **A cache, when needed, is a decorator.** `CachedResolver<TInput, TOutput>`
-  implements the same `resolve` over another resolver, and is bound in the
-  composition root. Callers never learn the difference, and the endpoint class
-  stays one thing.
+  implements the same `resolve` over another resolver, and is bound in
+  `<name>CoreModule`, next to the resolver it wraps: the composition root
+  cannot bind it, because no resolver is exported from the `core` barrel
+  (TD-0017). Callers never learn the difference, and the endpoint class stays
+  one thing. _(Amended 2026-12-18.)_
 - **Cross-cutting concerns live in the transport.** Credentials, retries,
   refresh-on-401 apply to every request the same way, so they are an
   interceptor on the `HttpTransport` adapter. A resolver declares only what
@@ -81,9 +116,14 @@ and it is made once, in `application`, where it becomes an outcome
 session token, a refresh) cannot live in `shared/infrastructure`, which knows no
 domain. It lives in `core/src/lib/infrastructure/interceptors/*.interceptor.ts`
 of that domain, stays out of the `core` barrel, and is attached to the
-transport by the domain's `start<Name>` hook or bound by the composition root
+transport by the domain's `start<Name>` hook
 ([TD-0023](./TD-0023-a-files-role-is-in-its-name.md), TD-0017). A business-agnostic interceptor still goes to
 `shared/infrastructure`.
+
+**Amended 2026-12-18.** The `start<Name>` hook is the only place that attaches
+a domain interceptor. The 2026-12-17 text also allowed the composition root to
+bind it; it cannot, because the interceptor stays out of the `core` barrel and
+that barrel exports the module and the hook only (TD-0017).
 
 ## Rejected alternatives
 
@@ -108,19 +148,33 @@ transport by the domain's `start<Name>` hook or bound by the composition root
 
 ## Consequences for code
 
-- A remote call gets a port in `application`: `type XPort = Resolver<In, Out>`
-  with a DI token. The adapter extends `HttpResolver` in `infrastructure`.
+- A remote call gets a port in `core/src/lib/application/ports/<x>.port.ts`:
+  `type XPort = Resolver<In, Out>` with a DI token cast to
+  `ServiceIdentifier<XPort>`. The adapter extends `HttpResolver` in
+  `core/src/lib/infrastructure/resolvers/<x>.resolver.ts`, carries
+  `@injectable()`, and its constructor takes the transport by
+  `@inject(HttpTransport.$)` and passes it to `super`. `<name>CoreModule`
+  binds the port to it (TD-0017, TD-0025). _(Amended 2026-12-18.)_
 - A use case depends on the resolvers it calls, by port. Nothing outside
   `infrastructure` names an HTTP client, a url, or a status code.
 - The use case turns a rejection into an outcome; the resolver does not
   classify failures.
 - A value that must stay fresh is owned by a state or query port that fills
-  itself from a resolver and publishes a watch. `Loadable` is built there, in
-  one function ([TD-0008](./TD-0008-value-and-freshness-are-one-state.md)).
-- An adapter that must be cached is a decorator over a resolver, bound at the
-  composition root next to the one it wraps.
-- `HttpTransport` is implemented once per workspace, in `shared/infrastructure`,
-  over the client the workspace already has; interceptors go there.
+  itself from a resolver and publishes a watch. `Loadable` is built by that
+  port's adapter in `core/src/lib/infrastructure/`, in one function, with
+  `loading()`, `ready()` and `failed()`
+  ([TD-0008](./TD-0008-value-and-freshness-are-one-state.md)).
+  _(Amended 2026-12-18.)_
+- An adapter that must be cached is a decorator over a resolver, bound in
+  `<name>CoreModule` next to the one it wraps. _(Amended 2026-12-18.)_
+- `HttpTransport` is declared once per workspace, as the type and the
+  `HttpTransport.$` token in
+  `libs/shared/contracts/src/lib/interfaces/http-transport.interface.ts`, and
+  implemented once, in `shared/infrastructure`, over the client the workspace
+  already has; the composition root binds the token to that adapter (TD-0025,
+  row 5). Business-agnostic interceptors go there. An interceptor that needs
+  a domain's state stays in that domain's `core` and is attached by
+  `start<Name>` only. _(Amended 2026-12-18.)_
 
 ## Signals you are violating it
 
@@ -135,6 +189,9 @@ transport by the domain's `start<Name>` hook or bound by the composition root
 - A resolver injected into a screen, a component or a facade — the facade
   calls a use case, the use case calls the resolver.
 - A cache key declared on an endpoint class.
+- A resolver's constructor without `@inject(HttpTransport.$)`, or one that
+  names the transport class of `shared/infrastructure` instead of the port.
+  _(Amended 2026-12-18.)_
 
 ## Related
 
@@ -142,3 +199,7 @@ transport by the domain's `start<Name>` hook or bound by the composition root
 - [TD-0008](./TD-0008-value-and-freshness-are-one-state.md) — where freshness lives, and why not in the transport
 - [TD-0010](./TD-0010-commands-return-no-data.md) — the failure becomes an outcome in the use case
 - [TD-0012](./TD-0012-what-a-repository-is.md) — a resolver is a gateway, not a repository
+- [TD-0001](./TD-0001-contracts-contain-types-only.md) — the shape of the `HttpTransport` type and token in `shared/contracts`
+- [TD-0017](./TD-0017-inversify-is-the-container.md) — `@injectable()`, `@inject(Token.$)` and the token cast the example follows; why the barrel exports no resolver
+- [TD-0018](./TD-0018-only-the-composition-root-depends-on-core-and-infrastructure.md) — why a resolver injects the port and never imports `shared/infrastructure`
+- [TD-0025](./TD-0025-a-port-and-its-adapter-have-one-placement-table.md) — where the resolver, its port and the transport are declared, implemented and bound

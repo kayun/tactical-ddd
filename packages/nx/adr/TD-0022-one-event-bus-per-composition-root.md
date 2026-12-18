@@ -1,6 +1,6 @@
 # TD-0022 — One event bus per composition root, bound on the shared `EventBus.$` token
 
-- **Status:** accepted
+- **Status:** accepted; amended 2026-12-18 (`event-bus.interface.ts` sits beside the `HttpTransport` port; the generic store port and the HTTP client port that used to be named there are gone, see [TD-0016](./TD-0016-one-resolver-per-endpoint.md))
 - **Date:** 2026-12-17
 - **Scope:** the bus token in `libs/shared/contracts`, the one `DomainEventBus` each composition root creates and binds, the union that types it, where a fact is declared, who owns a long-lived subscription, and what the `shared-kernel` and `composition-root` generators write for it
 
@@ -40,7 +40,9 @@ subscription.
 **The token is `EventBus.$` in `shared/contracts`, and the `shared-kernel`
 generator writes it.** The file is
 `libs/shared/contracts/src/lib/interfaces/event-bus.interface.ts`, beside the
-`HttpClient` and `Store` ports, exported from the library's barrel:
+`HttpTransport` port (`http-transport.interface.ts`,
+[TD-0016](./TD-0016-one-resolver-per-endpoint.md)), exported from the
+library's barrel _(amended 2026-12-18)_:
 
 ```ts
 import type {
@@ -283,3 +285,4 @@ subscribers that cannot see each other.
 - [TD-0010](./TD-0010-commands-return-no-data.md) — why a request is a facade call, not a message
 - [TD-0018](./TD-0018-only-the-composition-root-depends-on-core-and-infrastructure.md) — the `type:testing` library as a test-time composition root
 - [TD-0007](./TD-0007-generators-own-scaffolding.md) — the generators that write the token and the binding
+- [TD-0016](./TD-0016-one-resolver-per-endpoint.md) — the `HttpTransport` port the token file sits beside

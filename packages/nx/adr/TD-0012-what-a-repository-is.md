@@ -1,6 +1,6 @@
 # TD-0012 — A repository is identity, not storage
 
-- **Status:** accepted
+- **Status:** accepted; amended 2026-12-18 (`Loadable` is built by the adapter of a state or query port, not by a repository or its port, see [TD-0008](./TD-0008-value-and-freshness-are-one-state.md))
 - **Date:** 2026-08-12
 - **Scope:** repository ports declared in `<domain>/core` and their adapters
 
@@ -134,8 +134,10 @@ without changing the port and all its callers.
   cross-domain access goes through the facade
   ([TD-0003](./TD-0003-cross-domain-through-contracts.md)).
 - A repository that starts emitting changes returns `Subscribable<T>` of domain
-  values; `Loadable` is added at the boundary, not inside the domain
+  values. `Loadable` is built by the adapter of the state or query port that
+  reads the repository, never by the repository or its port
   ([TD-0008](./TD-0008-value-and-freshness-are-one-state.md)).
+  _(Amended 2026-12-18.)_
 
 ## Signals you are violating it
 
@@ -152,4 +154,4 @@ without changing the port and all its callers.
 
 - [TD-0011](./TD-0011-one-primitive-per-concept.md) — which primitives a repository deals in
 - [TD-0004](./TD-0004-inward-dependencies-inside-core.md) — why the port is declared inward and the adapter outward
-- [TD-0008](./TD-0008-value-and-freshness-are-one-state.md) — where `Loadable` enters, if a repository starts streaming
+- [TD-0008](./TD-0008-value-and-freshness-are-one-state.md) — the adapter of a state or query port builds `Loadable`, if a repository starts streaming

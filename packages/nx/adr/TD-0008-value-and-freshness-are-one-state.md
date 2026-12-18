@@ -1,8 +1,8 @@
 # TD-0008 — Value and freshness are one state
 
-- **Status:** accepted
+- **Status:** accepted; amended 2026-12-18 (`Loadable` has one owner: the adapter of a state or query port in `core/src/lib/infrastructure/` builds it with `loading()`, `ready()`, `failed()` and the facade returns it unchanged; `catchError` is in that adapter; a cache library is named only behind a `shared/contracts` port implemented in `shared/infrastructure`)
 - **Date:** 2026-08-11
-- **Scope:** facade methods declared in `<domain>/contracts`, and the `ui`/`features` code that consumes them
+- **Scope:** facade methods declared in `<domain>/contracts`, the adapter in `<domain>/core/src/lib/infrastructure/` that builds the `Loadable` they return, and the `ui`/`features` code that consumes them
 
 ## Context
 
@@ -93,10 +93,18 @@ says. Where the later changes come from is the domain's business: a cache
 observer, a local database change feed, a socket. The screen cannot tell, and
 does not subscribe twice.
 
-**`Loadable` is a boundary type.** The facade creates it; the consumer either
-renders it (the UI, whose job is displaying state) or destructures it on entry
-and passes the value inward. It is not a type that travels: no entity, value
-object, use case, or repository port takes or returns a `Loadable`.
+**`Loadable` is a boundary type with one owner.** _(Amended 2026-12-18.)_ It
+is created at the domain's reading edge: the adapter of a state port or a
+query port, in `core/src/lib/infrastructure/`
+([TD-0025](./TD-0025-a-port-and-its-adapter-have-one-placement-table.md)).
+That adapter builds each state with the kernel constructors `loading()`,
+`ready(value, stale?)` and `failed(reason, value?)` from `@tactical-ddd/core`.
+The facade returns the port's watch unchanged: it builds no `Loadable` of its
+own data, and the one thing it may do to a watch is combine another domain's
+into its own projection, as described below. The consumer either renders it
+(the UI, whose job is displaying state) or destructures it on entry and passes
+the value inward. It is not a type that travels: no entity, value object, use
+case, or repository port takes or returns a `Loadable`.
 
 ## Rejected alternatives
 
@@ -136,15 +144,24 @@ object, use case, or repository port takes or returns a `Loadable`.
 - **A watch never terminates on failure.** A transport error becomes
   `LoadStatus.Failed`, not the observer's `error` channel: the first failure
   would otherwise end the subscription and the screen would stop updating for
-  good. `catchError` belongs in the repository that builds the stream.
+  good. `catchError` belongs to the adapter of the state or query port that
+  builds the stream, where it returns `failed(reason, lastValue)`.
+  _(Amended 2026-12-18.)_
 - `stale` means "a refresh is in flight", not "past its TTL". With a zero stale
   time every value is expired the moment it arrives, so a TTL-based flag would be
   on permanently and tell the user nothing.
 - `failed` keeps the last known value when there was one. Do not drop it to
   simplify a branch.
-- The mapping from a cache or transport type into `Loadable` lives in
-  `shared/infrastructure` (or the domain's `infrastructure`), in one function.
-  That function is the only place allowed to name the cache library.
+- The mapping from a cache or transport type into `Loadable` is one function
+  in that adapter, in the domain's `core/src/lib/infrastructure/`, and it
+  calls `loading()`, `ready()` and `failed()` rather than writing the object
+  literal. A cache library is named only in `shared/infrastructure`, by an
+  adapter of a port declared in `shared/contracts`; the domain's adapter
+  injects that port. `core` cannot import the library or `shared/infrastructure`
+  ([TD-0018](./TD-0018-only-the-composition-root-depends-on-core-and-infrastructure.md)),
+  and the port's types name nothing of the library
+  ([TD-0005](./TD-0005-shared-kernel-stays-business-agnostic.md)).
+  _(Amended 2026-12-18.)_
 - A domain consuming another domain's watch destructures on entry: `ready` →
   pass `state.value` to its own logic, `failed` → a domain decision (log, defer,
   skip), `loading`/`stale` → usually nothing to do. What goes inward is `T`.
@@ -163,10 +180,16 @@ object, use case, or repository port takes or returns a `Loadable`.
   should have been a query.
 - `Loadable` in a use case signature, an entity field, a repository port, or a
   persisted snapshot.
+- A `Loadable` built in a use case, or in a facade for anything but the
+  projection of another domain's watch — `loading()`, `ready(` or `failed(`
+  called there. _(Amended 2026-12-18.)_
+- A `{ status: LoadStatus.… }` object literal where `loading()`, `ready()` or
+  `failed()` fits. _(Amended 2026-12-18.)_
 - `isLoading`, `isFetching`, or `error` alongside a `Loadable` in props, context,
   or machine context.
 - `QueryObserverResult`, `UseQueryResult`, or the name of an HTTP client outside
-  `infrastructure`.
+  `infrastructure`; the import of a cache library anywhere but
+  `shared/infrastructure`. _(Amended 2026-12-18.)_
 - A watch calling the observer's `error` callback, or completing, when a request
   fails.
 - A screen reading `state.value` without switching on `status`, or with a `!`.
@@ -180,6 +203,10 @@ object, use case, or repository port takes or returns a `Loadable`.
 
 - [TD-0001](./TD-0001-contracts-contain-types-only.md) — why the union lives in contracts and the mapping does not
 - [TD-0002](./TD-0002-facade-is-the-only-public-surface.md) — the facade these groups belong to
-- [TD-0005](./TD-0005-shared-kernel-stays-business-agnostic.md) — where the adapter that produces `Loadable` lives
+- [TD-0005](./TD-0005-shared-kernel-stays-business-agnostic.md) — where the cache adapter lives, behind a `shared/contracts` port
 - [TD-0009](./TD-0009-notifications-go-to-the-bus.md) — the other push channel, and how to tell them apart
 - [TD-0010](./TD-0010-commands-return-no-data.md) — why the write side reads its effect back through these methods
+- [TD-0012](./TD-0012-what-a-repository-is.md) — the state port and the query port, and why a repository builds no `Loadable`
+- [TD-0016](./TD-0016-one-resolver-per-endpoint.md) — the resolver a state or query port fills itself from
+- [TD-0018](./TD-0018-only-the-composition-root-depends-on-core-and-infrastructure.md) — why `core` cannot import a cache library's adapter
+- [TD-0025](./TD-0025-a-port-and-its-adapter-have-one-placement-table.md) — where the adapter that builds `Loadable` is placed and bound
