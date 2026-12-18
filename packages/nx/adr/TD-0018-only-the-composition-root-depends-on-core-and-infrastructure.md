@@ -1,6 +1,6 @@
 # TD-0018 — Only the application's composition root depends on a domain's core module and on infrastructure adapters, enforced by tags
 
-- **Status:** accepted
+- **Status:** accepted; amended 2026-12-18 (`type:ports` joins the `type:core`, `type:testing` and `type:app` lists, see TD-0024; a shared adapter is injected by `HttpTransport.$`; the `type:core` self-reference is stated)
 - **Date:** 2026-11-05
 - **Scope:** the `depConstraints` the `init` generator writes for `type:core`, `type:features` and the application, the tag the `composition-root` generator gives an application project, and the migration that brings workspaces initialised before this record to the same constraints; amends [TD-0006](./TD-0006-boundaries-enforced-by-tags.md)
 
@@ -56,11 +56,15 @@ library carries it.
 {
   sourceTag: 'type:app',
   onlyDependOnLibsWithTags: [
-    'type:contracts', 'type:utils', 'type:infrastructure',
+    'type:contracts', 'type:utils', 'type:ports', 'type:infrastructure',
     'type:core', 'type:ui', 'type:features', 'type:testing',
   ],
 }
 ```
+
+`type:ports` is in the list because the composition root implements every
+context's config ports and loads the modules that bind platform adapters to
+their ports ([TD-0024](./TD-0024-a-contexts-ports-live-in-its-ports-library.md)). _(Amended 2026-12-18.)_
 
 An application never depends on another application, so `type:app` is not in
 its own list. It carries no `scope:*` or `domain:<name>` tag, so neither the
@@ -74,18 +78,23 @@ token in `contracts`; what it needs from a shared adapter it gets from the
 port in `shared/contracts`. Both are resolved from the container the
 application provides (TD-0017).
 
-**`type:core` reaches `type:infrastructure` only through ports.** Its
-constraint becomes `type:contracts`, `type:utils`, `type:core`. A domain's own
-adapters stay inside its `core` library under `src/lib/infrastructure/`
+**`type:core` reaches `type:infrastructure` only through ports.** _(Amended 2026-12-18.)_
+Its constraint becomes `type:contracts`, `type:utils`, `type:ports`,
+`type:core`. A domain's own adapters that import no platform SDK stay inside
+its `core` library under `src/lib/infrastructure/`
 ([TD-0004](./TD-0004-inward-dependencies-inside-core.md)); a shared adapter is
-injected by the port it implements (`@inject(HttpClient.$)`) and bound to that
-port by the composition root. `type:core` keeps `type:core` in its list only
-for the library itself; the per-domain constraint still forbids another
-domain's `core`.
+injected by the port it implements (`@inject(HttpTransport.$)`) and bound to
+that port by the composition root. `type:ports` is in the list for the
+context's own `ports` library, where the ports of its platform adapters and
+its config ports are declared ([TD-0024](./TD-0024-a-contexts-ports-live-in-its-ports-library.md)); `type:core` is in the list only for the
+library itself. The per-domain constraint keeps both inside the context: it
+forbids another domain's `core` and another domain's `ports`.
 
 **`type:testing` keeps `type:core`.** A testing library is a test-time
 composition root: it builds a fresh container per spec and loads the module
-under test (TD-0017). A testing library that re-exported `core` would reopen
+under test (TD-0017). Its list also names `type:ports`: a testing library
+doubles a port of its context (TD-0024). _(Amended 2026-12-18.)_ A testing
+library that re-exported `core` would reopen
 the boundary for every `features` library importing it; TD-0006 already rules
 out a barrel that forwards what its consumer could not import itself.
 
@@ -152,9 +161,14 @@ rule, is skipped with a warning, as `applyDepConstraints` already does.
 
 - `DEP_CONSTRAINTS` in `packages/nx/src/generators/init/module-boundaries.ts`
   has a `type:app` entry; the `type:core` entry lists `type:contracts`,
-  `type:utils`, `type:core`; the `type:features` entry lists `type:contracts`,
-  `type:utils`, `type:ui`, `type:testing`, `type:features`. Nothing but
-  `type:app` and `type:testing` lists `type:core` as a target.
+  `type:utils`, `type:ports`, `type:core`; the `type:features` entry lists
+  `type:contracts`, `type:utils`, `type:ui`, `type:testing`, `type:features`.
+  Besides `type:core` itself — which lists `type:core` only for the library's
+  own imports, the per-domain constraint keeping it away from another
+  context's `core` — only `type:app` and `type:testing` list `type:core` as a
+  target. The `type:ports` entries of the `type:core`, `type:testing` and
+  `type:app` lists are TD-0024's; the 0.6.0 migration appends them to the
+  lists of a workspace initialised before it. _(Amended 2026-12-18.)_
 - The `composition-root` generator adds `type:app` to the application's tags
   idempotently (no duplicate on a second run) and calls `applyDepConstraints`
   with the `type:app` entry, so a workspace whose `init` ran before this record
@@ -165,8 +179,12 @@ rule, is skipped with a warning, as `applyDepConstraints` already does.
   `type:infrastructure` library, and its `features` templates import no
   `core`; the generated `features` library resolves `<Name>Facade.$`.
 - A shared adapter is consumed in `core` by its port from `shared/contracts`
-  and bound in `apps/<app>/src/composition-root.ts`; an adapter's config port
-  (TD-0005) is implemented by the application, which may import it.
+  and bound in `apps/<app>/src/composition-root.ts`. A config port is
+  implemented by the application, which may import it from where it is
+  declared: a context's config port from that context's `ports` library
+  (TD-0024; [TD-0025](./TD-0025-a-port-and-its-adapter-have-one-placement-table.md), row 4), a shared adapter's config port from the
+  infrastructure library that holds the adapter, where it sits beside it
+  (TD-0005; TD-0025, row 6). _(Amended 2026-12-18.)_
 - The migration lives in `packages/nx/src/migrations/`, is registered in
   `packages/nx/migrations.json`, edits only the two entries and the
   `type:app` entry, tags only applications with a `src/composition-root.ts`,
@@ -189,8 +207,8 @@ longer depend on core or infrastructure, see TD-0018)` when this record is
   `type:core`.
 - `type:app` in the `tags` of a library (`projectType: library`), or in the
   tags of an application that has no `src/composition-root.ts`.
-- A source tag other than `type:app` or `type:testing` whose constraint lists
-  `type:core`.
+- A source tag other than `type:app`, `type:testing` or `type:core` itself
+  whose constraint lists `type:core`. _(Amended 2026-12-18.)_
 - An import of `<name>CoreModule`, `start<Name>` or a `shared/infrastructure`
   adapter in a file under `libs/*/features/**` or `libs/*/core/**` — what lint
   now reports as `onlyTagsConstraintViolation`.
@@ -208,3 +226,5 @@ longer depend on core or infrastructure, see TD-0018)` when this record is
 - [TD-0005](./TD-0005-shared-kernel-stays-business-agnostic.md) — the port in `shared/contracts` `core` uses instead of the adapter, and the config port the application implements
 - [TD-0003](./TD-0003-cross-domain-through-contracts.md) — the per-domain silo the application is deliberately outside of
 - [TD-0007](./TD-0007-generators-own-scaffolding.md) — the generators and the migration that write the tags and constraints
+- [TD-0024](./TD-0024-a-contexts-ports-live-in-its-ports-library.md) — the `ports` library and the `type:ports` entries the `type:core`, `type:testing` and `type:app` lists gain
+- [TD-0025](./TD-0025-a-port-and-its-adapter-have-one-placement-table.md) — where a context's config port and a shared adapter's config port are declared

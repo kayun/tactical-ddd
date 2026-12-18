@@ -1,6 +1,6 @@
 # TD-0020 — A layer that depends on a platform is its own library, named and tagged by its platform
 
-- **Status:** accepted; amended 2026-12-18 (`--platform` contradicts the preset only in a run that writes `ui` or `features`)
+- **Status:** accepted; amended 2026-12-18 (`--platform` contradicts the preset only in a run that writes `ui` or `features`; platform ports and a context's config ports are declared in its `ports` library, not `contracts`, see TD-0024 and TD-0025; a shared platform library's barrel exports its module and the config ports beside its adapters; `contracts`, `core` and `ports` carry the `node:*` block, see TD-0021)
 - **Date:** 2026-12-17
 - **Scope:** the `ui`, `features` and `infrastructure` libraries of a context and of the shared kernel that import a platform SDK — their directory, package name and tags, the two places an adapter can live, and the `domain` and `shared-kernel` generator options that write them; narrows [TD-0004](./TD-0004-inward-dependencies-inside-core.md) and [TD-0005](./TD-0005-shared-kernel-stays-business-agnostic.md)
 
@@ -29,7 +29,8 @@ named `<layer>-<platform>` (`features-native`, `ui-web`,
 with the unsuffixed `type:<layer>` tag; adapters that import only ports and
 pure JavaScript stayed in `core/src/lib/infrastructure/`; the platform
 adapters implemented ports declared in the context's `contracts` and never
-imported `core`; and the shared kernel gained `shared/infrastructure-node`
+imported `core` — [TD-0024](./TD-0024-a-contexts-ports-live-in-its-ports-library.md) has since moved those ports to a `ports` library
+_(amended 2026-12-18)_; and the shared kernel gained `shared/infrastructure-node`
 and two design systems, `shared/ui-native` and `shared/ui-web`. Two things
 did not hold up. The platform lived only in the library name, so the rule
 "no Node code in a mobile or browser bundle" had to be a name-pattern lint
@@ -65,9 +66,11 @@ The type tag carries no suffix, so the type vocabulary and every
 `depConstraint` of [TD-0006](./TD-0006-boundaries-enforced-by-tags.md) and
 TD-0018 apply unchanged; `platform:<platform>` is a third axis beside
 `scope:*` and `type:*`. A library without a `platform:*` tag is
-platform-agnostic and imports no platform SDK. `contracts` and `core` are
-platform-agnostic by definition: they never take a suffix and never carry a
-platform tag. At most one library exists per context, layer and platform.
+platform-agnostic and imports no platform SDK. `contracts`, `ports` and `core`
+are platform-agnostic by definition: they never take a suffix, never carry a
+platform tag, and their own ESLint config rejects `node:*` (TD-0021).
+_(Amended 2026-12-18.)_ At most one library exists per context, layer and
+platform.
 
 **An unsuffixed `ui` or `features` stays valid while the context has one
 platform for that layer.** It is what a preset generates today, and it keeps
@@ -79,16 +82,19 @@ an existing native `features`); the existing library may keep its name.
 
 **There are two kinds of infrastructure, and the dependency decides which.**
 
-| Adapter imports…                                                                          | Lives in                                                | Tags                                                                             |
-| ----------------------------------------------------------------------------------------- | ------------------------------------------------------- | -------------------------------------------------------------------------------- |
-| only ports (`shared/contracts`, its own `contracts`, its own `core`) and pure-JS packages | `libs/<context>/core/src/lib/infrastructure/` (TD-0004) | those of `core`                                                                  |
-| a platform SDK                                                                            | `libs/<context>/infrastructure-<platform>`              | `scope:domain`, `domain:<context>`, `type:infrastructure`, `platform:<platform>` |
+| Adapter imports…                                                                                           | Lives in                                                | Tags                                                                             |
+| ---------------------------------------------------------------------------------------------------------- | ------------------------------------------------------- | -------------------------------------------------------------------------------- |
+| only ports (`shared/contracts`, its own `ports`, its own `core`), its own `contracts` and pure-JS packages | `libs/<context>/core/src/lib/infrastructure/` (TD-0004) | those of `core`                                                                  |
+| a platform SDK                                                                                             | `libs/<context>/infrastructure-<platform>`              | `scope:domain`, `domain:<context>`, `type:infrastructure`, `platform:<platform>` |
 
 A context has no unsuffixed `infrastructure` library. A platform adapter
-implements a port declared in the context's own `contracts` — this narrows
-TD-0004, which declares ports in `core/application`, for that case only: the
-adapter cannot import `core` (`type:infrastructure` does not list
-`type:core`), so the port it implements cannot live there. The port speaks
+implements a port declared in the context's `ports` library ([TD-0024](./TD-0024-a-contexts-ports-live-in-its-ports-library.md);
+[TD-0025](./TD-0025-a-port-and-its-adapter-have-one-placement-table.md), row 2) — this narrows TD-0004, which declares ports in
+`core/application`, for that case only: the adapter cannot import `core`
+(`type:infrastructure` does not list `type:core`), so the port it implements
+cannot live there; and it does not live in `contracts`, which every other
+context may import. _(Amended 2026-12-18, together with the first row of the
+table and the first comment of the example.)_ The port speaks
 the platform-neutral terms the storage or device offers — strings, numbers,
 `Uint8Array`, DTOs from `contracts`, never `Buffer`, `File` or a driver type
 ([TD-0012](./TD-0012-what-a-repository-is.md)). A port whose signature needs
@@ -96,7 +102,7 @@ a domain object stays in `core`, and its adapter in `core/src/lib/infrastructure
 does the mapping over the platform port:
 
 ```ts
-// libs/orders/contracts — the platform port
+// libs/orders/ports/src/lib/draft-storage.port.ts — the platform port
 export interface DraftStoragePort {
   read(key: string): Promise<string | null>;
   write(key: string, value: string): Promise<void>;
@@ -119,8 +125,11 @@ export class KeychainDraftStorage implements DraftStoragePort {}
 `infrastructure-<platform>` exports one `ContainerModule`,
 `<name><Platform>InfrastructureModule` from
 `src/lib/<name>-infrastructure-<platform>.module.ts`, binding its adapters to
-the `contracts` tokens; its barrel exports that module and nothing else. `core`
-consumes the adapter by the port token; only the application's composition
+the tokens of its context's `ports`; its barrel exports that module and
+nothing else — what its adapters need configured they read from the context's
+config port, which is declared in `ports` too and implemented by the
+application (TD-0025, row 4). _(Amended 2026-12-18.)_ `core` consumes the
+adapter by the port token; only the application's composition
 root loads the module ([TD-0017](./TD-0017-inversify-is-the-container.md),
 TD-0018) — the application that runs on that platform.
 
@@ -129,7 +138,12 @@ TD-0018) — the application that runs on that platform.
 `type:infrastructure`, `platform:<platform>`) holds business-agnostic adapters
 that import a platform SDK — an atomic file writer on `node`, a secure store
 on `native`; their ports and tokens live in `shared/contracts` as TD-0005
-requires, and their config ports beside them. `libs/shared/ui-<platform>`
+requires. Each variant exports one `ContainerModule`,
+`shared<Platform>InfrastructureModule`. The config port of one of its adapters
+is a `<x>-config.port.ts` in that same library, next to the adapter it
+configures — not in `shared/contracts` — and the library's barrel exports the
+module and those config ports (TD-0025, rows 5 and 6).
+_(Amended 2026-12-18.)_ `libs/shared/ui-<platform>`
 (`scope:shared`, `type:ui`, `platform:<platform>`, `web` or `native`) holds a
 design system with no business language. This narrows TD-0005's "split in
 three" to "three, plus the platform variants of `infrastructure` and `ui`";
@@ -209,19 +223,25 @@ record decides the names and the tags those rules match on.
   the tag `type:<layer>` and the tag `platform:<platform>`; its package name
   ends in `-<layer>-<platform>`.
 - `contracts` and `core` libraries — of a context and of the shared kernel —
-  have no suffix and no `platform:*` tag, and import no platform SDK
-  (`react-dom`, `react-native`, `vue`, `lit`, `node:*`, a Node-only package).
+  and a context's `ports` library have no suffix and no `platform:*` tag,
+  import no platform SDK (`react-dom`, `react-native`, `vue`, `lit`, `node:*`,
+  a Node-only package), and carry the `node:*` block of TD-0021 in their own
+  ESLint config. _(Amended 2026-12-18.)_
 - An unsuffixed `ui` or `features` generated by a framework preset carries
   the platform tag of that preset; under `none` it carries none.
 - An adapter goes where its imports put it: only ports and pure-JS packages →
   `core/src/lib/infrastructure/`; a platform SDK →
   `infrastructure-<platform>`. A context has no unsuffixed `infrastructure`
   library.
-- A platform adapter implements a port from its context's `contracts` (or
-  from `shared/contracts` in the shared kernel), imports no `core`, and is
-  bound only by the composition root of an application on that platform,
-  through `<name><Platform>InfrastructureModule`. `core` names the port token,
-  never the adapter.
+- A platform adapter implements a port from its context's `ports` (or from
+  `shared/contracts` in the shared kernel), imports no `core`, and is bound
+  only by the composition root of an application on that platform, through
+  `<name><Platform>InfrastructureModule`. `core` names the port token, never
+  the adapter. _(Amended 2026-12-18.)_
+- The barrel of a context's `infrastructure-<platform>` exports its module
+  and nothing else. The barrel of `libs/shared/infrastructure-<platform>`
+  exports `shared<Platform>InfrastructureModule` and the `<x>-config.port.ts`
+  files that sit next to its adapters. _(Amended 2026-12-18.)_
 - A platform port's signatures use no domain object and no platform type; a
   repository over platform storage stays in `core` and maps to and from the
   port's plain values.
@@ -247,15 +267,16 @@ record decides the names and the tags those rules match on.
 - A `project.json` (or `package.json` `nx.tags`) under
   `libs/*/*-node`, `libs/*/*-web` or `libs/*/*-native` without a
   `platform:` tag, or with one that differs from the suffix.
-- A `platform:` tag on a `contracts` or `core` library, or a directory such as
-  `libs/*/core-*` or `libs/*/contracts-*`.
+- A `platform:` tag on a `contracts`, `ports` or `core` library, or a
+  directory such as `libs/*/core-*`, `libs/*/contracts-*` or `libs/*/ports-*`.
+  _(Amended 2026-12-18.)_
 - A type tag with a suffix: `type:features-native`, `type:ui-web`,
   `type:infrastructure-node`.
 - An import of `<prefix>/<context>-core` in a file under
   `libs/*/infrastructure-*/src/**`.
 - An import of `react-native`, `react-dom`, `lit`, `vue`, `node:` or
-  `<prefix>/*-infrastructure-*` in a file under `libs/*/core/src/**` or
-  `libs/*/contracts/src/**`.
+  `<prefix>/*-infrastructure-*` in a file under `libs/*/core/src/**`,
+  `libs/*/contracts/src/**` or `libs/*/ports/src/**`. _(Amended 2026-12-18.)_
 - `export … from '<prefix>/shared-infrastructure-` in
   `libs/shared/infrastructure/src/index.ts`, or a `./node`-style entry in a
   shared library's `package.json` `exports`.
@@ -265,16 +286,21 @@ record decides the names and the tags those rules match on.
   two libraries of one context with the same `type:*` and `platform:*` tags.
 - `Platform.OS`, `typeof window` or `typeof process` choosing an import in a
   `ui` or `features` library.
-- `Buffer`, `File` or a driver type in a port declared in `contracts`.
+- `Buffer`, `File` or a driver type in a port under `libs/*/ports/src/**` or
+  `libs/shared/contracts/src/**`. _(Amended 2026-12-18.)_
+- An `infrastructure-<platform>` adapter importing its port from
+  `<prefix>/<context>-contracts`. _(Amended 2026-12-18.)_
 
 ## Related
 
 - [TD-0019](./TD-0019-libraries-are-organised-by-bounded-context.md) — the bounded-context layout these libraries sit in
 - [TD-0021](./TD-0021-platform-boundaries-are-tag-rules.md) — how the `platform:*` tags and `node:*` imports are enforced
-- [TD-0004](./TD-0004-inward-dependencies-inside-core.md) — narrowed: a port implemented by a platform adapter is declared in `contracts`, and that adapter lives outside `core`
+- [TD-0004](./TD-0004-inward-dependencies-inside-core.md) — narrowed: a port implemented by a platform adapter is declared in the context's `ports` (TD-0024), and that adapter lives outside `core`
 - [TD-0005](./TD-0005-shared-kernel-stays-business-agnostic.md) — narrowed: the platform variants of `shared/infrastructure` and `shared/ui`
 - [TD-0006](./TD-0006-boundaries-enforced-by-tags.md) — the tag vocabulary the platform tag joins without changing the type tags
 - [TD-0007](./TD-0007-generators-own-scaffolding.md) — why the generators, not hand-made libraries, write the platform layers
 - [TD-0012](./TD-0012-what-a-repository-is.md) — why a port carries no platform type, and where the snapshot mapping stays
 - [TD-0017](./TD-0017-inversify-is-the-container.md) — the module the platform library exports and the composition root that loads it
 - [TD-0018](./TD-0018-only-the-composition-root-depends-on-core-and-infrastructure.md) — the constraints that keep `core` and `features` away from `type:infrastructure`
+- [TD-0024](./TD-0024-a-contexts-ports-live-in-its-ports-library.md) — the `ports` library where a platform port and a context's config port are declared
+- [TD-0025](./TD-0025-a-port-and-its-adapter-have-one-placement-table.md) — the placement table: rows 2, 4, 5 and 6 are the ports and config ports of the libraries this record names

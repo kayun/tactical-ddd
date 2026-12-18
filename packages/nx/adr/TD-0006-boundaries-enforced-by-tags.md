@@ -1,6 +1,6 @@
 # TD-0006 — Boundaries are enforced at lint time, by two complementary rules
 
-- **Status:** accepted; amended 2026-12-17 (the application carries `type:app`; `features` and `core` no longer depend on `core` or `infrastructure`, see TD-0018; Node built-ins in web and native projects are a path rule, platform boundaries are tags, see TD-0021)
+- **Status:** accepted; amended 2026-12-17 (the application carries `type:app`; `features` and `core` no longer depend on `core` or `infrastructure`, see TD-0018; Node built-ins in web and native projects are a path rule, platform boundaries are tags, see TD-0021), 2026-12-18 (`type:ports` joins the type vocabulary and its constraints, see TD-0024; the `node:*` block also covers `core`, `contracts` and `ports` libraries, see TD-0021)
 - **Date:** 2026-08-09
 - **Scope:** `project.json` tags and the root ESLint config (between libraries); each `core` library's own ESLint config (inside a library)
 
@@ -21,7 +21,8 @@ carries tags:
 
 - `scope:shared` or `scope:domain`
 - `domain:<name>` for domain libraries
-- `type:contracts | core | utils | infrastructure | ui | features`
+- `type:contracts | ports | core | utils | infrastructure | ui | features`
+  _(Amended 2026-12-18.)_
 
 The root ESLint config maps those tags to `@nx/enforce-module-boundaries`
 constraints, and the generators add the per-domain rule when a domain is created,
@@ -46,6 +47,16 @@ constraints, and the one path rule this record otherwise leaves to layers
 inside a project: a `no-restricted-imports` block for `node:*` in every
 `platform:web` and `platform:native` project, because the boundary rule never
 sees a Node built-in.
+
+**Amended 2026-12-18.** [TD-0024](./TD-0024-a-contexts-ports-live-in-its-ports-library.md) adds `type:ports`, the tag of a context's
+`ports` library. Its own constraint lists `type:contracts` and `type:ports`;
+the `type:core`, `type:infrastructure`, `type:testing` and `type:app`
+constraints gain `type:ports`; the `type:features`, `type:ui`, `type:utils`
+and `type:contracts` constraints do not, and the per-domain constraint still
+lets only `type:contracts` out of a context. The `node:*` block of TD-0021 is
+no longer in `platform:web` and `platform:native` projects only: it is also
+written into every `type:core`, `type:contracts` and `type:ports` library,
+which carry no platform tag and are loaded on every platform.
 
 ## Rejected alternatives
 
@@ -84,3 +95,4 @@ sees a Node built-in.
 ## Related
 
 - [TD-0007](./TD-0007-generators-own-scaffolding.md) — why hand-made libraries break this
+- [TD-0024](./TD-0024-a-contexts-ports-live-in-its-ports-library.md) — the `ports` library whose `type:ports` tag joins the vocabulary, and the constraint lists that name it

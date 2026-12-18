@@ -1,16 +1,16 @@
 # TD-0021 — Platform boundaries are tag rules: a project of one platform never depends on another platform's library
 
-- **Status:** accepted
+- **Status:** accepted; amended 2026-12-18 (the `node:*` block is also written into every `type:core`, `type:contracts` and `type:ports` library; `ports` libraries carry no platform tag, see TD-0024)
 - **Date:** 2026-12-17
-- **Scope:** the `platform:<node|web|native>` tag on applications and libraries, the three `notDependOnLibsWithTags` constraints the `init` generator and every generator that writes a `platform:*` project add to the root ESLint config, the `node:*` block in the own ESLint config of every `platform:web` and `platform:native` project, and the migration that brings workspaces initialised before this record to the same state; narrows [TD-0006](./TD-0006-boundaries-enforced-by-tags.md) for Node built-ins only
+- **Scope:** the `platform:<node|web|native>` tag on applications and libraries, the three `notDependOnLibsWithTags` constraints the `init` generator and every generator that writes a `platform:*` project add to the root ESLint config, the `node:*` block in the own ESLint config of every `platform:web` and `platform:native` project and of every `type:core`, `type:contracts` and `type:ports` library, and the migration that brings workspaces initialised before this record to the same state; narrows [TD-0006](./TD-0006-boundaries-enforced-by-tags.md) for Node built-ins only
 
 ## Context
 
 [TD-0020](./TD-0020-platform-specific-layers-are-separate-libraries.md) splits a layer that needs a platform SDK into platform libraries,
 `<layer>-<platform>`, tagged `type:<layer>` and `platform:<node|web|native>`.
-The libraries that run everywhere — every `contracts`, every `core`,
-`shared/contracts`, `shared/utils`, `shared/infrastructure` — carry no platform
-tag. Naming the platform is not enough: a browser or React Native bundle that
+The libraries that run everywhere — every `contracts`, every `ports`, every
+`core`, `shared/contracts`, `shared/utils`, `shared/infrastructure` — carry no
+platform tag _(amended 2026-12-18)_. Naming the platform is not enough: a browser or React Native bundle that
 imports a `-node` library, or a `node:fs` reached through one, compiles in the
 editor and breaks in Metro or Vite, or ships code that cannot run.
 
@@ -111,6 +111,21 @@ narrows TD-0006 for built-ins only — the one boundary the project graph cannot
 see. Every boundary between projects stays a tag rule, and no library-name
 pattern is written.
 
+**The same block is in every `type:core`, `type:contracts` and `type:ports`
+library.** _(Amended 2026-12-18.)_
+These libraries have no platform by definition (TD-0020, [TD-0024](./TD-0024-a-contexts-ports-live-in-its-ports-library.md)), and every
+application that uses their context loads them, whatever its platform: a
+built-in imported there reaches the browser or React Native bundle of the
+first such application. The block forbids nothing these libraries may
+hold. `contracts` and `ports` hold types and tokens only ([TD-0001](./TD-0001-contracts-contain-types-only.md)), and an
+adapter in `core` that needs a built-in is a platform adapter, which TD-0020
+puts in `infrastructure-node` — so the objection that keeps the block out of
+`shared/infrastructure` (a workspace's Node adapters live there, see Rejected
+alternatives) does not apply to them. The generator that creates the library
+writes the block into its own ESLint config: `domain` for a context's
+`contracts`, `ports` and `core`, `shared-kernel` for `shared/contracts`. It is
+the block above, unchanged — the same `files`, `ignores`, pattern and message.
+
 **`bannedExternalImports` per platform is the workspace's to add, not the
 generators'.** A workspace may extend a platform entry with, for example,
 `bannedExternalImports: ['react-native', 'react-native-*']` on `platform:web`.
@@ -136,7 +151,9 @@ such an extension survives every later generator run.
 - adds `platform:<p>` to every application with a `src/composition-root.ts`
   that the `composition-root` classification above can classify;
 - writes the `node:*` block into every `platform:web` and `platform:native`
-  project that has its own ESLint config and no such block yet;
+  project, and into every `type:core`, `type:contracts` and `type:ports`
+  library, that has its own ESLint config and no such block yet
+  _(amended 2026-12-18)_;
 - never removes or replaces a tag, and leaves a project that already has a
   `platform:*` tag as it is;
 - logs the record id, every project it tagged, every project it could not
@@ -171,9 +188,12 @@ A second run changes nothing. A workspace with no root ESLint config, or no
 - **The `node:*` block in every project without `platform:node`.** A workspace
   whose applications are all Node keeps Node adapters in
   `shared/infrastructure` today; the block would turn each of those imports red
-  on upgrade, for libraries no browser or React Native bundle loads. An
-  agnostic library that a web or native project reaches is review's to keep
-  free of built-ins.
+  on upgrade, for libraries no browser or React Native bundle loads. The
+  rejection now covers only the platform-agnostic libraries that can hold such
+  code — `shared/infrastructure`, `shared/utils`, a context's `utils`: one of
+  them that a web or native project reaches is review's to keep free of
+  built-ins. `type:core`, `type:contracts` and `type:ports` libraries carry
+  the block, for the reason the Decision gives. _(Amended 2026-12-18.)_
 
 ## Consequences for code
 
@@ -186,20 +206,27 @@ A second run changes nothing. A workspace with no root ESLint config, or no
   missing, never through the replace-by-source-tag merge.
 - The platform tag values are the ones TD-0020 adds to
   `packages/nx/src/types.ts`; this record adds no tag value.
-- `contracts`, `core`, `shared/contracts`, `shared/utils` and
+- `contracts`, `ports`, `core`, `shared/contracts`, `shared/utils` and
   `shared/infrastructure` are generated without a `platform:*` tag.
+  _(Amended 2026-12-18.)_
 - The `composition-root` generator adds `platform:<p>` idempotently next to
   `type:app`, in `project.json` or `package.json` `nx.tags`, and logs a
   warning when it cannot classify the application. Its spec covers a React
   Native, a browser, a Node and an unclassifiable application, an application
   that already has a platform tag, and a second run.
-- Every `platform:web` and `platform:native` project with an ESLint config has
-  the `node:*` block in its own config. A project that sets its own
+- Every `platform:web` and `platform:native` project, and every `type:core`,
+  `type:contracts` and `type:ports` library, with an ESLint config has the
+  `node:*` block in its own config. A project that sets its own
   `no-restricted-imports` over the same files repeats the `node:*` pattern
-  there: in flat config the later block replaces the rule's options.
-- A Node built-in needed by browser or React Native code is a sign the code
-  belongs in a `-node` library behind a port in `contracts`; it is moved, not
-  allowed.
+  there: in flat config the later block replaces the rule's options. A `core`
+  library is such a project — its layering blocks for `src/lib/domain/**` and
+  `src/lib/application/**` (TD-0004) carry the `node:*` pattern beside their
+  own, and neither set of patterns replaces the other.
+  _(Amended 2026-12-18.)_
+- A Node built-in needed by browser or React Native code, or by a `core`,
+  `contracts` or `ports` library, is a sign the code belongs in a `-node`
+  library behind a port in its context's `ports` or in `shared/contracts`; it
+  is moved, not allowed. _(Amended 2026-12-18.)_
 - The migration lives in `packages/nx/src/migrations/`, is registered in
   `packages/nx/migrations.json`, and has a spec on
   `createTreeWithEmptyWorkspace()` covering an old config, a workspace entry
@@ -212,14 +239,15 @@ platform boundaries are tags, see TD-0021)` when this record is accepted.
 
 ## Signals you are violating it
 
-- `platform:` in the tags of a `contracts` or `core` library or of
+- `platform:` in the tags of a `contracts`, `ports` or `core` library or of
   `libs/shared/{contracts,utils,infrastructure}`, or two `platform:*` tags on
-  one project.
+  one project. _(Amended 2026-12-18.)_
 - A library under `libs/**/*-node`, `*-web` or `*-native` whose tags have no
   `platform:*`, or a different one.
-- `from 'node:` in a file of a `platform:web` or `platform:native` project, or
-  that project's `eslint.config.*` without the `node:*` group, or an
-  `eslint-disable` of `no-restricted-imports` there.
+- `from 'node:` in a file of a `platform:web` or `platform:native` project or
+  of a `type:core`, `type:contracts` or `type:ports` library, or that
+  project's `eslint.config.*` without the `node:*` group, or an
+  `eslint-disable` of `no-restricted-imports` there. _(Amended 2026-12-18.)_
 - `bannedExternalImports` containing `node:*`, `fs` or another built-in in a
   `depConstraints` entry — a rule that never fires.
 - A `no-restricted-imports` group naming a library pattern (`*-node`,
@@ -237,4 +265,6 @@ platform boundaries are tags, see TD-0021)` when this record is accepted.
 - [TD-0018](./TD-0018-only-the-composition-root-depends-on-core-and-infrastructure.md) — the `type:app` tag the platform tag sits beside, and the shape of the migration
 - [TD-0020](./TD-0020-platform-specific-layers-are-separate-libraries.md) — the `<layer>-<platform>` libraries and the `platform:*` tag values this record constrains
 - [TD-0007](./TD-0007-generators-own-scaffolding.md) — the generators and the migration that write the tags, constraints and the `node:*` block
-- [TD-0003](./TD-0003-cross-domain-through-contracts.md) — the port in `contracts` a web or native project uses instead of a Node adapter
+- [TD-0003](./TD-0003-cross-domain-through-contracts.md) — the facade in `contracts` a web or native project uses instead of a Node adapter
+- [TD-0024](./TD-0024-a-contexts-ports-live-in-its-ports-library.md) — the `ports` library: no `platform:*` tag, and one of the three library types that carry the `node:*` block
+- [TD-0001](./TD-0001-contracts-contain-types-only.md) — why the block costs a `contracts` or `ports` library nothing: they hold types and tokens only
