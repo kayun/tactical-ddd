@@ -33,7 +33,10 @@ import {
   platformOptionFromLibrary,
 } from '../../types';
 import { platformFromPreset } from '../../utils/classify-app-platform';
-import { PLATFORM_DEP_CONSTRAINTS } from '../init/module-boundaries';
+import {
+  applyPortsDepConstraints,
+  PLATFORM_DEP_CONSTRAINTS,
+} from '../init/module-boundaries';
 import { resolveLibraryModuleFormat } from '../../utils/resolve-module-format';
 import {
   reactNativeRuntimeDependencies,
@@ -131,10 +134,37 @@ export async function domainGenerator(
     'infrastructure',
     infrastructurePlatform,
   );
+  const infrastructureName = layerName(
+    options,
+    'infrastructure',
+    infrastructurePlatform,
+  );
+  // TD-0024: one `ports` library per context, platform-neutral, so neither its
+  // root nor its name ever takes a platform suffix.
+  const portsRoot = `${options.directory}/ports`;
+  const portsPackage = layerName(options, 'ports');
   const domainTag = `domain:${options.name}`;
   const domainNames = names(options.name);
   const facadeDomainInterfaceVariants = names(`${options.name}Facade`);
   const contractsPackage = layerName(options, 'contracts');
+
+  // Decided once, before anything is written: a run that writes
+  // `infrastructure-<platform>` brings the context's `ports` library with it
+  // (ADR-0007), and the TD-0020 "Skipped" warning is logged a single time. The
+  // check reads the infrastructure root and the projects' tags, which no
+  // earlier step of this run changes.
+  const writesInfrastructure = Boolean(
+    platform &&
+    infrastructurePlatform &&
+    shouldCreatePlatformLayer(
+      tree,
+      options,
+      'infrastructure',
+      { root: infrastructureRoot, name: infrastructureName },
+      platform,
+    ),
+  );
+  let createdPorts = false;
 
   // Install callbacks from the delegated library generators — returned to Nx so
   // the packages backing the inferred plugins (`@nx/eslint`, `@nx/jest`) the
@@ -186,6 +216,47 @@ export async function domainGenerator(
     // resolution an integrated workspace inherits cannot find the container's
     // `exports`-only manifest (TS2307).
     applyExportsAwareResolution(tree, contractsRoot);
+  }
+
+  // The context's ports library (TD-0024), built like `contracts`: asked for
+  // by name, or brought along by the `infrastructure-<platform>` library this
+  // run writes, which has no other place to take its ports from (ADR-0007).
+  if (
+    !libraryExists(tree, portsRoot) &&
+    (options.layers.includes('ports') || writesInfrastructure)
+  ) {
+    tasks.push(
+      await jsLibraryGenerator(tree, {
+        name: portsPackage,
+        directory: portsRoot,
+        addPlugin: true,
+        // No class, no function, so nothing to test (TD-0024).
+        unitTestRunner: 'none',
+        bundler: options.bundler,
+        linter: options.linter,
+        // Never a `platform:*` tag, whatever `--platform` says: both sides of
+        // a port, on every platform, import this one library.
+        tags: `${LibraryScope.Domain},${domainTag},${LibraryType.Ports}`,
+      }),
+    );
+
+    // No template port: a port no adapter implements is not one. The barrel
+    // stays empty until the first `<x>.port.ts` is written by hand.
+    tree.delete(`${portsRoot}/src/lib/${options.name}-ports.ts`);
+    tree.write(`${portsRoot}/src/index.ts`, '');
+
+    // Nothing is declared in its `package.json`: an empty barrel imports
+    // nothing, and `@nx/dependency-checks` reports a declared package no
+    // source file imports (ADR-0007). The first port casts its token to
+    // `ServiceIdentifier` (TD-0017) and gets `inversify` declared by
+    // `nx lint --fix`. That type-only import still has to resolve, as for
+    // contracts.
+    applyExportsAwareResolution(tree, portsRoot);
+    // TD-0021: `ports` is imported on every platform, so it never reaches for
+    // a Node.js built-in.
+    applyNodeBlockOrWarn(tree, options, portsRoot);
+
+    createdPorts = true;
   }
 
   if (!libraryExists(tree, coreRoot) && options.layers.includes('core')) {
@@ -247,7 +318,10 @@ export async function domainGenerator(
     // linked, not published, so it is declared through the workspace protocol.
     // The facade implementation types its methods with `Command`, so the core
     // library declares the kernel too; the module and the `@injectable()`
-    // facade import the container.
+    // facade import the container. The context's ports library is not
+    // declared: no generated file of core imports it, so the first use case
+    // that injects a port gets the declaration from `nx lint --fix` (TD-0024,
+    // ADR-0007).
     declareDependencies(tree, coreRoot, {
       [contractsPackage]: workspacePackageRange(tree),
       [CORE_PACKAGE]: coreVersion(tree),
@@ -322,23 +396,9 @@ export async function domainGenerator(
     }
   }
 
-  const infrastructureName = layerName(
-    options,
-    'infrastructure',
-    infrastructurePlatform,
-  );
-
-  if (
-    platform &&
-    infrastructurePlatform &&
-    shouldCreatePlatformLayer(
-      tree,
-      options,
-      'infrastructure',
-      { root: infrastructureRoot, name: infrastructureName },
-      platform,
-    )
-  ) {
+  // `writesInfrastructure` already holds both; named again so the compiler
+  // narrows them inside the step.
+  if (writesInfrastructure && platform && infrastructurePlatform) {
     tasks.push(
       await jsLibraryGenerator(tree, {
         name: infrastructureName,
@@ -367,8 +427,8 @@ export async function domainGenerator(
 
     // One `ContainerModule` and a barrel that exports it (TD-0020, TD-0023).
     // The module binds nothing yet and imports neither `core` (TD-0018) nor the
-    // contracts: the adapters that will implement the contracts' ports bring
-    // those imports with them.
+    // ports library: the adapters that will implement its ports bring that
+    // import with them (TD-0024).
     generateFiles(
       tree,
       resolve(__dirname, 'files/infrastructure'),
@@ -378,15 +438,18 @@ export async function domainGenerator(
         propertyName: domainNames.propertyName,
         platform: infrastructurePlatform,
         platformClassName: names(infrastructurePlatform).className,
-        contractsPackage,
+        portsPackage,
         corePackage: layerName(options, 'core'),
         esm: type === ModuleFormat.EsModule,
       },
       { overwriteStrategy: OverwriteStrategy.Overwrite },
     );
 
-    // The module imports the container and nothing else, so that is the one
-    // dependency `@nx/dependency-checks` expects declared (TD-0017).
+    // The module imports the container (TD-0017) and nothing else, so the
+    // container is all the library declares. The ports library — the sibling
+    // every adapter here implements a port of, created by this run when the
+    // context had none — is declared by `nx lint --fix` with the first
+    // adapter that imports it (TD-0024, ADR-0007), as `contracts` is.
     declareDependencies(tree, infrastructureRoot, {
       [INVERSIFY_PACKAGE]: inversifyVersion(tree),
     });
@@ -407,7 +470,7 @@ export async function domainGenerator(
     // created counts.
     if (!libraryExists(tree, contractsRoot)) {
       warning(
-        `No contracts library at ${contractsRoot}: the ports ${infrastructureName} implements are declared there as contracts/src/lib/interfaces/<x>.interface.ts (TD-0020, TD-0023). Run domain with --layers=contracts.`,
+        `No contracts library at ${contractsRoot}: the ports ${infrastructureName} implements are declared in ${portsPackage} as ports/src/lib/<x>.port.ts and carry only types from the contracts (TD-0024, TD-0025). Run domain with --layers=contracts.`,
       );
     }
   }
@@ -439,14 +502,19 @@ export async function domainGenerator(
     }
   }
 
-  // The token cast, the `@injectable()` facade, the core, features and
-  // infrastructure modules are all written against the container (TD-0017). Same
-  // terms as the kernel: added only when the workspace manages no version yet,
+  // The token cast (contracts, and the first port a `ports` library will
+  // hold), the `@injectable()` facade, the core, features and infrastructure
+  // modules are all written against the container (TD-0017); `infrastructure`
+  // covers the ports library it brings along. The workspace gets the package
+  // even for a ports-only run, whose library declares nothing yet, so that
+  // first port's import resolves. Same terms as the kernel: added only when
+  // the workspace manages no version yet,
   // so a pinned range is never bumped (a range below the supported major is
   // reported, not rewritten).
   if (
     options.layers.includes('contracts') ||
     options.layers.includes('core') ||
+    options.layers.includes('ports') ||
     options.layers.includes('infrastructure') ||
     (options.layers.includes('features') && featuresTemplateGroup(options))
   ) {
@@ -504,7 +572,7 @@ export async function domainGenerator(
   // abstraction, never its implementation (`core`/`ui`/`features`/
   // `infrastructure`), which stays hidden behind DI wired up in the composition
   // root. No-op (with a warning) when there is no ESLint config.
-  applyDepConstraints(tree, [
+  const boundariesApplied = applyDepConstraints(tree, [
     {
       sourceTag: domainTag,
       onlyDependOnLibsWithTags: [
@@ -521,6 +589,17 @@ export async function domainGenerator(
   // an entry (e.g. `bannedExternalImports`) survives.
   if (wrotePlatformProject) {
     addMissingDepConstraints(tree, PLATFORM_DEP_CONSTRAINTS);
+  }
+
+  // TD-0024: a run that created the ports library makes sure the root config
+  // lets `type:core`, `type:infrastructure`, `type:testing` and `type:app`
+  // reach `type:ports`, through the append-only edit the 0.6.0 migration uses
+  // (ADR-0007) — a workspace initialised before `type:ports` existed lints
+  // green, and its own extensions of those entries survive. After the merge
+  // above, which creates the rule when it is missing; skipped when that merge
+  // found no ESLint config, which it has already reported.
+  if (createdPorts && boundariesApplied) {
+    applyPortsDepConstraints(tree);
   }
 
   await formatFiles(tree);
@@ -666,17 +745,28 @@ function applyPlatformLintRules(
     return false;
   }
 
-  if (
-    (platform === LibraryPlatform.Web || platform === LibraryPlatform.Native) &&
-    !applyNodeBuiltinsBlock(tree, root) &&
-    options.linter === 'eslint'
-  ) {
+  if (platform === LibraryPlatform.Web || platform === LibraryPlatform.Native) {
+    applyNodeBlockOrWarn(tree, options, root);
+  }
+
+  return true;
+}
+
+/**
+ * Writes the TD-0021 `node:*` block into the ESLint config of the library at
+ * `root`. A library that was meant to be linted (`--linter=eslint`) but has no
+ * config gets a warning instead, so the missing block is not silent.
+ */
+function applyNodeBlockOrWarn(
+  tree: Tree,
+  options: NormalizedDomainOptions,
+  root: string,
+): void {
+  if (!applyNodeBuiltinsBlock(tree, root) && options.linter === 'eslint') {
     warning(
       `No ESLint config found in ${root}: the TD-0021 block rejecting node:* imports was not added. Add it by hand.`,
     );
   }
-
-  return true;
 }
 
 /** The ESLint plugin set `@nx/react` declares for a React library. */

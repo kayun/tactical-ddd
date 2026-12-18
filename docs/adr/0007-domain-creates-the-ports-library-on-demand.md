@@ -59,16 +59,22 @@ or a second platform adds nothing. The `contracts`-missing warning of the
 `${LibraryScope.Domain},${domainTag},${LibraryType.Ports}` — no platform
 tag, whatever `--platform` says. The generated `src/lib/<name>-ports.ts` is
 deleted and `src/index.ts` is written empty: no template port, because a port
-no adapter implements is not one. `declareDependencies` adds `inversify` at
-`inversifyVersion(tree)` and nothing else (the `ServiceIdentifier` type
-import, TD-0017); `applyExportsAwareResolution` runs on it as on `contracts`;
+no adapter implements is not one. `declareDependencies` is not called for
+it: an empty barrel imports nothing, and `@nx/dependency-checks` (which
+`@nx/js` adds to every bundled library) reports a declared package no source
+file imports. The first port's `ServiceIdentifier` type import (TD-0017) is
+declared by `nx lint --fix`. `applyExportsAwareResolution` runs on it as on
+`contracts`, so that import resolves when it is written;
 the TD-0021 `node:*` block is written into its own ESLint config.
 
-**The libraries that consume it declare it.** When `domain` writes
-`infrastructure-<platform>` or `core` and the context has a `ports` library,
-it declares `<prefix>/<context>-ports` in that library's `package.json`
-through `workspacePackageRange`, and the `infrastructure` template's comment
-names `ports` as where its ports come from.
+**A generated library declares a package only when a file the generator
+writes into it imports that package.** The `core` and
+`infrastructure-<platform>` templates import nothing from `ports`, so
+`domain` does not declare `<prefix>/<context>-ports` in them: the first
+adapter or use case that imports a port gets the declaration from
+`nx lint --fix`, as an infrastructure library never pre-declared
+`contracts`. The `infrastructure` template's comment names `ports` as where
+its ports come from.
 
 **Constraints come from one table.** `LibraryType.Ports = 'type:ports'`;
 `DEP_CONSTRAINTS` gains
@@ -97,6 +103,12 @@ description mentions the `type:ports` step.
 
 ## Rejected alternatives
 
+- **Declaring `inversify` in `ports` and the `-ports` sibling in `core` and
+  `infrastructure` up front, with `ignoredDependencies` for them.** The
+  declarations are obsolete until a port exists, so the rule needs an
+  exception to pass, and `ignoredDependencies` switches off the missing and
+  version-mismatch checks for that package in that library for good, not only
+  the obsolete one.
 - **A boolean `--ports` option.** A second option for what `layers` already
   selects, with combinations (`--layers=ports --no-ports`) that need their
   own errors; every other library of a context is a `layers` value.
@@ -131,13 +143,14 @@ description mentions the `type:ports` step.
   in no other list.
 - `domain.ts` creates `<directory>/ports` when `layers` includes `ports` or
   `infrastructure` and `libraryExists` is false, through `jsLibraryGenerator`,
-  with an empty barrel, `inversify` as its only declared dependency, the
-  exports-aware resolution and the `node:*` block; it never passes a
+  with an empty barrel, no declared dependency, the exports-aware
+  resolution and the `node:*` block; it never passes a
   `platform:*` tag or a suffix for it.
 - `domain.spec.ts` (on `createTreeWithEmptyWorkspace()`): `--layers=ports`
   writes the library and its tags; `--layers=infrastructure` adds it when
-  absent; a second run changes no file of it; its `package.json` declares
-  `inversify` only; the infrastructure library declares the `-ports` package.
+  absent; a second run changes no file of it; its `package.json` declares no
+  `inversify`, kernel or sibling package; no generated library declares the
+  `-ports` package.
 - `packages/nx/src/migrations/update-0-6-0/boundaries-by-tags.ts` adds the
   `type:ports` entry and appends `type:ports` through `updateDepConstraints`,
   and calls no `tree.rename`, `tree.delete` or `tree.write` under `libs/`;
@@ -152,7 +165,9 @@ description mentions the `type:ports` step.
 - `LibraryType.Ports` passed together with a `platform:` tag, or a
   `ports-${` / `-ports-<platform>` directory in `domain.ts` or its spec.
 - `generateFiles(` with a `files/ports` template that writes a `*.port.ts`,
-  or `CORE_PACKAGE` passed to `declareDependencies` for the ports root.
+  or `declareDependencies(` called for the ports root, or a `-ports` package
+  passed to it for `core` or `infrastructure` — a declaration no generated
+  file imports, which `@nx/dependency-checks` reports.
 - `applyDepConstraints(` (the replacing merge) used for the `type:ports`
   entries in the migration, or `type:ports` appended to a `type:features`,
   `type:ui`, `type:utils`, `type:contracts` or `domain:` list.

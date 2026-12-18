@@ -5,7 +5,10 @@ export interface DomainGeneratorSchema {
   name: string;
   /**
    * Layers to generate: `contracts`, `core`, `ui`, `features`,
-   * `infrastructure`. `infrastructure` needs an effective platform (TD-0020).
+   * `infrastructure`, `ports`. `infrastructure` needs an effective platform
+   * (TD-0020). `ports` holds the types and tokens of the ports adapters outside
+   * `core` implement (TD-0024); a run that writes `infrastructure` creates it
+   * when the context has none (ADR-0007).
    */
   layers: string[];
   prefix: string;

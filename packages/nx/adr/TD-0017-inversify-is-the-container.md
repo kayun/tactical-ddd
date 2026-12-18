@@ -242,7 +242,8 @@ parameter carries `@inject`. Nothing imports `reflect-metadata`.
   (`ContainerModuleLoadOptions`, synchronous `load`).
 - A sibling library is declared through the workspace protocol, never at its
   manifest version: `core` and `features` declare their domain's `contracts`,
-  `core` and `infrastructure-<platform>` declare their context's `ports`,
+  `core` and `infrastructure-<platform>` declare their context's `ports`
+  from the first file that imports it (TD-0024),
   and in a package-manager workspace the `composition-root` generator declares
   `inversify` and every `core` and `features` library it loads in the
   application's `package.json`, as `workspace:*` (`*` under npm, which has no

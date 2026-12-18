@@ -3,18 +3,25 @@ import {
   Tree,
   addProjectConfiguration,
   readJson,
+  readJsonFile,
   readProjectConfiguration,
   updateJson,
   writeJson,
 } from '@nx/devkit';
+import { join } from 'path';
 
 import { lintConfigHasOverride } from '@nx/eslint/internal';
+import { libraryGenerator as jsLibraryGenerator } from '@nx/js';
 import { ensureTypescript } from '@nx/js/internal';
 
 import { domainGenerator } from './domain';
 import { DomainGeneratorSchema } from './schema';
 import { LibraryPlatform, LibraryScope, LibraryType } from '../../types';
-import { PLATFORM_DEP_CONSTRAINTS } from '../init/module-boundaries';
+import {
+  DEP_CONSTRAINTS,
+  PLATFORM_DEP_CONSTRAINTS,
+  PORTS_DEP_CONSTRAINT,
+} from '../init/module-boundaries';
 import type { DepConstraint } from '../../utils/eslint-module-boundaries';
 import { filesWithoutRole } from '../../utils/file-roles.testing';
 
@@ -122,6 +129,19 @@ const mockReactPlugin: Record<string, unknown> = {
 };
 jest.mock('@nx/react', () => mockReactPlugin);
 
+// `@nx/js` is the one library generator these specs run for real. It sits
+// behind a passthrough so a single call can be replaced — the only way to get
+// a library that was asked to be linted and has no ESLint config. The factory
+// names no outer binding: `domain.ts` imports `@nx/js` eagerly, before any
+// `const` of this file is initialised.
+jest.mock('@nx/js', () => {
+  const actual = jest.requireActual<typeof import('@nx/js')>('@nx/js');
+  return {
+    ...actual,
+    libraryGenerator: jest.fn(actual.libraryGenerator),
+  };
+});
+
 const ESLINT_CONFIG = 'eslint.config.mjs';
 
 const ROOT_ESLINT_WITH_RULE = `import nx from '@nx/eslint-plugin';
@@ -161,6 +181,26 @@ describe('domain generator', () => {
     (readProjectConfiguration(tree, project).tags ?? []).filter((tag) =>
       tag.startsWith('platform:'),
     );
+
+  const sortedTags = (project: string): string[] =>
+    [...(readProjectConfiguration(tree, project).tags ?? [])].sort();
+
+  /** Every file under `root`, by path, with its content. */
+  const filesUnder = (root: string): Record<string, string> => {
+    const files: Record<string, string> = {};
+    const walk = (dir: string): void => {
+      for (const child of tree.children(dir)) {
+        const path = `${dir}/${child}`;
+        if (tree.isFile(path)) {
+          files[path] = tree.read(path, 'utf-8') ?? '';
+        } else {
+          walk(path);
+        }
+      }
+    };
+    walk(root);
+    return files;
+  };
 
   const rootDepConstraints = (): DepConstraint[] => {
     const found: DepConstraint[] = [];
@@ -957,6 +997,7 @@ describe('domain generator', () => {
     // suffix, or is `index.ts`, a `use-*.ts` hook/composable or `.gitkeep`.
     it.each<[string, Partial<DomainGeneratorSchema>]>([
       ['none', { layers: ['contracts', 'core'] }],
+      ['none + ports', { layers: ['ports'] }],
       [
         'none + node infrastructure',
         { platform: 'node', layers: ['contracts', 'core', 'infrastructure'] },
@@ -1802,7 +1843,10 @@ describe('domain generator', () => {
         layers: ['infrastructure'],
       });
 
-      expect(tree.children('libs/orders')).toEqual(['infrastructure-node']);
+      expect(tree.children('libs/orders').sort()).toEqual([
+        'infrastructure-node',
+        'ports',
+      ]);
     });
 
     it('still rejects a contradicting --platform when the run also writes features', async () => {
@@ -1823,7 +1867,10 @@ describe('domain generator', () => {
         layers: ['infrastructure'],
       });
 
-      expect(tree.children('libs/orders')).toEqual(['infrastructure-node']);
+      expect(tree.children('libs/orders').sort()).toEqual([
+        'infrastructure-node',
+        'ports',
+      ]);
     });
 
     it('takes the platform of infrastructure from the preset', async () => {
@@ -1833,7 +1880,10 @@ describe('domain generator', () => {
         layers: ['infrastructure'],
       });
 
-      expect(tree.children('libs/orders')).toEqual(['infrastructure-native']);
+      expect(tree.children('libs/orders').sort()).toEqual([
+        'infrastructure-native',
+        'ports',
+      ]);
       expect(platformTags('orders-infrastructure-native')).toEqual([
         LibraryPlatform.Native,
       ]);
@@ -2085,9 +2135,6 @@ describe('domain generator', () => {
   });
 
   describe('suffixed platform libraries (TD-0020)', () => {
-    const sortedTags = (project: string): string[] =>
-      [...(readProjectConfiguration(tree, project).tags ?? [])].sort();
-
     const suffixedTags = (layer: 'ui' | 'features', platform: string) =>
       [
         LibraryScope.Domain,
@@ -2095,23 +2142,6 @@ describe('domain generator', () => {
         layer === 'ui' ? LibraryType.Ui : LibraryType.Features,
         platform,
       ].sort();
-
-    /** Every file under `root`, by path, with its content. */
-    const filesUnder = (root: string): Record<string, string> => {
-      const files: Record<string, string> = {};
-      const walk = (dir: string): void => {
-        for (const child of tree.children(dir)) {
-          const path = `${dir}/${child}`;
-          if (tree.isFile(path)) {
-            files[path] = tree.read(path, 'utf-8') ?? '';
-          } else {
-            walk(path);
-          }
-        }
-      };
-      walk(root);
-      return files;
-    };
 
     const nativeOptions: DomainGeneratorSchema = {
       ...baseOptions,
@@ -2459,7 +2489,7 @@ describe('domain generator', () => {
         layers: ['infrastructure'],
       };
 
-      it('adds only infrastructure-node to an existing context and leaves contracts and core byte-identical', async () => {
+      it('adds infrastructure-node and the ports library it implements to an existing context and leaves contracts and core byte-identical', async () => {
         await domainGenerator(tree, baseOptions);
         const before = ['contracts', 'core'].map((layer) =>
           filesUnder(`libs/orders/${layer}`),
@@ -2467,10 +2497,11 @@ describe('domain generator', () => {
 
         await domainGenerator(tree, nodeOptions);
 
-        expect(tree.children('libs/orders')).toEqual([
+        expect(tree.children('libs/orders').sort()).toEqual([
           'contracts',
           'core',
           'infrastructure-node',
+          'ports',
         ]);
         expect(
           ['contracts', 'core'].map((layer) =>
@@ -2533,9 +2564,17 @@ describe('domain generator', () => {
         expect(module).toContain(
           'export const ordersNodeInfrastructureModule = new ContainerModule(',
         );
-        expect(module).toContain('.interface.ts');
-        // A repository over platform storage stays in core (TD-0020).
+        // Its ports come from the context's ports library (TD-0024, TD-0025),
+        // never from a contracts interface.
+        expect(module).toContain('`orders-ports` declares as');
+        expect(module).toContain('ports/src/lib/<x>.port.ts');
+        expect(module).toContain('bound to the ports `orders-ports` declares');
+        expect(module).not.toContain('.interface.ts');
+        expect(module).not.toContain('orders-contracts');
+        // A repository over platform storage stays in core (TD-0025), and so
+        // does a resolver (TD-0023).
         expect(module).not.toContain('.repository.ts');
+        expect(module).not.toContain('.resolver.ts');
         expect(module).toContain('a repository stays in `core`');
         expect(module.match(/^export /gm)).toHaveLength(1);
       });
@@ -2581,13 +2620,31 @@ describe('domain generator', () => {
         }
       });
 
-      it('declares the container and nothing it does not import', async () => {
+      it('declares the container and nothing its files do not import', async () => {
         await domainGenerator(tree, nodeOptions);
 
-        const dependencies =
+        const dependencies: Record<string, string> =
           readJson(tree, `${infraRoot}/package.json`).dependencies ?? {};
 
-        expect(dependencies).toHaveProperty('inversify');
+        // `tslib` is the entry `@nx/js` writes for any tsc-built library
+        // (`importHelpers`); the generator adds the container alone, which the
+        // module imports.
+        expect(
+          Object.keys(dependencies).filter((name) => name !== 'tslib'),
+        ).toEqual(['inversify']);
+        expect(
+          tree.read(
+            `${infraRoot}/src/lib/orders-infrastructure-node.module.ts`,
+            'utf-8',
+          ),
+        ).toContain("from 'inversify'");
+        // No written file imports the ports library this run created next to
+        // it: `@nx/dependency-checks` would report the declaration as unused.
+        for (const content of Object.values(filesUnder(`${infraRoot}/src`))) {
+          expect(content).not.toMatch(/from ['"][^'"]*orders-ports['"]/);
+        }
+        expect(tree.exists('libs/orders/ports/package.json')).toBe(true);
+        expect(dependencies).not.toHaveProperty('orders-ports');
         expect(dependencies).not.toHaveProperty('orders-contracts');
         expect(dependencies).not.toHaveProperty('@tactical-ddd/core');
         expect(readJson(tree, 'package.json').dependencies.inversify).toBe(
@@ -2645,7 +2702,15 @@ describe('domain generator', () => {
 
         expect(contractsWarnings()).toHaveLength(1);
         expect(contractsWarnings()[0]).toEqual(
-          expect.stringContaining('.interface.ts (TD-0020, TD-0023)'),
+          expect.stringContaining(
+            'are declared in orders-ports as ports/src/lib/<x>.port.ts',
+          ),
+        );
+        expect(contractsWarnings()[0]).toEqual(
+          expect.stringContaining('(TD-0024, TD-0025)'),
+        );
+        expect(contractsWarnings()[0]).not.toEqual(
+          expect.stringContaining('.interface.ts'),
         );
       });
 
@@ -2703,6 +2768,7 @@ describe('domain generator', () => {
         expect(tree.children('libs/orders').sort()).toEqual([
           'features-native',
           'infrastructure-native',
+          'ports',
         ]);
         expect(sortedTags('orders-infrastructure-native')).toEqual(
           infraTags(LibraryPlatform.Native),
@@ -2710,6 +2776,658 @@ describe('domain generator', () => {
         expect(hasNodeBuiltinsBlock('libs/orders/infrastructure-native')).toBe(
           true,
         );
+      });
+    });
+  });
+
+  describe('layers option (ADR-0007)', () => {
+    const { layers } = readJsonFile<{
+      properties: {
+        layers: {
+          description: string;
+          default: string[];
+          items: { enum: string[] };
+          'x-prompt': string;
+        };
+      } & Record<string, unknown>;
+    }>(join(__dirname, 'schema.json')).properties;
+
+    it('lists ports as the last layer and keeps it out of the default', () => {
+      expect(layers.items.enum).toEqual([
+        'contracts',
+        'core',
+        'ui',
+        'features',
+        'infrastructure',
+        'ports',
+      ]);
+      expect(layers.default).toEqual(['contracts', 'core']);
+    });
+
+    it('names ports in the description and the prompt', () => {
+      expect(layers.description).toContain("'ports'");
+      expect(layers.description).toContain('TD-0024');
+      expect(layers['x-prompt']).toContain('ports');
+    });
+
+    it('adds no option of its own for the ports library', () => {
+      const { properties } = readJsonFile<{
+        properties: Record<string, unknown>;
+      }>(join(__dirname, 'schema.json'));
+
+      expect(Object.keys(properties)).not.toContain('ports');
+    });
+  });
+
+  describe('ports library (ADR-0007, TD-0024)', () => {
+    const portsRoot = 'libs/orders/ports';
+
+    const PORTS_TAGS = [
+      LibraryScope.Domain,
+      'domain:orders',
+      LibraryType.Ports,
+    ].sort();
+
+    const portsOptions: DomainGeneratorSchema = {
+      ...baseOptions,
+      layers: ['ports'],
+    };
+
+    const infrastructureOptions: DomainGeneratorSchema = {
+      ...baseOptions,
+      platform: 'node',
+      layers: ['infrastructure'],
+    };
+
+    let warn: jest.SpyInstance;
+
+    beforeEach(() => {
+      warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    });
+
+    afterEach(() => {
+      warn.mockRestore();
+    });
+
+    const warnings = (fragment: string): unknown[] =>
+      warn.mock.calls
+        .map(([message]) => message)
+        .filter(
+          (message) =>
+            typeof message === 'string' && message.includes(fragment),
+        );
+
+    const sourceEntries = (sourceTag: string): DepConstraint[] =>
+      rootDepConstraints().filter((entry) => entry.sourceTag === sourceTag);
+
+    describe('--layers=ports', () => {
+      it('writes libs/<context>/ports with exactly the three TD-0024 tags, and no other layer', async () => {
+        await domainGenerator(tree, portsOptions);
+
+        expect(tree.children('libs/orders')).toEqual(['ports']);
+        expect(readProjectConfiguration(tree, 'orders-ports').root).toBe(
+          portsRoot,
+        );
+        expect(sortedTags('orders-ports')).toEqual(PORTS_TAGS);
+      });
+
+      it('applies the organization prefix to the project and package name', async () => {
+        await domainGenerator(tree, { ...portsOptions, prefix: '@acme' });
+
+        expect(readJson(tree, `${portsRoot}/package.json`).name).toBe(
+          '@acme/orders-ports',
+        );
+        expect(sortedTags('@acme/orders-ports')).toEqual(PORTS_TAGS);
+      });
+
+      it('writes an empty barrel and nothing else under src — no template port, no sample (TD-0023)', async () => {
+        await domainGenerator(tree, portsOptions);
+
+        expect(filesUnder(`${portsRoot}/src`)).toEqual({
+          [`${portsRoot}/src/index.ts`]: '',
+        });
+        expect(tree.exists(`${portsRoot}/src/lib/orders-ports.ts`)).toBe(false);
+      });
+
+      it('has no spec and no test runner config: the library holds no class or function', async () => {
+        await domainGenerator(tree, {
+          ...portsOptions,
+          unitTestRunner: 'jest',
+        });
+
+        const files = Object.keys(filesUnder(portsRoot));
+
+        expect(files.filter((path) => path.endsWith('.spec.ts'))).toEqual([]);
+        expect(
+          files.filter((path) => /\/(jest|vitest|vite)\.config\./.test(path)),
+        ).toEqual([]);
+        expect(tree.exists(`${portsRoot}/tsconfig.spec.json`)).toBe(false);
+      });
+
+      it.each<[string, Partial<DomainGeneratorSchema>]>([
+        ['--platform=web', { platform: 'web', layers: ['ports'] }],
+        [
+          '--platform=node with infrastructure',
+          { platform: 'node', layers: ['ports', 'infrastructure'] },
+        ],
+        ['--preset=react', { preset: 'react', layers: ['ports'] }],
+        [
+          '--preset=react-native with infrastructure',
+          { preset: 'react-native', layers: ['ports', 'infrastructure'] },
+        ],
+      ])(
+        'never tags or suffixes the library with a platform (%s)',
+        async (_, options) => {
+          await domainGenerator(tree, { ...baseOptions, ...options });
+
+          expect(sortedTags('orders-ports')).toEqual(PORTS_TAGS);
+          expect(platformTags('orders-ports')).toEqual([]);
+          expect(
+            tree
+              .children('libs/orders')
+              .filter((child) => child.startsWith('ports')),
+          ).toEqual(['ports']);
+        },
+      );
+    });
+
+    describe('brought along by infrastructure', () => {
+      it('creates the ports library next to infrastructure-<platform> when the context has none', async () => {
+        await domainGenerator(tree, infrastructureOptions);
+
+        expect(tree.children('libs/orders').sort()).toEqual([
+          'infrastructure-node',
+          'ports',
+        ]);
+        expect(sortedTags('orders-ports')).toEqual(PORTS_TAGS);
+        expect(tree.read(`${portsRoot}/src/index.ts`, 'utf-8')).toBe('');
+      });
+
+      it('leaves an existing ports library as it is', async () => {
+        await domainGenerator(tree, portsOptions);
+        tree.write(
+          `${portsRoot}/src/lib/clock.port.ts`,
+          'export interface ClockPort {\n  now(): number;\n}\n',
+        );
+        tree.write(
+          `${portsRoot}/src/index.ts`,
+          "export * from './lib/clock.port';\n",
+        );
+        const before = filesUnder(portsRoot);
+
+        await domainGenerator(tree, infrastructureOptions);
+
+        expect(filesUnder(portsRoot)).toEqual(before);
+        expect(tree.exists('libs/orders/infrastructure-node')).toBe(true);
+      });
+
+      it('writes no ports library when the infrastructure library is skipped (TD-0020)', async () => {
+        addProjectConfiguration(tree, 'orders-adapters', {
+          root: 'libs/orders/adapters',
+          tags: [
+            LibraryScope.Domain,
+            'domain:orders',
+            LibraryType.Infrastructure,
+            LibraryPlatform.Node,
+          ],
+        });
+
+        await domainGenerator(tree, infrastructureOptions);
+
+        expect(tree.exists(portsRoot)).toBe(false);
+        // Decided once per run, so the skip is reported once.
+        expect(warnings('Skipped orders-infrastructure-node')).toHaveLength(1);
+      });
+
+      it('writes no ports library for a run that asks for neither ports nor infrastructure', async () => {
+        await domainGenerator(tree, {
+          ...baseOptions,
+          preset: 'react',
+          layers: ['contracts', 'core', 'ui', 'features'],
+        });
+
+        expect(tree.exists(portsRoot)).toBe(false);
+        expect(sourceEntries(LibraryType.Ports)).toEqual([]);
+      });
+    });
+
+    describe('idempotency', () => {
+      it('changes no file of it on a second identical run', async () => {
+        await domainGenerator(tree, portsOptions);
+        const files = filesUnder(portsRoot);
+        const rootConfig = tree.read(ESLINT_CONFIG, 'utf-8');
+
+        await domainGenerator(tree, portsOptions);
+
+        expect(filesUnder(portsRoot)).toEqual(files);
+        expect(tree.read(ESLINT_CONFIG, 'utf-8')).toBe(rootConfig);
+      });
+
+      it('is shared by a second platform: nothing of it changes and no second one appears', async () => {
+        await domainGenerator(tree, infrastructureOptions);
+        const files = filesUnder(portsRoot);
+        const rootConfig = tree.read(ESLINT_CONFIG, 'utf-8');
+
+        await domainGenerator(tree, infrastructureOptions);
+
+        expect(filesUnder('libs/orders/ports')).toEqual(files);
+        expect(tree.read(ESLINT_CONFIG, 'utf-8')).toBe(rootConfig);
+
+        await domainGenerator(tree, {
+          ...infrastructureOptions,
+          platform: 'web',
+        });
+
+        expect(filesUnder(portsRoot)).toEqual(files);
+        expect(tree.children('libs/orders').sort()).toEqual([
+          'infrastructure-node',
+          'infrastructure-web',
+          'ports',
+        ]);
+        expect(sourceEntries(LibraryType.Ports)).toHaveLength(1);
+        expect(
+          (tree.read(`${portsRoot}/${ESLINT_CONFIG}`, 'utf-8') ?? '').split(
+            'node:*',
+          ),
+        ).toHaveLength(2);
+      });
+    });
+
+    describe('dependencies', () => {
+      it.each<[string, Partial<DomainGeneratorSchema>]>([
+        ['alone', { layers: ['ports'] }],
+        [
+          'next to contracts and core',
+          { layers: ['contracts', 'core', 'ports'] },
+        ],
+        [
+          'brought along by infrastructure-node',
+          { platform: 'node', layers: ['contracts', 'infrastructure'] },
+        ],
+        [
+          'in a prefixed workspace',
+          { prefix: '@acme', layers: ['contracts', 'core', 'ports'] },
+        ],
+      ])(
+        'declares nothing its empty barrel does not import: no container, no kernel, no workspace sibling (%s)',
+        async (_, overrides) => {
+          await domainGenerator(tree, { ...baseOptions, ...overrides });
+
+          const manifest = readJson(tree, `${portsRoot}/package.json`);
+          const dependencies: Record<string, string> =
+            manifest.dependencies ?? {};
+
+          expect(tree.read(`${portsRoot}/src/index.ts`, 'utf-8')).toBe('');
+          // `tslib` is the entry `@nx/js` writes for any tsc-built library
+          // (`importHelpers`), the contracts one included; the generator adds
+          // nothing to it.
+          expect(
+            Object.keys(dependencies).filter((name) => name !== 'tslib'),
+          ).toEqual([]);
+          expect(dependencies).not.toHaveProperty('inversify');
+          expect(dependencies).not.toHaveProperty('@tactical-ddd/core');
+          expect(manifest.peerDependencies ?? {}).toEqual({});
+        },
+      );
+
+      it('leaves the container version the workspace already manages, and declares none in the library', async () => {
+        updateJson(tree, 'package.json', (pkg) => ({
+          ...pkg,
+          dependencies: { ...pkg.dependencies, inversify: '^8.1.0' },
+        }));
+
+        await domainGenerator(tree, portsOptions);
+
+        expect(
+          readJson(tree, `${portsRoot}/package.json`).dependencies ?? {},
+        ).not.toHaveProperty('inversify');
+        expect(readJson(tree, 'package.json').dependencies.inversify).toBe(
+          '^8.1.0',
+        );
+      });
+
+      it('adds the container to the workspace for a ports-only run, and not the kernel', async () => {
+        await domainGenerator(tree, portsOptions);
+
+        const { dependencies } = readJson(tree, 'package.json');
+
+        expect(dependencies.inversify).toBe('^8.0.0');
+        expect(dependencies).not.toHaveProperty('@tactical-ddd/core');
+      });
+
+      it('gives the lib tsconfig a resolution that reads `exports`, and no decorator support', async () => {
+        // The integrated base: classic `node` resolution, which cannot find
+        // the container's `exports`-only manifest.
+        updateJson(tree, 'tsconfig.base.json', (json) => ({
+          ...json,
+          compilerOptions: {
+            ...json.compilerOptions,
+            moduleResolution: 'node',
+            module: 'esnext',
+            target: 'es2015',
+            lib: ['es2020', 'dom'],
+          },
+        }));
+
+        await domainGenerator(tree, {
+          ...baseOptions,
+          layers: ['contracts', 'ports'],
+        });
+
+        const { compilerOptions } = readJson(
+          tree,
+          `${portsRoot}/tsconfig.lib.json`,
+        );
+
+        expect(compilerOptions).toMatchObject({
+          module: 'nodenext',
+          moduleResolution: 'nodenext',
+        });
+        expect(compilerOptions).not.toHaveProperty('experimentalDecorators');
+        // The same resolution the contracts library gets.
+        expect(compilerOptions.moduleResolution).toBe(
+          readJson(tree, 'libs/orders/contracts/tsconfig.lib.json')
+            .compilerOptions.moduleResolution,
+        );
+      });
+    });
+
+    describe('no generated library declares it (TD-0024, ADR-0007)', () => {
+      /** Every name a library's manifest declares, whatever the section. */
+      const declaredPackages = (root: string): string[] => {
+        const manifest = `${root}/package.json`;
+        if (!tree.exists(manifest)) {
+          return [];
+        }
+        const {
+          dependencies = {},
+          peerDependencies = {},
+          devDependencies = {},
+          optionalDependencies = {},
+        } = readJson(tree, manifest);
+
+        return Object.keys({
+          ...dependencies,
+          ...peerDependencies,
+          ...devDependencies,
+          ...optionalDependencies,
+        });
+      };
+
+      it.each<[string, Partial<DomainGeneratorSchema>, string]>([
+        ['without a prefix, under npm', {}, 'package-lock.json'],
+        ['with a prefix, under npm', { prefix: '@acme' }, 'package-lock.json'],
+        ['without a prefix, under pnpm', {}, 'pnpm-lock.yaml'],
+        ['with a prefix, under pnpm', { prefix: '@acme' }, 'pnpm-lock.yaml'],
+      ])(
+        'no generated library declares the ports package (%s)',
+        async (_, overrides, lockFile) => {
+          tree.write(lockFile, lockFile.endsWith('.json') ? '{}' : '');
+
+          await domainGenerator(tree, {
+            ...baseOptions,
+            ...overrides,
+            preset: 'react',
+            layers: [
+              'contracts',
+              'core',
+              'ports',
+              'features',
+              'infrastructure',
+            ],
+          });
+
+          const layers = tree.children('libs/orders').sort();
+
+          expect(layers).toEqual([
+            'contracts',
+            'core',
+            'features',
+            'infrastructure-web',
+            'ports',
+          ]);
+          // No template imports the ports library, so no manifest names it:
+          // the first use case or adapter that does gets the declaration from
+          // `nx lint --fix`.
+          for (const layer of layers) {
+            expect(
+              declaredPackages(`libs/orders/${layer}`).filter((name) =>
+                name.endsWith('orders-ports'),
+              ),
+            ).toEqual([]);
+          }
+        },
+      );
+
+      it('declares no ports package in a core library written after the ports library exists', async () => {
+        await domainGenerator(tree, portsOptions);
+
+        await domainGenerator(tree, { ...baseOptions, layers: ['core'] });
+
+        expect(declaredPackages('libs/orders/core')).toEqual(
+          expect.arrayContaining(['orders-contracts', 'inversify']),
+        );
+        expect(declaredPackages('libs/orders/core')).not.toContain(
+          'orders-ports',
+        );
+      });
+
+      it('declares no ports package in an infrastructure library written after the ports library exists', async () => {
+        await domainGenerator(tree, portsOptions);
+
+        await domainGenerator(tree, infrastructureOptions);
+
+        expect(declaredPackages('libs/orders/infrastructure-node')).toContain(
+          'inversify',
+        );
+        expect(
+          declaredPackages('libs/orders/infrastructure-node'),
+        ).not.toContain('orders-ports');
+      });
+
+      it('leaves a core library that existed before the ports library as it is', async () => {
+        await domainGenerator(tree, baseOptions);
+        const before = filesUnder('libs/orders/core');
+
+        await domainGenerator(tree, infrastructureOptions);
+
+        expect(filesUnder('libs/orders/core')).toEqual(before);
+      });
+
+      it('names the prefixed ports package in the infrastructure module comment', async () => {
+        await domainGenerator(tree, {
+          ...baseOptions,
+          prefix: '@acme',
+          platform: 'node',
+          layers: ['contracts', 'core', 'infrastructure'],
+        });
+
+        expect(
+          tree.read(
+            'libs/orders/infrastructure-node/src/lib/orders-infrastructure-node.module.ts',
+            'utf-8',
+          ),
+        ).toContain('`@acme/orders-ports` declares as');
+      });
+    });
+
+    describe('root constraints (TD-0024)', () => {
+      it('adds the type:ports entry to the root config, once', async () => {
+        await domainGenerator(tree, portsOptions);
+
+        expect(sourceEntries(LibraryType.Ports)).toEqual([
+          PORTS_DEP_CONSTRAINT,
+        ]);
+        expect(PORTS_DEP_CONSTRAINT.onlyDependOnLibsWithTags).toEqual([
+          LibraryType.Contracts,
+          LibraryType.Ports,
+        ]);
+      });
+
+      it('never lists type:ports in the per-domain constraint', async () => {
+        await domainGenerator(tree, infrastructureOptions);
+
+        expect(sourceEntries('domain:orders')).toEqual([
+          {
+            sourceTag: 'domain:orders',
+            onlyDependOnLibsWithTags: [
+              'domain:orders',
+              LibraryScope.Shared,
+              LibraryType.Contracts,
+            ],
+          },
+        ]);
+      });
+
+      it('appends type:ports to the lists of a workspace initialised before it existed, keeping what they hold', async () => {
+        // A pre-0.6 table: no `type:ports` anywhere, and a `type:core` entry
+        // the workspace extended.
+        const seeded: DepConstraint[] = [
+          {
+            sourceTag: LibraryType.Core,
+            onlyDependOnLibsWithTags: [
+              LibraryType.Contracts,
+              LibraryType.Utils,
+              LibraryType.Core,
+              'type:legacy',
+            ],
+            bannedExternalImports: ['axios'],
+          },
+          {
+            sourceTag: LibraryType.Infrastructure,
+            onlyDependOnLibsWithTags: [
+              LibraryType.Contracts,
+              LibraryType.Utils,
+              LibraryType.Infrastructure,
+            ],
+          },
+          {
+            sourceTag: LibraryType.Features,
+            onlyDependOnLibsWithTags: [
+              LibraryType.Contracts,
+              LibraryType.Ui,
+              LibraryType.Features,
+            ],
+          },
+          {
+            sourceTag: LibraryType.Contracts,
+            onlyDependOnLibsWithTags: [LibraryType.Contracts],
+          },
+        ];
+        tree.write(
+          ESLINT_CONFIG,
+          ROOT_ESLINT_WITH_RULE.replace(
+            'depConstraints: []',
+            `depConstraints: ${JSON.stringify(seeded)}`,
+          ),
+        );
+        expect(rootDepConstraints()).toEqual(seeded);
+
+        await domainGenerator(tree, infrastructureOptions);
+
+        expect(sourceEntries(LibraryType.Core)).toEqual([
+          {
+            ...seeded[0],
+            onlyDependOnLibsWithTags: [
+              LibraryType.Contracts,
+              LibraryType.Utils,
+              LibraryType.Core,
+              'type:legacy',
+              LibraryType.Ports,
+            ],
+          },
+        ]);
+        expect(
+          sourceEntries(LibraryType.Infrastructure)[0].onlyDependOnLibsWithTags,
+        ).toEqual([
+          LibraryType.Contracts,
+          LibraryType.Utils,
+          LibraryType.Infrastructure,
+          LibraryType.Ports,
+        ]);
+        expect(sourceEntries(LibraryType.Ports)).toEqual([
+          PORTS_DEP_CONSTRAINT,
+        ]);
+        // Only the two sides of a port and the composition roots gain it.
+        expect(sourceEntries(LibraryType.Features)).toEqual([seeded[2]]);
+        expect(sourceEntries(LibraryType.Contracts)).toEqual([seeded[3]]);
+      });
+
+      it('changes none of the init constraints, which already name type:ports', async () => {
+        tree.write(
+          ESLINT_CONFIG,
+          ROOT_ESLINT_WITH_RULE.replace(
+            'depConstraints: []',
+            `depConstraints: ${JSON.stringify(DEP_CONSTRAINTS)}`,
+          ),
+        );
+
+        await domainGenerator(tree, portsOptions);
+
+        for (const entry of DEP_CONSTRAINTS) {
+          expect(sourceEntries(entry.sourceTag)).toEqual([entry]);
+        }
+      });
+
+      it('creates the boundary rule with the type:ports entry when the root config has none, without a skip warning', async () => {
+        tree.write(ESLINT_CONFIG, 'export default [];\n');
+
+        await domainGenerator(tree, portsOptions);
+
+        expect(sourceEntries(LibraryType.Ports)).toEqual([
+          PORTS_DEP_CONSTRAINT,
+        ]);
+        expect(sourceEntries('domain:orders')).toHaveLength(1);
+        expect(warnings('skipping module boundary rules')).toEqual([]);
+      });
+
+      it('reports a workspace without an ESLint config once, not once per edit', async () => {
+        tree.delete(ESLINT_CONFIG);
+
+        await domainGenerator(tree, { ...portsOptions, linter: 'none' });
+
+        expect(tree.exists(portsRoot)).toBe(true);
+        expect(warnings('No supported ESLint config found')).toHaveLength(1);
+      });
+    });
+
+    describe('node:* block (TD-0021)', () => {
+      it.each<[string, Partial<DomainGeneratorSchema>]>([
+        ['--layers=ports', { layers: ['ports'] }],
+        [
+          'a node infrastructure run',
+          { platform: 'node', layers: ['infrastructure'] },
+        ],
+      ])(
+        'writes the block into the ports config, whatever the platform (%s)',
+        async (_, options) => {
+          await domainGenerator(tree, { ...baseOptions, ...options });
+
+          expect(hasNodeBuiltinsBlock(portsRoot)).toBe(true);
+        },
+      );
+
+      it('warns that the block was not added when the ports library has no ESLint config', async () => {
+        const actual = jest.requireActual<typeof import('@nx/js')>('@nx/js');
+        // The first `@nx/js` call of a ports-only run is the ports library.
+        jest
+          .mocked(jsLibraryGenerator)
+          .mockImplementationOnce((host, schema) =>
+            actual.libraryGenerator(host, { ...schema, linter: 'none' }),
+          );
+
+        await domainGenerator(tree, { ...portsOptions, linter: 'eslint' });
+
+        expect(tree.exists(`${portsRoot}/${ESLINT_CONFIG}`)).toBe(false);
+        expect(warnings('the TD-0021 block rejecting node:*')).toEqual([
+          expect.stringContaining(`No ESLint config found in ${portsRoot}:`),
+        ]);
+      });
+
+      it('does not warn about the block under linter none', async () => {
+        await domainGenerator(tree, { ...portsOptions, linter: 'none' });
+
+        expect(warnings('the TD-0021 block rejecting node:*')).toEqual([]);
       });
     });
   });

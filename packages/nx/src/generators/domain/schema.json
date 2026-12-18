@@ -25,13 +25,20 @@
     },
     "layers": {
       "type": "array",
-      "description": "Select the architectural layers to generate for this domain. 'infrastructure' is a platform adapter library and needs a platform: --platform, or the preset's (TD-0020).",
+      "description": "Select the architectural layers to generate for this domain. 'infrastructure' is a platform adapter library and needs a platform: --platform, or the preset's (TD-0020). 'ports' holds the types and tokens of the ports adapters outside core implement (TD-0024); a run that writes 'infrastructure' creates it when the context has none.",
       "items": {
         "type": "string",
-        "enum": ["contracts", "core", "ui", "features", "infrastructure"]
+        "enum": [
+          "contracts",
+          "core",
+          "ui",
+          "features",
+          "infrastructure",
+          "ports"
+        ]
       },
       "default": ["contracts", "core"],
-      "x-prompt": "Select the architectural layers to generate for this domain"
+      "x-prompt": "Select the architectural layers to generate for this domain (ports: types and tokens of the ports adapters outside core implement, TD-0024)"
     },
     "preset": {
       "type": "string",

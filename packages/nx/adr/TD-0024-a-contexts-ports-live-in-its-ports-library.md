@@ -89,7 +89,8 @@ unchanged: interfaces and type aliases, one `$` token per port by declaration
 merging, a string `enum` where a signature needs a closed set; no class, no
 function, no body, no `*.spec.ts`. The only import from the container package
 is `import type { ServiceIdentifier } from 'inversify'`, which is why the
-library's `package.json` declares `inversify` (TD-0017). A port's signatures
+library's `package.json` declares `inversify` from its first port on
+(TD-0017). A port's signatures
 speak platform-neutral values — strings, numbers, `Uint8Array`, DTOs from
 `contracts` — never a domain object, which the library cannot import, and
 never a platform type (TD-0020).
@@ -183,7 +184,8 @@ declared a platform port or a config port in `contracts` moves the file to
   port and its `$` token; `src/index.ts` re-exports them. The library has no
   class, no function, no `*.spec.ts`, and imports only `contracts` libraries
   and `import type { ServiceIdentifier } from 'inversify'`; its
-  `package.json` declares `inversify` and no run-time package.
+  `package.json` declares `inversify` once it holds a port, and no run-time
+  package.
 - A port implemented by an `infrastructure-<platform>` library, and a config
   port implemented by the application, is declared in its context's `ports`.
   No `contracts` library of a context declares either, and none holds a
@@ -196,7 +198,12 @@ declared a platform port or a config port in `contracts` moves the file to
   from `<prefix>/<context>-ports`.
 - `core`, `infrastructure-<platform>` and the application declare
   `<prefix>/<context>-ports` in their `package.json` through the workspace
-  protocol, as any sibling library (TD-0017).
+  protocol, as any sibling library (TD-0017) — each from its first file that
+  imports it. A manifest lists what the sources import and nothing more:
+  `@nx/dependency-checks` reports a declaration no file uses as well as a
+  missing one, and `nx lint --fix` adds the missing one. A library the
+  generator has just written therefore declares no `ports` package yet, and
+  an empty `ports` library declares nothing.
 - `features`, `ui`, `utils` and `contracts` libraries, the shared kernel and
   every other context never import a `-ports` package.
 - The root ESLint config has a `type:ports` constraint listing `type:contracts`
