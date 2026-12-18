@@ -16,11 +16,11 @@ The ecosystem is divided into two strictly separated worlds:
 
 Every workspace begins with a business-agnostic **Shared Kernel** split into three libraries:
 
-| Library                      | Nx Tags                               | Responsibility                                                                                                                                 | Allowed Imports                    |
-| ---------------------------- | ------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------- |
-| `libs/shared/contracts`      | `scope:shared`, `type:contracts`      | Transport-agnostic interfaces (`HttpClient`, `Store`, `EventBus`), DTO shapes, string `enum`s, and `ServiceIdentifier<T>` DI tokens (TD-0001). | None                               |
-| `libs/shared/utils`          | `scope:shared`, `type:utils`          | Pure, stateless helper functions with zero side effects.                                                                                       | `shared/contracts`                 |
-| `libs/shared/infrastructure` | `scope:shared`, `type:infrastructure` | Concrete technical adapters (Axios/Fetch HTTP client, IndexedDB/localStorage store, loggers, `EventTransport` adapters).                       | `shared/contracts`, `shared/utils` |
+| Library                      | Nx Tags                               | Responsibility                                                                                                                                                                                                                                                 | Allowed Imports                    |
+| ---------------------------- | ------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------- |
+| `libs/shared/contracts`      | `scope:shared`, `type:contracts`      | Shared ports and their `ServiceIdentifier<T>` DI tokens: `HttpTransport` (`HttpTransport.$`, TD-0016) and `EventBus` (`EventBus.$`, TD-0022), DTO shapes, string `enum`s (TD-0001).                                                                            | None                               |
+| `libs/shared/utils`          | `scope:shared`, `type:utils`          | Pure, stateless helper functions with zero side effects.                                                                                                                                                                                                       | `shared/contracts`                 |
+| `libs/shared/infrastructure` | `scope:shared`, `type:infrastructure` | Platform-free adapters on pure-JS packages: `FetchHttpTransport` and its `FetchHttpTransportConfigPort` (TD-0026), loggers, `EventTransport` adapters. Platform-SDK adapters (`localStorage`, IndexedDB) live in `shared/infrastructure-<platform>` (TD-0020). | `shared/contracts`, `shared/utils` |
 
 The Shared Kernel never imports anything from any business domain (`scope:domain`).
 
@@ -29,6 +29,7 @@ The Shared Kernel never imports anything from any business domain (`scope:domain
 Each business capability (e.g., `orders`, `payments`, `beneficiaries`) lives in its own vertical slice under `libs/<domain>/`:
 
 - **`libs/<domain>/contracts`** (`scope:domain`, `type:contracts`, `domain:<name>`) — The domain's **published language**. Contains only TypeScript types, interfaces, string `enum`s, and `Symbol.for` DI tokens typed as `ServiceIdentifier<T>` via `import type { ServiceIdentifier } from 'inversify'` (TD-0001, TD-0017).
+- **`libs/<domain>/ports`** (`scope:domain`, `type:ports`, `domain:<name>`) — The ports, and their `$` tokens, that an `infrastructure-<platform>` adapter or the application implements. It imports only `type:contracts` and `type:ports`, and only its own context's `core`, `infrastructure-<platform>` and the application see it (TD-0024).
 - **`libs/<domain>/core`** (`scope:domain`, `type:core`, `domain:<name>`) — Pure, framework-agnostic business logic split internally into three subfolders with inward-pointing dependencies (TD-0004):
   - `domain/` — `Entity`, `AggregateRoot`, `ValueObject`, `DomainError` (depends on nothing in `application/` or `infrastructure/`).
   - `application/` — `UseCase` classes, port interfaces (`*RepositoryPort`, `*ResolverPort`), and `Core<Name>Facade` (depends only on `domain/`).

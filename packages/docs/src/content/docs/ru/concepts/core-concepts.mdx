@@ -16,11 +16,11 @@ description: Архитектурный фундамент @tactical-ddd — р�
 
 Каждое рабочее пространство начинается с бизнес-агностичного **Shared Kernel**, разделённого на три библиотеки:
 
-| Библиотека                   | Теги Nx                               | Назначение                                                                                                                                  | Разрешённые импорты                |
-| ---------------------------- | ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------- |
-| `libs/shared/contracts`      | `scope:shared`, `type:contracts`      | Транспортно-независимые интерфейсы (`HttpClient`, `Store`, `EventBus`), DTO, строковые `enum` и DI-токены `ServiceIdentifier<T>` (TD-0001). | Нет                                |
-| `libs/shared/utils`          | `scope:shared`, `type:utils`          | Чистые функции-утилиты без побочных эффектов и состояния.                                                                                   | `shared/contracts`                 |
-| `libs/shared/infrastructure` | `scope:shared`, `type:infrastructure` | Технические адаптеры (HTTP-клиент Axios/Fetch, хранилище IndexedDB/localStorage, логгеры, транспорт для `EventBus`).                        | `shared/contracts`, `shared/utils` |
+| Библиотека                   | Теги Nx                               | Назначение                                                                                                                                                                                                                                                                          | Разрешённые импорты                |
+| ---------------------------- | ------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------- |
+| `libs/shared/contracts`      | `scope:shared`, `type:contracts`      | Общие порты и их DI-токены `ServiceIdentifier<T>`: `HttpTransport` (`HttpTransport.$`, TD-0016) и `EventBus` (`EventBus.$`, TD-0022), DTO, строковые `enum` (TD-0001).                                                                                                              | Нет                                |
+| `libs/shared/utils`          | `scope:shared`, `type:utils`          | Чистые функции-утилиты без побочных эффектов и состояния.                                                                                                                                                                                                                           | `shared/contracts`                 |
+| `libs/shared/infrastructure` | `scope:shared`, `type:infrastructure` | Платформенно-независимые адаптеры на пакетах с чистым JS: `FetchHttpTransport` и его `FetchHttpTransportConfigPort` (TD-0026), логгеры, адаптеры `EventTransport`. Адаптеры над SDK платформы (`localStorage`, IndexedDB) находятся в `shared/infrastructure-<platform>` (TD-0020). | `shared/contracts`, `shared/utils` |
 
 Shared Kernel никогда не импортирует код из бизнес-доменов (`scope:domain`).
 
@@ -29,6 +29,7 @@ Shared Kernel никогда не импортирует код из бизне�
 Каждая бизнес-область (например, `orders`, `payments`, `beneficiaries`) оформляется как вертикальный срез в `libs/<domain>/`:
 
 - **`libs/<domain>/contracts`** (`scope:domain`, `type:contracts`, `domain:<name>`) — **Опубликованный язык (Published Language)** домена. Содержит только типы, интерфейсы, строковые `enum` и DI-токены `Symbol.for`, приведённые к `ServiceIdentifier<T>` через `import type { ServiceIdentifier } from 'inversify'` (TD-0001, TD-0017).
+- **`libs/<domain>/ports`** (`scope:domain`, `type:ports`, `domain:<name>`) — Порты и их токены `$`, которые реализует адаптер `infrastructure-<platform>` или приложение. Импортирует только `type:contracts` и `type:ports`, а видят её только `core` и `infrastructure-<platform>` своего контекста и приложение (TD-0024).
 - **`libs/<domain>/core`** (`scope:domain`, `type:core`, `domain:<name>`) — Чистая, независимая от UI-фреймворков бизнес-логика, разделённая на три внутренних слоя с зависимостями, направленными строго внутрь (TD-0004):
   - `domain/` — `Entity`, `AggregateRoot`, `ValueObject`, `DomainError` (не зависит от `application/` и `infrastructure/`).
   - `application/` — классы `UseCase`, интерфейсы портов (`*RepositoryPort`, `*ResolverPort`) и `Core<Name>Facade` (зависит только от `domain/`).

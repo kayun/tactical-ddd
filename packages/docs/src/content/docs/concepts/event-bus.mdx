@@ -15,7 +15,7 @@ The bus carries what has already happened — `orders.OrderPlaced`, never `Place
 
 ## 2. The token: `EventBus.$` in `shared/contracts`
 
-The `shared-kernel` generator writes the token beside the `HttpClient` and `Store` ports, in `libs/shared/contracts/src/lib/interfaces/event-bus.interface.ts`, and exports it from the barrel:
+The `shared-kernel` generator writes the token beside the `HttpTransport` port, in `libs/shared/contracts/src/lib/interfaces/event-bus.interface.ts`, and exports it from the barrel:
 
 ```ts
 import type {
