@@ -189,78 +189,50 @@ libs/shared/
 This is the lowest and most abstract layer of the application. It establishes the "social contracts" between different parts of the system and the backend.
 
 - **What's inside:** Global TypeScript interfaces, data types, validation schemas (Zod/Yup), API response shapes (DTOs), and global domain event structures.
-- **Default Interfaces:** Ships with three foundational contracts — `HttpClient`, `Store` and `EventBus` (see [Default Contracts](#default-contracts) below).
+- **Default Interfaces:** Ships with two foundational contracts — `HttpTransport` and `EventBus` (see [Default Contracts](#default-contracts) below).
 - **Features:** This library is generated without a unit test runner (`unitTestRunner: 'none'`) because it contains strictly compile-time types and interfaces that carry no executable logic.
 - **Import Rule:** It is strictly forbidden to import anything into this library from any other modules in the workspace. It depends on no workspace library; its type-only imports of `@tactical-ddd/core` and `inversify` are declared in its `package.json`.
 
 #### Default Contracts
 
-The `contracts` library is not generated empty — it is seeded with three foundational contracts that the rest of the architecture (notably `libs/shared/infrastructure` and the composition root) is expected to implement or bind. Each interface is paired with a DI token (`Symbol.for(...)`), so it can be bound and resolved through a dependency-injection container (e.g. Inversify) without leaking the concrete implementation. All are re-exported from the library barrel (`index.ts`):
+The `contracts` library is not generated empty — it is seeded with two foundational contracts that the rest of the architecture (notably `libs/shared/infrastructure` and the composition root) is expected to implement or bind. Each is an alias of a kernel port from `@tactical-ddd/core`, paired with a DI token (`Symbol.for(...)` cast to `ServiceIdentifier`), so it can be bound and resolved through the application's inversify container without leaking the concrete implementation. Both are re-exported from the library barrel (`index.ts`):
 
 ```ts
-import {
-  EventBus,
-  HttpClient,
-  HttpClientOptions,
-  Store,
+import { EventBus, HttpTransport } from '@my-org/shared-contracts';
+import type {
+  EventHandler,
+  HttpMethod,
+  HttpQuery,
+  HttpRequest,
 } from '@my-org/shared-contracts';
 ```
 
-| Interface    | DI Token       | Purpose                                                                                                                        |
-| ------------ | -------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| `HttpClient` | `HttpClient.$` | Transport-agnostic HTTP contract (`get` / `post` / `put` / `patch` / `delete`).                                                |
-| `Store`      | `Store.$`      | Async key/value persistence contract (`set` / `get` / `delete`).                                                               |
-| `EventBus`   | `EventBus.$`   | The application's one event bus (TD-0022): the kernel port, bound once by the [composition root](#composition-root-generator). |
+| Interface       | DI Token          | Purpose                                                                                                                                                                                  |
+| --------------- | ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `HttpTransport` | `HttpTransport.$` | The workspace's one transport port (TD-0016): the kernel port every `HttpResolver` speaks to, implemented once by [`FetchHttpTransport`](#3--infrastructure) in `shared/infrastructure`. |
+| `EventBus`      | `EventBus.$`      | The application's one event bus (TD-0022): the kernel port, bound once by the [composition root](#composition-root-generator).                                                           |
 
-##### `HttpClient`
+No generic store is generated: a repository over platform storage is declared in a context's `core` and its storage port in the context's `ports` library, implemented by an `infrastructure-<platform>` adapter (TD-0025 row 3; TD-0012 rejects a generic `Store<TValue>` keyed by string).
 
-A framework- and library-agnostic HTTP boundary. Concrete implementations (Axios, Fetch, etc.) live in `libs/shared/infrastructure`; consumers depend only on this interface. The companion `HttpClientOptions` type carries per-request settings (e.g. `timeout`).
+An existing contracts library is never rewritten: when it lacks `http-transport.interface.ts` or `event-bus.interface.ts`, the generator prints an `info` hint naming what to add by hand, and an `http-client.interface.ts` or `store.interface.ts` of an earlier release may stay.
 
-```ts
-export type HttpClientOptions = {
-  timeout: number;
-};
+##### `HttpTransport`
 
-export interface HttpClient {
-  get<T>(url: string, options?: HttpClientOptions): Promise<T>;
-  post<T, K = unknown>(
-    url: string,
-    data?: K,
-    options?: HttpClientOptions,
-  ): Promise<T>;
-  put<T, K = unknown>(
-    url: string,
-    data?: K,
-    options?: HttpClientOptions,
-  ): Promise<T>;
-  patch<T, K = unknown>(
-    url: string,
-    data?: K,
-    options?: HttpClientOptions,
-  ): Promise<T>;
-  delete<T>(url: string, options?: HttpClientOptions): Promise<T>;
-}
-
-// DI token — bind your concrete client to this symbol.
-export const HttpClient = {
-  $: Symbol.for('HttpClient'),
-};
-```
-
-##### `Store`
-
-A generic, async key/value persistence boundary. Back it with `localStorage`, `IndexedDB`, an in-memory map, or any remote store — the contract stays the same.
+`src/lib/interfaces/http-transport.interface.ts` holds the `HttpTransport` alias of the kernel port, the type-only re-export of the request types a resolver hands to it and the `HttpTransport.$` token (TD-0016). Contracts hold types only (TD-0001): code that needs a value of `HttpMethod` imports the enum from `@tactical-ddd/core`.
 
 ```ts
-export interface Store {
-  set<T>(key: string, value: T): Promise<boolean>;
-  get<T>(key: string): Promise<T | null>;
-  delete(service: string): Promise<boolean>;
-}
+import type { HttpTransport as KernelHttpTransport } from '@tactical-ddd/core';
+import type { ServiceIdentifier } from 'inversify';
 
-// DI token — bind your concrete store to this symbol.
-export const Store = {
-  $: Symbol.for('Store'),
+/** What a resolver hands to the transport (TD-0016). Types only. */
+export type { HttpRequest, HttpMethod, HttpQuery } from '@tactical-ddd/core';
+
+/** The workspace's one transport port (TD-0016). */
+export type HttpTransport = KernelHttpTransport;
+
+/** DI token of the port (TD-0001, TD-0017). */
+export const HttpTransport = {
+  $: Symbol.for('HttpTransport') as ServiceIdentifier<HttpTransport>,
 };
 ```
 
@@ -280,7 +252,7 @@ export type { EventHandler } from '@tactical-ddd/core';
 export type EventBus<TEvent extends DomainEvent = DomainEvent> =
   KernelEventBus<TEvent>;
 
-/** DI token of the bus (TD-0022), typed like `HttpClient.$`. */
+/** DI token of the bus (TD-0022), typed like `HttpTransport.$`. */
 export const EventBus = {
   $: Symbol.for('EventBus') as ServiceIdentifier<EventBus>,
 };
@@ -303,8 +275,20 @@ A layer of general-purpose utilities designed to solve purely technical computat
 The platform-free I/O implementation layer: adapters for ports declared in `libs/shared/contracts`, written with pure-JS packages that run on every platform (TD-0020). It carries no `platform:*` tag and re-exports nothing from a platform variant.
 
 - **What's inside:**
-  - HTTP client configurations (Fetch wrappers, Axios instances).
-  - State management configurations (`@tanstack/query-core` / base cache providers).
+  - `FetchHttpTransport` (`src/lib/fetch-http-transport.adapter.ts`) — the workspace's one implementation of [`HttpTransport`](#httptransport), over the global `fetch` (TD-0016). It joins the configured base url with the request's url, serialises the query and a JSON body, parses the response, and rejects with `FetchHttpTransportError`, which carries the status, when the server answers outside 2xx or with a body that is not the JSON it claims to be. The resolver passes the rejection on unchanged; the use case that called it turns it into an outcome (TD-0016). A failure shape that `core` can name needs its own record (TD-0026).
+  - `FetchHttpTransportConfigPort` (`src/lib/fetch-http-transport-config.port.ts`) — the adapter's config port, `getFetchHttpTransportConfig(): { baseUrl: string; headers?: Record<string, string> }`, declared beside the adapter and implemented by the application over its own config service. It is read on every request.
+  - Further platform-free configurations, e.g. `@tanstack/query-core` / base cache providers.
+- **Bindings:** nothing here binds itself; the composition root binds both tokens:
+
+  ```ts
+  container.bind(HttpTransport.$).to(FetchHttpTransport).inSingletonScope();
+  container.bind(FetchHttpTransportConfigPort.$).toConstantValue({
+    getFetchHttpTransportConfig: () => ({ baseUrl: 'https://api.example.com' }),
+  });
+  ```
+
+- **Dependencies:** its `package.json` declares the shared contracts library and `inversify` only — what the generated files import. The adapter's spec is deleted when `unitTestRunner` is `none`.
+- **Existing library:** the two files are written only into a library this run creates. An existing `libs/shared/infrastructure` is not written to; the generator prints an `info` hint naming the files to add by hand, or the library keeps the transport it has (TD-0026, proposed).
 - **Import Rule:** Can freely import contracts from `libs/shared/contracts`, pure helpers from `libs/shared/utils` and other shared infrastructure.
 
 ### 4. 🔌 `infrastructure-<platform>` / `ui-<platform>`
@@ -331,6 +315,7 @@ The generator automatically tags these projects with `scope:shared`. In your roo
    - `contracts` knows about no one.
    - `utils` only knows about `contracts`.
    - `infrastructure` knows about both `contracts` and `utils`.
+   - In a context, `ports` knows only `contracts`; `core` and `infrastructure-<platform>` meet in it (TD-0024).
 
 Every project carries one `scope:*` and one `type:*` tag; a domain library also carries `domain:<name>`, and a platform-bound project carries one `platform:*` tag. These are the rules `init`, `shared-kernel`, `domain` and `composition-root` write into `@nx/enforce-module-boundaries`; every boundary between projects is a tag rule.
 
@@ -341,17 +326,18 @@ Each type tag may depend only on the listed types (`onlyDependOnLibsWithTags`):
 | Source tag            | May depend on                                                                                                                                                                                       |
 | --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `type:contracts`      | `type:contracts`                                                                                                                                                                                    |
+| `type:ports`          | `type:contracts`, `type:ports` — the types and tokens of ports an adapter outside `core` implements (TD-0024)                                                                                       |
 | `type:utils`          | `type:contracts`, `type:utils`                                                                                                                                                                      |
-| `type:infrastructure` | `type:contracts`, `type:utils`, `type:infrastructure`                                                                                                                                               |
-| `type:core`           | `type:contracts`, `type:utils`, `type:core` — infrastructure only through ports in `contracts` (TD-0018)                                                                                            |
+| `type:infrastructure` | `type:contracts`, `type:utils`, `type:ports`, `type:infrastructure`                                                                                                                                 |
+| `type:core`           | `type:contracts`, `type:utils`, `type:ports`, `type:core` — infrastructure only through the ports of its context's `ports` library (TD-0018, TD-0024)                                               |
 | `type:ui`             | `type:contracts`, `type:utils`, `type:ui`                                                                                                                                                           |
 | `type:features`       | `type:contracts`, `type:utils`, `type:ui`, `type:testing`, `type:features` — the lint boundary forbids `core` and infrastructure; the domain is reached through `<Name>Facade.$` (TD-0017, TD-0018) |
-| `type:testing`        | `type:contracts`, `type:utils`, `type:infrastructure`, `type:core`, `type:ui`, `type:testing` — a test-time composition root                                                                        |
+| `type:testing`        | `type:contracts`, `type:utils`, `type:ports`, `type:infrastructure`, `type:core`, `type:ui`, `type:testing` — a test-time composition root                                                          |
 | `type:app`            | every type except `type:app`: the application, whose `src/composition-root.ts` is the only non-testing code that depends on `core` and infrastructure (TD-0018)                                     |
 
 ### Platform tags
 
-`platform:web`, `platform:native` and `platform:node` (TD-0020, TD-0021) are carried by `<layer>-<platform>` libraries, by the unsuffixed `ui`/`features` a framework preset writes (`react`, `vue`, `lit` → `platform:web`; `react-native` → `platform:native`; `none` → no tag) and by applications. `contracts`, `core`, `shared/contracts`, `shared/utils` and `shared/infrastructure` never carry one. A project carries at most one platform tag: a library meant for two platforms carries none, which already means "every platform".
+`platform:web`, `platform:native` and `platform:node` (TD-0020, TD-0021) are carried by `<layer>-<platform>` libraries, by the unsuffixed `ui`/`features` a framework preset writes (`react`, `vue`, `lit` → `platform:web`; `react-native` → `platform:native`; `none` → no tag) and by applications. `contracts`, `ports`, `core`, `shared/contracts`, `shared/utils` and `shared/infrastructure` never carry one. A project carries at most one platform tag: a library meant for two platforms carries none, which already means "every platform".
 
 Three constraints keep the platforms apart. They use `notDependOnLibsWithTags` only, so they are checked transitively — a web library cannot reach a Node library through an agnostic one either:
 
@@ -375,9 +361,9 @@ Three constraints keep the platforms apart. They use `notDependOnLibsWithTags` o
 
 Every generator that writes a `platform:*` project also writes these constraints, each only when no constraint with its source tag exists yet — so a workspace's own extension of an entry (for example `bannedExternalImports: ['react-native', 'react-native-*']` on `platform:web`) survives every later run. The generators write no `bannedExternalImports`; that list is the workspace's to keep.
 
-### Node built-ins in web and native projects
+### Node built-ins in web, native and platform-free projects
 
-The project graph cannot see a Node built-in, so it is the one boundary that is a path rule. Every `platform:web` and `platform:native` project with an ESLint config gets this block in its own flat config, through the `@nx/eslint` AST helpers:
+The project graph cannot see a Node built-in, so it is the one boundary that is a path rule. Every `platform:web` and `platform:native` project with an ESLint config gets this block in its own flat config, through the `@nx/eslint` AST helpers. So does every platform-free `type:core`, `type:contracts` and `type:ports` library — a context's (written by `domain`) and `shared/contracts` (written by `shared-kernel`) — since each is imported on every platform; `shared/infrastructure` does not get it (TD-0021, amended):
 
 ```js
 {
@@ -392,7 +378,7 @@ The project graph cannot see a Node built-in, so it is the one boundary that is 
 }
 ```
 
-Specs run in Node and are left out, and bare names (`fs`, `crypto`) are not rejected because bundlers alias them to polyfills. A project that sets its own `no-restricted-imports` over the same files must repeat the `node:*` pattern there: in flat config the later block replaces the rule's options. A Node built-in needed by browser or React Native code belongs in a `-node` library behind a port in `contracts`.
+Specs run in Node and are left out, and bare names (`fs`, `crypto`) are not rejected because bundlers alias them to polyfills. In flat config the later block replaces the rule's options, so the block goes first in the project's config and the generator joins the `node:*` group into every source block of the project that already turns `no-restricted-imports` on (`core`'s layering blocks included). A block the user adds later over the same files must repeat the `node:*` pattern. A Node built-in needed by browser, React Native or platform-free code belongs in a `-node` library behind a port in the context's `ports` or in `shared/contracts`.
 
 ### Upgrading to 0.6.0
 
@@ -403,7 +389,7 @@ nx migrate @tactical-ddd/nx@0.6.0
 nx migrate --run-migrations
 ```
 
-`0-6-0-boundaries-by-tags` removes `type:core` and `type:infrastructure` from the `type:features` constraint and `type:infrastructure` from the `type:core` constraint, adds the `type:app` constraint when it is missing and tags `type:app` on the applications that own a `src/composition-root.ts`. It then adds the `platform:web`/`native`/`node` constraints when missing, tags `platform:<p>` on `-node`/`-web`/`-native` libraries, on preset `ui`/`features` libraries and on classifiable composition-root apps, and adds the `node:*` block to the own ESLint config of every `platform:web` and `platform:native` project (projects without one are logged). It never removes a tag, a second run changes nothing, and a workspace without a module boundary rule is skipped. Run `nx run-many -t lint` afterwards: an import of `core` or infrastructure from a `features` library is now an error. A composition root written before 0.6.0 is not rewritten — add the event bus lines by hand (see [Composition Root Generator](#composition-root-generator)).
+`0-6-0-boundaries-by-tags` removes `type:core` and `type:infrastructure` from the `type:features` constraint and `type:infrastructure` from the `type:core` constraint, adds the `type:app` constraint when it is missing and tags `type:app` on the applications that own a `src/composition-root.ts`. It adds the `type:ports` constraint when missing and appends `type:ports` to the `type:core`, `type:infrastructure`, `type:testing` and `type:app` lists without replacing them; it moves no port and logs where TD-0024 puts them — `libs/<context>/ports/src/lib/<x>.port.ts`, a library `nx g @tactical-ddd/nx:domain <context> --layers=ports` creates (ADR-0007, proposed). It then adds the `platform:web`/`native`/`node` constraints when missing, tags `platform:<p>` on `-node`/`-web`/`-native` libraries, on preset `ui`/`features` libraries and on classifiable composition-root apps, and adds the `node:*` block to the own ESLint config of every `platform:web` and `platform:native` project and every `type:core`, `type:contracts` and `type:ports` library (projects without one are logged). It never removes a tag, a second run changes nothing, and a workspace without a module boundary rule is skipped. Run `nx run-many -t lint` afterwards: an import of `core` or infrastructure from a `features` library is now an error. A composition root written before 0.6.0 is not rewritten — add the event bus lines by hand (see [Composition Root Generator](#composition-root-generator)).
 
 ## Domain Generator
 
@@ -413,15 +399,16 @@ It generates one library per selected layer, tags each with `scope:domain` plus 
 
 ### Layers
 
-The `--layers` option selects which layers to generate (default: `contracts,core`):
+The `--layers` option selects which layers to generate — any of `contracts`, `core`, `ui`, `features`, `infrastructure`, `ports` (default: `contracts,core`):
 
 | Layer            | Tags                                                         | Purpose                                                                                                                                                                                                 |
 | ---------------- | ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `contracts`      | `scope:domain`, `type:contracts`                             | Domain-specific types, events, and ports/API boundaries. The domain's **public surface**: the `<Name>Facade` type and its typed DI token. No `platform:*` tag.                                          |
+| `contracts`      | `scope:domain`, `type:contracts`                             | Domain-specific types and events. The domain's **public surface**: the `<Name>Facade` type and its typed DI token. No `platform:*` tag.                                                                 |
 | `core`           | `scope:domain`, `type:core`                                  | Pure business logic — entities, value objects, use cases, private ports — plus the domain's `ContainerModule` and `start<Name>` — the domain's lifecycle; the facade has none. No `platform:*` tag.     |
 | `ui`             | `scope:domain`, `type:ui`, the preset's `platform:*`         | Presentational components. Generated with the framework matching `--preset` (see below); `ui-<platform>` with `--platform=<platform>`.                                                                  |
 | `features`       | `scope:domain`, `type:features`, the preset's `platform:*`   | Framework bindings over the facade (`use<Name>Facade`), screen flows and their `ContainerModule`. Generated with the framework matching `--preset`; `features-<platform>` with `--platform=<platform>`. |
-| `infrastructure` | `scope:domain`, `type:infrastructure`, `platform:<platform>` | Adapters over a platform SDK, each implementing a port from the domain's `contracts`. Always written as `infrastructure-<platform>`; a context has no unsuffixed `infrastructure` (TD-0020).            |
+| `infrastructure` | `scope:domain`, `type:infrastructure`, `platform:<platform>` | Adapters over a platform SDK, each implementing a port from the context's `ports`. Always written as `infrastructure-<platform>`; a context has no unsuffixed `infrastructure` (TD-0020).               |
+| `ports`          | `scope:domain`, `type:ports`                                 | The types and tokens of the ports a platform adapter or the application implements (TD-0024). Created when `--layers` has `ports` or `infrastructure` and the library is missing. No `platform:*` tag.  |
 
 #### What the domain generator writes
 
@@ -431,8 +418,9 @@ Dependency injection is [inversify](https://inversify.io/) (v8), per TD-0017:
 - `core/src/lib/application/<name>.facade.ts` — `@injectable() class Core<Name>Facade implements <Name>Facade`.
 - `core/src/lib/<name>-core.module.ts` — `<name>CoreModule`, a `ContainerModule` binding `<Name>Facade.$` to `Core<Name>Facade` in singleton scope (ports → adapters and use cases go in the same callback), and `start<Name>(container)`, which starts the domain's long-lived actors and returns the function that stops them. `start<Name>` and its disposer are the domain's lifecycle, called only by the composition root; the `<Name>Facade` interface declares no `initialize`/`start`/`stop`/`shutdown`/`dispose` method (TD-0017).
 - `core/src/index.ts` — exports the module and the hook, **nothing else**: the facade class, use cases, ports and adapters stay inside the library.
-- `infrastructure-<platform>/src/lib/<name>-infrastructure-<platform>.module.ts` — `<name><Platform>InfrastructureModule` (e.g. `paymentsNodeInfrastructureModule`), the one `ContainerModule` binding the context's platform adapters (`*.adapter.ts`) to the ports its `contracts` declare. It never imports `core`, and only the composition root of an application on that platform loads it.
-- Every `platform:web` and `platform:native` library the run writes gets the [`node:*` block](#node-built-ins-in-web-and-native-projects) in its own ESLint config, and the platform constraints are added to the root config when missing.
+- `infrastructure-<platform>/src/lib/<name>-infrastructure-<platform>.module.ts` — `<name><Platform>InfrastructureModule` (e.g. `paymentsNodeInfrastructureModule`), the one `ContainerModule` binding the context's platform adapters (`*.adapter.ts`) to the ports its `ports` library declares. It never imports `core`, and only the composition root of an application on that platform loads it.
+- `ports/src/index.ts` — an empty barrel; the library's `package.json` declares nothing until the first port is written by hand in `ports/src/lib/<x>.port.ts`, and its tsconfig gets the exports-aware `moduleResolution` of `contracts` (ADR-0007, proposed).
+- Every `platform:web` and `platform:native` library and every `core`, `contracts` and `ports` library the run writes gets the [`node:*` block](#node-built-ins-in-web-native-and-platform-free-projects) in its own ESLint config, and the platform constraints are added to the root config when missing.
 - `features/src/lib/<name>-features.module.ts` (React, React Native and Vue presets) — `<name>FeaturesModule`, an empty `ContainerModule` for screen-flow factories bound over facade tokens; `features/src/lib/hooks/use-<name>-facade.ts` (React) or `features/src/lib/composables/use-<name>-facade.ts` (Vue) — `use<Name>Facade()`, built on `useInjection` from `@tactical-ddd/react`/`@tactical-ddd/vue`.
 - `inversify` is declared in each library's `package.json` and added to the workspace only when it manages no version yet (a major below 8 is reported, not rewritten); the `@tactical-ddd/react`/`vue`/`lit` bindings are added for a `features` layer on the same terms.
 - The `core` (and `features`) tsconfigs get `experimentalDecorators`, `emitDecoratorMetadata`, a `moduleResolution` that honours `exports` (`bundler` next to an ES `module`, `nodenext` for both options next to `commonjs`) and, when set below it, a `target` of `es2022`; an SWC-built library gets the matching `.swcrc` flags, and the workspace's `jest.preset.js` lets jest compile `inversify` (ESM only) through `transformIgnorePatterns` — written once, by `init` or the first `domain` run, so every library on the preset inherits it (a library in a workspace without the preset gets the entry in its own `jest.config`); a `babel-jest` library gets a transform entry for it as well, and `@babel/preset-env` is added to the workspace's `devDependencies` when it declares none. The `contracts` tsconfigs get the same `moduleResolution`: their type-only `ServiceIdentifier` import has to resolve too.
@@ -499,17 +487,17 @@ nx g @tactical-ddd/nx:domain payments \
 
 ### Options
 
-| Option           | Type       | Default          | Required | Description                                                                                                                                                                                                                                                                |
-| ---------------- | ---------- | ---------------- | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `name`           | `string`   | —                | Yes      | Domain name, also the `domain:<name>` tag. Passed as the first positional argument.                                                                                                                                                                                        |
-| `directory`      | `string`   | —                | Yes      | Root folder the domain libraries are generated into, e.g. `libs/payments`.                                                                                                                                                                                                 |
-| `layers`         | `string[]` | `contracts,core` | Yes      | Architectural layers to generate. Any of `contracts`, `core`, `ui`, `features`, `infrastructure`. `infrastructure` is a platform adapter library and needs a platform: `--platform`, or the preset's (TD-0020).                                                            |
-| `platform`       | `string`   | —                | No       | Run-time platform of this run's `ui`, `features` and `infrastructure` libraries (TD-0020). One of `preset`, `node`, `web`, `native`; omitted is the same as `preset`. See [Platforms](#platforms).                                                                         |
-| `prefix`         | `string`   | —                | No       | Organization prefix used for the generated library names, e.g. `@my-org`.                                                                                                                                                                                                  |
-| `preset`         | `string`   | `none`           | No       | Framework preset for the `ui`/`features` layers. `react` uses `@nx/react` (web); `react-native` uses `@nx/react-native` (native); `vue` uses `@nx/vue` (web); `lit` uses `@nx/js` with the DOM lib (web components). One of `none`, `react`, `react-native`, `vue`, `lit`. |
-| `linter`         | `string`   | —                | Yes      | Linter to configure for the generated libraries. One of `eslint`, `none`.                                                                                                                                                                                                  |
-| `unitTestRunner` | `string`   | —                | No       | Unit test runner to set up. One of `jest`, `vitest`, `none`. (`contracts` is always generated without one.)                                                                                                                                                                |
-| `bundler`        | `string`   | `tsc`            | No       | Bundler used to build the libraries. One of `none`, `swc`, `tsc`, `rollup`, `vite`, `esbuild`.                                                                                                                                                                             |
+| Option           | Type       | Default          | Required | Description                                                                                                                                                                                                                                                                           |
+| ---------------- | ---------- | ---------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `name`           | `string`   | —                | Yes      | Domain name, also the `domain:<name>` tag. Passed as the first positional argument.                                                                                                                                                                                                   |
+| `directory`      | `string`   | —                | Yes      | Root folder the domain libraries are generated into, e.g. `libs/payments`.                                                                                                                                                                                                            |
+| `layers`         | `string[]` | `contracts,core` | Yes      | Architectural layers to generate. Any of `contracts`, `core`, `ui`, `features`, `infrastructure`, `ports`. `infrastructure` is a platform adapter library and needs a platform: `--platform`, or the preset's (TD-0020); a run that writes it creates `ports` when missing (TD-0024). |
+| `platform`       | `string`   | —                | No       | Run-time platform of this run's `ui`, `features` and `infrastructure` libraries (TD-0020). One of `preset`, `node`, `web`, `native`; omitted is the same as `preset`. See [Platforms](#platforms).                                                                                    |
+| `prefix`         | `string`   | —                | No       | Organization prefix used for the generated library names, e.g. `@my-org`.                                                                                                                                                                                                             |
+| `preset`         | `string`   | `none`           | No       | Framework preset for the `ui`/`features` layers. `react` uses `@nx/react` (web); `react-native` uses `@nx/react-native` (native); `vue` uses `@nx/vue` (web); `lit` uses `@nx/js` with the DOM lib (web components). One of `none`, `react`, `react-native`, `vue`, `lit`.            |
+| `linter`         | `string`   | —                | Yes      | Linter to configure for the generated libraries. One of `eslint`, `none`.                                                                                                                                                                                                             |
+| `unitTestRunner` | `string`   | —                | No       | Unit test runner to set up. One of `jest`, `vitest`, `none`. (`contracts` is always generated without one.)                                                                                                                                                                           |
+| `bundler`        | `string`   | `tsc`            | No       | Bundler used to build the libraries. One of `none`, `swc`, `tsc`, `rollup`, `vite`, `esbuild`.                                                                                                                                                                                        |
 
 > The generator is idempotent: it checks for each layer's library before creating it, so re-running it safely fills in only the layers that are missing.
 >
@@ -521,17 +509,19 @@ The `composition-root` generator writes `apps/<app>/src/composition-root.ts` for
 
 1. creates the **one** inversify `Container` of the application;
 2. constructs the one event bus, `new DomainEventBus<AppEvent>({ onError })`, and binds it with `container.bind(EventBus.$).toConstantValue(bus)` before any `container.load` (TD-0022) — `EventBus.$` is the token from [`shared/contracts`](#eventbus);
-3. leaves a commented block for the other shared infrastructure bindings and config ports. Infrastructure modules — `shared<Platform>InfrastructureModule`, `<name><Platform>InfrastructureModule` — are loaded here by hand, and only in an application on that platform;
+3. leaves a commented block for the other shared infrastructure bindings and config ports — `container.bind(HttpTransport.$).to(FetchHttpTransport).inSingletonScope()` and `container.bind(FetchHttpTransportConfigPort.$).toConstantValue(...)` (TD-0026, proposed), and a domain's config port from its `ports` library. Infrastructure modules — `shared<Platform>InfrastructureModule`, `<name><Platform>InfrastructureModule` — are loaded here by hand, and only in an application on that platform;
 4. loads the `core` module of every domain in the workspace and, of each domain's `features` libraries, the one for the application's platform;
 5. calls each domain's `start<Name>(container)` — the domain's lifecycle; a facade has none — and returns `{ container, dispose }`, where `dispose` runs the disposers in reverse and is safe to call twice.
 
 When `libs/shared/contracts` is missing, the bus lines and their imports are written commented out (with a warning), so the root still compiles; uncomment them after running [`shared-kernel`](#shared-kernel-generator). `new DomainEventBus` appears nowhere else in the workspace but specs and `type:testing` libraries.
 
-The generator also tags the application `type:app` and `platform:<platform>`, idempotently, in `project.json` or `package.json` `nx.tags`, and adds the `type:app` and platform constraints to the root ESLint config when missing. The platform is classified from the application's own configuration, in this order (TD-0021): React Native signs (`@nx/react-native:*`/`@nx/expo:*` executors, `metro.config.*`, `react-native` or `expo` in its manifest) → `native`; Node signs (`@nx/node:*`, `@nx/js:node`, a webpack/rspack/esbuild build for `node`, `@nestjs/core`) → `node`; browser signs (`@nx/vite:*`, `@nx/web:*`, a webpack/rspack web build, `vite.config.*`, an `index.html`) → `web`; otherwise `--preset` (`react-native` → `native`; `react`, `vue`, `lit` → `web`). When nothing classifies it, no platform tag is added and a warning names the three tags to add by hand. A tag is never removed, and an existing `platform:*` tag is kept. A `web` or `native` application gets the [`node:*` block](#node-built-ins-in-web-and-native-projects) in its own ESLint config.
+The generator also tags the application `type:app` and `platform:<platform>`, idempotently, in `project.json` or `package.json` `nx.tags`, and adds the `type:app` and platform constraints to the root ESLint config when missing. The platform is classified from the application's own configuration, in this order (TD-0021): React Native signs (`@nx/react-native:*`/`@nx/expo:*` executors, `metro.config.*`, `react-native` or `expo` in its manifest) → `native`; Node signs (`@nx/node:*`, `@nx/js:node`, a webpack/rspack/esbuild build for `node`, `@nestjs/core`) → `node`; browser signs (`@nx/vite:*`, `@nx/web:*`, a webpack/rspack web build, `vite.config.*`, an `index.html`) → `web`; otherwise `--preset` (`react-native` → `native`; `react`, `vue`, `lit` → `web`). When nothing classifies it, no platform tag is added and a warning names the three tags to add by hand. A tag is never removed, and an existing `platform:*` tag is kept. A `web` or `native` application gets the [`node:*` block](#node-built-ins-in-web-native-and-platform-free-projects) in its own ESLint config.
 
 Domains are discovered through project tags: every library tagged `type:core` or `type:features` plus `domain:<name>` whose barrel exports a `-core.module`/`-features.module` file. A tagged library without a module (hand-written, or generated before TD-0017) is skipped. A `features` library tagged with another platform than the application's is skipped too and named in the log — the platform constraint would reject its import (TD-0021) — so a Node application loads no `platform:web` or `platform:native` features, and of `features` and `features-<platform>` in one context the application gets the one of its platform. When nothing classifies the application, a context's only `features` library is loaded and several are left out with a warning. The import path is the library's `package.json` name, or — in an integrated workspace — the alias the root tsconfig `paths` registers for its barrel (the project name only when there is neither). When the application has a `package.json`, the generator declares `inversify`, `@tactical-ddd/core` and the shared contracts library (when the bus is live) and every loaded library in it, the libraries through the workspace protocol (`workspace:*`, or `*` under npm).
 
 The composition root is the only file allowed to import a `core` module or an infrastructure adapter; everything else reaches a domain through its facade token. An existing `composition-root.ts` is never overwritten — the generator warns and lists the modules it does not load. A root written before 0.6.0 is therefore not rewritten either: add the `AppEvent` type and the bus lines above by hand.
+
+Beside a root this run creates, the generator also writes `composition-root.spec.ts`: it calls `initAppContainer()`, resolves every `<Name>Facade.$` the root loads and calls `dispose`, so a missing binding or two facades injecting each other fail in CI (TD-0003). It is written only when the application has a `jest.config.*`, a `vitest.config.*` or a `vite.config.*` with a `test` block, never over an existing spec and never beside an existing root; a skipped spec gets one `info` line. With the spec, the application's `package.json` declares the domain `contracts` packages the spec imports (`workspace:*`, or `*` under npm), and a jest application's config gets the `transformIgnorePatterns` entry that lets jest compile the kernel (ADR-0009, ADR-0008, proposed; TD-0003 and TD-0017 amendments, proposed). An application without the spec covers the same cycle with a spec of its own (TD-0003).
 
 ### Usage
 
@@ -547,3 +537,10 @@ For a React or React Native application the generator prints how to mount `DIPro
 | --------- | -------- | ------- | -------- | ---------------------------------------------------------------------------------------------------------------------------- |
 | `project` | `string` | —       | Yes      | The application project that owns the composition root. Passed as the first positional argument.                             |
 | `preset`  | `string` | `none`  | No       | Framework of the application, used only to print the mounting snippet. One of `none`, `react`, `react-native`, `vue`, `lit`. |
+
+## Troubleshooting
+
+Two environment notes; neither is caused by a generator, and the generated files are correct in both cases.
+
+- **`@nx/dependency-checks` reports `inversify` or `@tactical-ddd/core` as "not used" right after `shared-kernel`.** With the Nx daemon on, the project graph cached while the generator's install runs can miss the libraries' npm imports. Run `nx reset` and lint again. CI, where Nx turns the daemon off, is unaffected.
+- **`nx test` cannot load `jest.config.cts` in an `@nx/node` application (`TS2591: Cannot find name 'module'`).** On Node < 22.18 jest loads a `.cts` config through ts-node, which type-checks it against the application's `tsconfig.json`; under TypeScript 6 that file, as `@nx/node` writes it, includes no `@types/node`. Add `"compilerOptions": { "types": ["node"] }` to the application's `tsconfig.json`. Node ≥ 22.18 loads the config without ts-node and is unaffected.
