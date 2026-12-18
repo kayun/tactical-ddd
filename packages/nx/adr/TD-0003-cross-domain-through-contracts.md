@@ -1,6 +1,6 @@
 # TD-0003 — Cross-domain communication goes through contracts, never through shared code
 
-- **Status:** accepted; amended 2026-12-18 (two `core` libraries importing each other's `contracts` form no project cycle; mutual facade injection fails when the container resolves the first facade, and the composition root's spec catches it; events travel over the one bus of [TD-0022](./TD-0022-one-event-bus-per-composition-root.md))
+- **Status:** accepted; amended 2026-12-18 (two `core` libraries importing each other's `contracts` form no project cycle; mutual facade injection fails when the container resolves the first facade, and the composition root's spec catches it; events travel over the one bus of [TD-0022](./TD-0022-one-event-bus-per-composition-root.md)); amendment proposed 2026-12-18 (the generator writes the root spec only with a root it creates, in an application with a jest or vitest config; an application without it writes that spec itself)
 - **Date:** 2026-08-09
 - **Scope:** all `scope:domain` libraries; the rule the shared kernel exists to protect
 
@@ -55,6 +55,13 @@ module to `shared/*`.
   the root, `apps/<app>/src/composition-root.spec.ts`, resolves every
   `<Name>Facade.$` the root loads, so it fails in CI — one direction must
   become an event. _(Amended 2026-12-18.)_
+  The generator writes that spec only in the run that creates the root, and
+  only for an application with a `jest.config.*`, a `vitest.config.*` or a
+  `vite.config.*` with a `test` block; it never writes over an existing spec.
+  An application whose root was written by hand, or which had no test runner
+  then, keeps the guard by writing the same spec itself: `initAppContainer()`,
+  one `container.get(<Name>Facade.$)` per facade the root loads, `dispose`.
+  _(Amendment proposed 2026-12-18.)_
 - Events are declared in the publisher's `contracts` as types. They travel
   over the one `DomainEventBus` the composition root creates and binds on
   `EventBus.$`

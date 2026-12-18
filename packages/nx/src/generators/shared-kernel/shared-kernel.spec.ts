@@ -336,12 +336,7 @@ describe('shared-kernel generator', () => {
     it('scaffolds the interface source files', () => {
       expect(
         tree.exists(
-          'libs/shared/contracts/src/lib/interfaces/http-client.interface.ts',
-        ),
-      ).toBe(true);
-      expect(
-        tree.exists(
-          'libs/shared/contracts/src/lib/interfaces/store.interface.ts',
+          'libs/shared/contracts/src/lib/interfaces/http-transport.interface.ts',
         ),
       ).toBe(true);
       expect(
@@ -351,19 +346,37 @@ describe('shared-kernel generator', () => {
       ).toBe(true);
     });
 
+    it('writes no HttpClient or Store port into a new library', () => {
+      expect(
+        tree.exists(
+          'libs/shared/contracts/src/lib/interfaces/http-client.interface.ts',
+        ),
+      ).toBe(false);
+      expect(
+        tree.exists(
+          'libs/shared/contracts/src/lib/interfaces/store.interface.ts',
+        ),
+      ).toBe(false);
+      expect(
+        tree
+          .children('libs/shared/contracts/src/lib/interfaces')
+          .sort((a, b) => a.localeCompare(b)),
+      ).toEqual(['event-bus.interface.ts', 'http-transport.interface.ts']);
+    });
+
     it('barrel-exports every interface from index.ts', () => {
       const index = tree.read('libs/shared/contracts/src/index.ts', 'utf-8');
 
-      expect(index).toContain('http-client.interface');
-      expect(index).toContain('store.interface');
+      expect(index).toContain('http-transport.interface');
       expect(index).toContain('event-bus.interface');
+      expect(index).not.toContain('http-client');
+      expect(index).not.toContain('store');
     });
   });
 
   describe('port tokens (TD-0001, TD-0017)', () => {
     const INTERFACES = [
-      ['http-client.interface.ts', 'HttpClient'],
-      ['store.interface.ts', 'Store'],
+      ['http-transport.interface.ts', 'HttpTransport'],
       ['event-bus.interface.ts', 'EventBus'],
     ] as const;
 
@@ -533,6 +546,55 @@ describe('shared-kernel generator', () => {
     });
   });
 
+  describe('transport port (TD-0001, TD-0016)', () => {
+    const HTTP_TRANSPORT =
+      'libs/shared/contracts/src/lib/interfaces/http-transport.interface.ts';
+    const source = () => tree.read(HTTP_TRANSPORT, 'utf-8') ?? '';
+
+    beforeEach(async () => {
+      await sharedKernelGenerator(tree, baseOptions);
+    });
+
+    it('aliases the kernel HttpTransport and declares its token', () => {
+      expect(source()).toContain(
+        "import type { HttpTransport as KernelHttpTransport } from '@tactical-ddd/core'",
+      );
+      expect(source()).toContain(
+        'export type HttpTransport = KernelHttpTransport;',
+      );
+      expect(source()).toContain(
+        "$: Symbol.for('HttpTransport') as ServiceIdentifier<HttpTransport>",
+      );
+    });
+
+    it('re-exports the kernel request types, as types', () => {
+      expect(source()).toContain(
+        "export type { HttpRequest, HttpMethod, HttpQuery } from '@tactical-ddd/core'",
+      );
+    });
+
+    it('imports the kernel for types only and holds no runtime logic', () => {
+      expect(source()).not.toMatch(
+        /(?:import|export) \{[^}]*\} from '@tactical-ddd\/core'/,
+      );
+      expect(source()).not.toMatch(/export \* from/);
+      expect(source()).not.toMatch(/\bclass\s/);
+      expect(source()).not.toMatch(/\bnew\s/);
+      expect(source()).not.toMatch(/\bfunction\b/);
+    });
+
+    it('is the port the bus token is typed like', () => {
+      const eventBus =
+        tree.read(
+          'libs/shared/contracts/src/lib/interfaces/event-bus.interface.ts',
+          'utf-8',
+        ) ?? '';
+
+      expect(eventBus).toContain('typed like `HttpTransport.$`');
+      expect(eventBus).not.toContain('HttpClient');
+    });
+  });
+
   describe('event bus contract (TD-0022)', () => {
     const EVENT_BUS =
       'libs/shared/contracts/src/lib/interfaces/event-bus.interface.ts';
@@ -635,9 +697,11 @@ describe('shared-kernel generator', () => {
 
       const index = tree.read('libs/shared/contracts/src/index.ts', 'utf-8');
 
-      expect(index).toContain("'./lib/interfaces/http-client.interface'");
+      expect(index).toContain("'./lib/interfaces/http-transport.interface'");
       expect(index).toContain("'./lib/interfaces/event-bus.interface'");
       expect(index).not.toContain('.interface.js');
+      expect(index).not.toContain('store.interface');
+      expect(index).not.toContain('http-client.interface');
     });
 
     it('appends .js extensions for an ESM library (vite bundler)', async () => {
@@ -645,9 +709,10 @@ describe('shared-kernel generator', () => {
 
       const index = tree.read('libs/shared/contracts/src/index.ts', 'utf-8');
 
-      expect(index).toContain("'./lib/interfaces/http-client.interface.js'");
-      expect(index).toContain("'./lib/interfaces/store.interface.js'");
+      expect(index).toContain("'./lib/interfaces/http-transport.interface.js'");
       expect(index).toContain("'./lib/interfaces/event-bus.interface.js'");
+      expect(index).not.toContain('store.interface');
+      expect(index).not.toContain('http-client.interface');
     });
   });
 
@@ -667,9 +732,415 @@ describe('shared-kernel generator', () => {
       expect(tree.exists(`${root}/src/lib/${placeholder}.ts`)).toBe(false);
       expect(tree.exists(`${root}/src/lib/${placeholder}.spec.ts`)).toBe(false);
     });
+  });
 
-    it('leaves an empty barrel index.ts', () => {
-      expect(tree.read(`${root}/src/index.ts`, 'utf-8')?.trim()).toBe('');
+  it('leaves an empty barrel index.ts in utils', async () => {
+    await sharedKernelGenerator(tree, baseOptions);
+
+    expect(tree.read('libs/shared/utils/src/index.ts', 'utf-8')?.trim()).toBe(
+      '',
+    );
+  });
+
+  describe('fetch transport adapter (TD-0005, TD-0016, TD-0025)', () => {
+    const ROOT = 'libs/shared/infrastructure';
+    const BARREL = `${ROOT}/src/index.ts`;
+    const ADAPTER = `${ROOT}/src/lib/fetch-http-transport.adapter.ts`;
+    const CONFIG_PORT = `${ROOT}/src/lib/fetch-http-transport-config.port.ts`;
+    const SPEC = `${ROOT}/src/lib/fetch-http-transport.adapter.spec.ts`;
+    const read = (file: string): string => tree.read(file, 'utf-8') ?? '';
+
+    /** Every file under `root`, path to content. */
+    const filesUnder = (root: string): Map<string, string> => {
+      const found = new Map<string, string>();
+      const walk = (directory: string): void => {
+        for (const child of tree.children(directory)) {
+          const path = `${directory}/${child}`;
+          if (tree.isFile(path)) {
+            found.set(path, read(path));
+          } else {
+            walk(path);
+          }
+        }
+      };
+      walk(root);
+      return found;
+    };
+
+    /** The module specifiers the `.ts` files under `src/` import or re-export. */
+    const importedSpecifiers = (): string[] =>
+      [...filesUnder(`${ROOT}/src`)]
+        .filter(([path]) => path.endsWith('.ts'))
+        .flatMap(([, source]) =>
+          [...source.matchAll(/\bfrom\s+'([^']+)'/g)].map((match) => match[1]),
+        );
+
+    it('writes the adapter, its config port, its spec and the barrel', async () => {
+      await sharedKernelGenerator(tree, baseOptions);
+
+      expect([...filesUnder(`${ROOT}/src`).keys()].sort()).toEqual(
+        [ADAPTER, BARREL, CONFIG_PORT, SPEC].sort(),
+      );
+    });
+
+    it('exports the adapter and the config port from the barrel (TD-0005)', async () => {
+      await sharedKernelGenerator(tree, { ...baseOptions, bundler: 'tsc' });
+
+      expect(read(BARREL).trim().split('\n')).toEqual([
+        "export * from './lib/fetch-http-transport.adapter';",
+        "export * from './lib/fetch-http-transport-config.port';",
+      ]);
+      expect(read(ADAPTER)).toContain(
+        "from './fetch-http-transport-config.port';",
+      );
+      expect(read(SPEC)).toContain("from './fetch-http-transport.adapter';");
+    });
+
+    it('appends .js to every relative specifier of an ESM library (vite bundler)', async () => {
+      await sharedKernelGenerator(tree, { ...baseOptions, bundler: 'vite' });
+
+      expect(read(BARREL).trim().split('\n')).toEqual([
+        "export * from './lib/fetch-http-transport.adapter.js';",
+        "export * from './lib/fetch-http-transport-config.port.js';",
+      ]);
+
+      const relative = importedSpecifiers().filter((specifier) =>
+        specifier.startsWith('.'),
+      );
+      expect(relative.length).toBeGreaterThan(0);
+      expect(
+        relative.filter((specifier) => !specifier.endsWith('.js')),
+      ).toEqual([]);
+    });
+
+    it('implements the HttpTransport of shared-contracts as an injectable class over the global fetch (TD-0005)', async () => {
+      await sharedKernelGenerator(tree, baseOptions);
+
+      const adapter = read(ADAPTER);
+
+      // The workspace's port, not the kernel type it aliases: a change of the
+      // port breaks the adapter, not the binding in the composition root.
+      expect(adapter).toMatch(
+        /import type \{[^}]*\bHttpTransport\b[^}]*\} from 'shared-contracts'/,
+      );
+      expect(adapter).not.toContain('@tactical-ddd/core');
+      expect(adapter).toMatch(
+        /@injectable\(\)\s+export class FetchHttpTransport implements HttpTransport \{/,
+      );
+      expect(adapter).toMatch(
+        /@inject\(FetchHttpTransportConfigPort\.\$\)\s+private readonly config: FetchHttpTransportConfigPort,/,
+      );
+      // The signature of the kernel port, word for word.
+      expect(adapter).toContain(
+        'async send<TResponse>(request: HttpRequest): Promise<TResponse> {',
+      );
+      expect(adapter).toMatch(/\bawait fetch\(/);
+      expect(adapter).toMatch(
+        /export class FetchHttpTransportError extends Error \{[^}]*readonly status: number,/,
+      );
+      // No interceptor API, and no token declared beside the implementation
+      // (TD-0023).
+      expect(adapter).not.toMatch(/interceptor/i);
+      expect(adapter).not.toContain('Symbol.for(');
+    });
+
+    it('takes the port from the prefixed contracts package', async () => {
+      await sharedKernelGenerator(tree, { ...baseOptions, prefix: '@my-org' });
+
+      expect(read(ADAPTER)).toMatch(
+        /import type \{[^}]*\bHttpTransport\b[^}]*\} from '@my-org\/shared-contracts'/,
+      );
+      expect(read(SPEC)).toContain("from '@my-org/shared-contracts'");
+    });
+
+    it('rejects a 2xx body that is not the JSON it claims to be with its own error, the parse error as the cause', async () => {
+      await sharedKernelGenerator(tree, baseOptions);
+
+      const adapter = read(ADAPTER);
+
+      // The success path does not let the bare `SyntaxError` out.
+      expect(adapter).toMatch(
+        /try \{\s+return parseBody\(text, contentType\) as TResponse;\s+\} catch \(error\) \{[^}]*throw new FetchHttpTransportError\(\s+`\$\{request\.method\} \$\{endpoint\} returned invalid JSON`,\s+response\.status,\s+text,\s+error,\s+\);/,
+      );
+      // `cause` is ES2022; the integrated workspace compiles against es2020.
+      expect(adapter).not.toMatch(/super\(message, /);
+      expect(adapter).toContain("Object.defineProperty(this, 'cause', {");
+      expect(read(SPEC)).toContain(
+        "it('rejects with the status and the text when a 2xx response is not the JSON it claims to be'",
+      );
+    });
+
+    it('leaves the reading of a status to a resolver, not to a use case (TD-0016)', async () => {
+      await sharedKernelGenerator(tree, baseOptions);
+
+      const adapter = read(ADAPTER);
+
+      expect(adapter).toMatch(
+        /Only a resolver, in a domain's `core\/src\/lib\/infrastructure\/`, interprets a\s+\* status\./,
+      );
+      expect(adapter).not.toMatch(/or the use case/);
+    });
+
+    it('declares the config port with getFetchHttpTransportConfig() and a typed token (TD-0005)', async () => {
+      await sharedKernelGenerator(tree, baseOptions);
+
+      const port = read(CONFIG_PORT);
+
+      expect(port).toContain(
+        "import type { ServiceIdentifier } from 'inversify'",
+      );
+      expect(port).toMatch(
+        /export type FetchHttpTransportConfigPort = Readonly<\{\s+getFetchHttpTransportConfig\(\): FetchHttpTransportConfig;\s+\}>/,
+      );
+      expect(port).toMatch(
+        /export type FetchHttpTransportConfig = Readonly<\{\s+baseUrl: string;\s+headers\?: Readonly<Record<string, string>>;\s+\}>/,
+      );
+      expect(port).toMatch(
+        /\$: Symbol\.for\(\s*'FetchHttpTransportConfigPort',?\s*\) as ServiceIdentifier<FetchHttpTransportConfigPort>/,
+      );
+      // Types and the token only: the application implements the port.
+      expect(port).not.toMatch(/\bclass\s/);
+      expect(port).not.toMatch(/\bfunction\b/);
+    });
+
+    it('declares exactly the contracts library and the container in the manifest (TD-0024)', async () => {
+      tree.write('pnpm-lock.yaml', '');
+
+      await sharedKernelGenerator(tree, { ...baseOptions, bundler: 'tsc' });
+
+      const dependencies: Record<string, string> =
+        readJson(tree, `${ROOT}/package.json`).dependencies ?? {};
+      // What `@nx/js:library` declares by itself, read from the sibling
+      // library the generator adds nothing to.
+      const declaredByNx: Record<string, string> =
+        readJson(tree, 'libs/shared/utils/package.json').dependencies ?? {};
+
+      expect(
+        Object.keys(dependencies)
+          .filter((name) => !(name in declaredByNx))
+          .sort(),
+      ).toEqual(['inversify', 'shared-contracts']);
+      expect(dependencies.inversify).toBe('^8.0.0');
+      // The sibling library through the workspace protocol (TD-0017).
+      expect(dependencies['shared-contracts']).toBe('workspace:*');
+    });
+
+    it('declares the contracts library as any version under npm, which has no workspace protocol', async () => {
+      tree.write('package-lock.json', '{}');
+
+      await sharedKernelGenerator(tree, {
+        ...baseOptions,
+        bundler: 'tsc',
+        prefix: '@my-org',
+      });
+
+      expect(
+        readJson(tree, `${ROOT}/package.json`).dependencies[
+          '@my-org/shared-contracts'
+        ],
+      ).toBe('*');
+    });
+
+    it.each(['jest', 'vitest'] as const)(
+      'imports nothing but the contracts library, the container and its own files (%s)',
+      async (unitTestRunner) => {
+        await sharedKernelGenerator(tree, { ...baseOptions, unitTestRunner });
+
+        const packages = importedSpecifiers().filter(
+          (specifier) => !specifier.startsWith('.'),
+        );
+
+        // Both declared packages are imported, and nothing else is: no
+        // `node:` built-in, no platform SDK, no test runner (TD-0021, TD-0025).
+        expect([...new Set(packages)].sort()).toEqual([
+          'inversify',
+          'shared-contracts',
+        ]);
+        for (const source of filesUnder(`${ROOT}/src`).values()) {
+          expect(source).not.toMatch(/node:|react-native|react-dom/);
+          expect(source).not.toMatch(/\brequire\(|\bimport\(/);
+        }
+      },
+    );
+
+    it('loads no kernel value in the spec: the kernel is not compiled for jest', async () => {
+      await sharedKernelGenerator(tree, baseOptions);
+
+      // `HttpMethod` and `HttpRequest` as the contracts library re-exports
+      // them: types only.
+      expect(read(SPEC)).toContain(
+        "import type { HttpMethod, HttpRequest } from 'shared-contracts'",
+      );
+      expect(read(SPEC)).not.toContain('@tactical-ddd/core');
+      expect(read(SPEC)).not.toMatch(
+        /import \{[^}]*\} from 'shared-contracts'/,
+      );
+      // Hand-written doubles only, so the same file runs under both runners
+      // (TD-0017).
+      expect(read(SPEC)).not.toMatch(/\b(?:jest|vi)\./);
+    });
+
+    it('turns the decorator compiler options on in the lib and spec tsconfigs (TD-0017)', async () => {
+      await sharedKernelGenerator(tree, baseOptions);
+
+      for (const file of ['tsconfig.lib.json', 'tsconfig.spec.json']) {
+        const { compilerOptions } = readJson(tree, `${ROOT}/${file}`);
+
+        expect(compilerOptions.experimentalDecorators).toBe(true);
+        expect(compilerOptions.emitDecoratorMetadata).toBe(true);
+        expect(compilerOptions.moduleResolution).toBe('nodenext');
+      }
+    });
+
+    it('lets jest compile the container for the adapter spec', async () => {
+      await sharedKernelGenerator(tree, baseOptions);
+
+      expect(read(`${ROOT}/jest.config.cts`)).toContain('jest.preset.js');
+      expect(read('jest.preset.js')).toContain(
+        "transformIgnorePatterns: ['node_modules/(?!(inversify|@inversifyjs)/)']",
+      );
+    });
+
+    it('writes the same spec for vitest, which runs it on its globals', async () => {
+      const jestTree = createTreeWithEmptyWorkspace();
+      await sharedKernelGenerator(jestTree, baseOptions);
+
+      await sharedKernelGenerator(tree, {
+        ...baseOptions,
+        unitTestRunner: 'vitest',
+      });
+
+      expect(read(SPEC)).toBe(jestTree.read(SPEC, 'utf-8'));
+      expect(read(SPEC)).not.toContain("from 'vitest'");
+
+      const config = [
+        'vite.config.ts',
+        'vite.config.mts',
+        'vitest.config.ts',
+        'vitest.config.mts',
+      ]
+        .map((file) => tree.read(`${ROOT}/${file}`, 'utf-8'))
+        .find((content) => content != null);
+      expect(config).toContain('globals: true');
+      expect(
+        readJson(tree, `${ROOT}/tsconfig.spec.json`).compilerOptions.types,
+      ).toContain('vitest/globals');
+    });
+
+    it('writes no spec into a library without a test runner', async () => {
+      await sharedKernelGenerator(tree, {
+        ...baseOptions,
+        unitTestRunner: 'none',
+      });
+
+      expect([...filesUnder(`${ROOT}/src`).keys()].sort()).toEqual(
+        [ADAPTER, BARREL, CONFIG_PORT].sort(),
+      );
+    });
+
+    describe('beside a contracts library the run did not write', () => {
+      const HTTP_TRANSPORT =
+        'libs/shared/contracts/src/lib/interfaces/http-transport.interface.ts';
+      let warn: jest.SpyInstance;
+
+      beforeEach(() => {
+        warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+      });
+
+      afterEach(() => {
+        warn.mockRestore();
+      });
+
+      const adapterWarnings = (): string[] =>
+        warn.mock.calls
+          .map((call: unknown[]) => String(call[0]))
+          .filter((line) => line.includes(ADAPTER));
+
+      it('warns once that the adapter needs the transport port an earlier contracts library lacks', async () => {
+        // A contracts library as a release before the transport port wrote
+        // it: the generator finds it and does not rewrite it.
+        writeJson(tree, 'libs/shared/contracts/project.json', {
+          name: 'shared-contracts',
+          sourceRoot: 'libs/shared/contracts/src',
+          projectType: 'library',
+        });
+
+        await sharedKernelGenerator(tree, baseOptions);
+
+        expect(tree.exists(ADAPTER)).toBe(true);
+        expect(tree.exists(HTTP_TRANSPORT)).toBe(false);
+        expect(adapterWarnings()).toHaveLength(1);
+        expect(adapterWarnings()[0]).toContain(
+          'imports HttpTransport from shared-contracts',
+        );
+        expect(adapterWarnings()[0]).toContain(HTTP_TRANSPORT);
+      });
+
+      it('says nothing when the same run wrote the port', async () => {
+        await sharedKernelGenerator(tree, baseOptions);
+
+        expect(tree.exists(HTTP_TRANSPORT)).toBe(true);
+        expect(adapterWarnings()).toEqual([]);
+      });
+    });
+
+    describe('on a later run', () => {
+      let log: jest.SpyInstance;
+
+      beforeEach(() => {
+        log = jest.spyOn(console, 'log').mockImplementation(() => undefined);
+      });
+
+      afterEach(() => {
+        log.mockRestore();
+      });
+
+      const adapterLines = (): string[] =>
+        log.mock.calls
+          .map((call: unknown[]) => String(call[0]))
+          .filter((line) => line.includes('fetch-http-transport'));
+
+      it('changes nothing and says nothing about the adapter', async () => {
+        await sharedKernelGenerator(tree, { ...baseOptions, bundler: 'tsc' });
+        const before = filesUnder(ROOT);
+        const workspaceManifest = read('package.json');
+        log.mockClear();
+
+        await sharedKernelGenerator(tree, { ...baseOptions, bundler: 'tsc' });
+
+        expect(filesUnder(ROOT)).toEqual(before);
+        expect(read('package.json')).toBe(workspaceManifest);
+        expect(adapterLines()).toEqual([]);
+      });
+
+      it('writes nothing into an existing library without the adapter and names it once as optional', async () => {
+        // A library as a release before the transport adapter wrote it.
+        await sharedKernelGenerator(tree, { ...baseOptions, bundler: 'tsc' });
+        tree.delete(ADAPTER);
+        tree.delete(CONFIG_PORT);
+        tree.delete(SPEC);
+        tree.write(BARREL, '');
+        updateJson(tree, `${ROOT}/package.json`, (pkg) => {
+          delete pkg.dependencies['shared-contracts'];
+          delete pkg.dependencies.inversify;
+          return pkg;
+        });
+        const before = filesUnder(ROOT);
+        log.mockClear();
+
+        await sharedKernelGenerator(tree, { ...baseOptions, bundler: 'tsc' });
+
+        expect(filesUnder(ROOT)).toEqual(before);
+        expect(adapterLines()).toHaveLength(1);
+        expect(adapterLines()[0]).toContain('Optional');
+        expect(adapterLines()[0]).toContain(ADAPTER);
+        expect(adapterLines()[0]).toContain(CONFIG_PORT);
+        expect(adapterLines()[0]).toContain('by hand');
+        expect(adapterLines()[0]).toContain(
+          'declare shared-contracts and inversify',
+        );
+        expect(adapterLines()[0]).not.toContain('@tactical-ddd/core');
+      });
     });
   });
 
@@ -690,6 +1161,70 @@ describe('shared-kernel generator', () => {
           );
         },
       );
+    });
+
+    describe('what the READMEs promise', () => {
+      beforeEach(async () => {
+        await sharedKernelGenerator(tree, baseOptions);
+      });
+
+      it('names the transport and bus ports in the contracts README, and no earlier port', () => {
+        const readme =
+          tree.read('libs/shared/contracts/README.md', 'utf-8') ?? '';
+
+        expect(readme).toContain('`HttpTransport.$`');
+        expect(readme).toContain('`EventBus.$`');
+        expect(readme).not.toMatch(/HttpClient|\bStore\b/);
+      });
+
+      it('does not let a contracts library import shared-utils in the utils README (TD-0001)', () => {
+        const readme = tree.read('libs/shared/utils/README.md', 'utf-8') ?? '';
+
+        expect(readme).not.toContain('`contracts`/`core`');
+        expect(readme).toMatch(
+          /rejects the import from a `contracts` or a `ports`\s+library/,
+        );
+        expect(readme).toContain('**May import:** `shared-contracts` only.');
+      });
+
+      it('lists what lint allows the infrastructure library and names the transport adapter', () => {
+        const readme =
+          tree.read('libs/shared/infrastructure/README.md', 'utf-8') ?? '';
+
+        expect(readme).toContain(
+          '**May import:** `shared-contracts` and `shared-utils`',
+        );
+        expect(readme).toContain('`FetchHttpTransport`');
+        expect(readme).toContain('`HttpTransport`');
+        expect(readme).toContain('`FetchHttpTransportConfigPort`');
+        expect(readme).toContain('`shared-contracts` and `inversify`');
+        expect(readme).not.toContain('@tactical-ddd/core');
+        // A status is a resolver's to read, never a use case's (TD-0016).
+        expect(readme).toMatch(/Only a\s+resolver/);
+        expect(readme).toMatch(/not the JSON it claims to be/);
+        expect(readme).not.toMatch(/HttpClient|\bStore\b|node:/);
+        expect(readme).not.toContain('or `shared-utils`');
+      });
+
+      it('lists what lint allows a platform infrastructure library and names the transport port', async () => {
+        await sharedKernelGenerator(tree, {
+          ...baseOptions,
+          platforms: ['web'],
+        });
+
+        const readme =
+          tree.read('libs/shared/infrastructure-web/README.md', 'utf-8') ?? '';
+
+        expect(readme).toContain(
+          '**May import:** `shared-contracts`, `shared-utils` and `shared-infrastructure`',
+        );
+        expect(readme).toContain('`HttpTransport`');
+        expect(readme).toContain('`FetchHttpTransport`');
+        expect(readme).not.toMatch(/HttpClient|\bStore\b|node:/);
+        expect(readme).not.toContain(
+          'Imports from a domain library, `shared-utils`',
+        );
+      });
     });
 
     describe('with a prefix', () => {
@@ -782,6 +1317,7 @@ describe('shared-kernel generator', () => {
         const snapshot = () =>
           [
             EVENT_BUS,
+            'libs/shared/contracts/src/lib/interfaces/http-transport.interface.ts',
             BARREL,
             'libs/shared/contracts/package.json',
             'package.json',
@@ -814,6 +1350,90 @@ describe('shared-kernel generator', () => {
         expect(tree.read(BARREL, 'utf-8')).toBe(barrel);
       });
     });
+
+    describe('the transport port (TD-0016)', () => {
+      const INTERFACES = 'libs/shared/contracts/src/lib/interfaces';
+      const HTTP_TRANSPORT = `${INTERFACES}/http-transport.interface.ts`;
+      const HTTP_CLIENT = `${INTERFACES}/http-client.interface.ts`;
+      const STORE = `${INTERFACES}/store.interface.ts`;
+      const BARREL = 'libs/shared/contracts/src/index.ts';
+      // A contracts library as a release before the transport port wrote it.
+      const OLD_HTTP_CLIENT =
+        "export interface HttpClient {\n  get<T>(url: string): Promise<T>;\n}\n\nexport const HttpClient = { $: Symbol.for('HttpClient') };\n";
+      const OLD_STORE =
+        "export interface Store {\n  get<T>(key: string): Promise<T | null>;\n}\n\nexport const Store = { $: Symbol.for('Store') };\n";
+      const OLD_BARREL =
+        "export * from './lib/interfaces/http-client.interface';\nexport * from './lib/interfaces/store.interface';\nexport * from './lib/interfaces/event-bus.interface';\n";
+      let log: jest.SpyInstance;
+
+      beforeEach(async () => {
+        log = jest.spyOn(console, 'log').mockImplementation(() => undefined);
+
+        await sharedKernelGenerator(tree, baseOptions);
+        tree.delete(HTTP_TRANSPORT);
+        tree.write(HTTP_CLIENT, OLD_HTTP_CLIENT);
+        tree.write(STORE, OLD_STORE);
+        tree.write(BARREL, OLD_BARREL);
+        log.mockClear();
+      });
+
+      afterEach(() => {
+        log.mockRestore();
+      });
+
+      const transportLines = () =>
+        log.mock.calls
+          .map((call: unknown[]) => String(call[0]))
+          .filter((line) => line.includes('http-transport.interface.ts'));
+      const contractsSources = () =>
+        tree
+          .children(INTERFACES)
+          .sort((a, b) => a.localeCompare(b))
+          .map((file) => [file, tree.read(`${INTERFACES}/${file}`, 'utf-8')]);
+
+      it('keeps the ports of an earlier release and deletes nothing', async () => {
+        await sharedKernelGenerator(tree, baseOptions);
+
+        expect(tree.read(HTTP_CLIENT, 'utf-8')).toBe(OLD_HTTP_CLIENT);
+        expect(tree.read(STORE, 'utf-8')).toBe(OLD_STORE);
+        expect(tree.read(BARREL, 'utf-8')).toBe(OLD_BARREL);
+      });
+
+      it('does not write the transport port into an existing library and names the file to add by hand', async () => {
+        await sharedKernelGenerator(tree, baseOptions);
+
+        expect(tree.exists(HTTP_TRANSPORT)).toBe(false);
+        expect(transportLines()).toHaveLength(1);
+        expect(transportLines()[0]).toContain(HTTP_TRANSPORT);
+        expect(transportLines()[0]).toContain('by hand');
+        expect(transportLines()[0]).toContain('barrel');
+        expect(transportLines()[0]).toContain('HttpTransport.$');
+      });
+
+      it('says nothing once the file is there', async () => {
+        tree.write(HTTP_TRANSPORT, 'export type HttpTransport = unknown;\n');
+
+        await sharedKernelGenerator(tree, baseOptions);
+
+        expect(transportLines()).toEqual([]);
+        expect(tree.read(HTTP_TRANSPORT, 'utf-8')).toBe(
+          'export type HttpTransport = unknown;\n',
+        );
+      });
+
+      it('changes nothing on a further run', async () => {
+        await sharedKernelGenerator(tree, baseOptions);
+        const sources = contractsSources();
+        const barrel = tree.read(BARREL, 'utf-8');
+        log.mockClear();
+
+        await sharedKernelGenerator(tree, baseOptions);
+
+        expect(contractsSources()).toEqual(sources);
+        expect(tree.read(BARREL, 'utf-8')).toBe(barrel);
+        expect(transportLines()).toHaveLength(1);
+      });
+    });
   });
   describe('file roles (TD-0023)', () => {
     // Every file the generator writes under `libs/**/src` carries a role
@@ -826,8 +1446,22 @@ describe('shared-kernel generator', () => {
       async (_, options) => {
         await sharedKernelGenerator(tree, { ...baseOptions, ...options });
 
-        expect(tree.listChanges().map((change) => change.path)).toContain(
+        const written = tree.listChanges().map((change) => change.path);
+
+        expect(written).toContain(
           'libs/shared/contracts/src/lib/interfaces/event-bus.interface.ts',
+        );
+        expect(written).toContain(
+          'libs/shared/contracts/src/lib/interfaces/http-transport.interface.ts',
+        );
+        expect(written).toContain(
+          'libs/shared/infrastructure/src/lib/fetch-http-transport.adapter.ts',
+        );
+        expect(written).toContain(
+          'libs/shared/infrastructure/src/lib/fetch-http-transport-config.port.ts',
+        );
+        expect(written).toContain(
+          'libs/shared/infrastructure/src/lib/fetch-http-transport.adapter.spec.ts',
         );
         expect(filesWithoutRole(tree)).toEqual([]);
       },

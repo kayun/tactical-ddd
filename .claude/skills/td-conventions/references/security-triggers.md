@@ -16,6 +16,7 @@ packages/nx/src/utils/*-runtime.ts         packages/nx/src/utils/declared-packag
 packages/nx/src/migrations/**
 packages/nx/generators.json                packages/nx/migrations.json
 packages/core/src/lib/resolver*.ts
+packages/nx/src/generators/shared-kernel/files/infrastructure/**
 ```
 
 Why these: `package.json`, the lock file and `.npmrc` define what we publish
@@ -28,6 +29,8 @@ the `init` generator and the `*-runtime.ts`/`declared-packages.ts` helpers
 decide which packages and versions get installed into the user's workspace;
 `migrations` run unattended under `nx migrate` in users' repositories;
 `generators.json` and `migrations.json` are the entry points Nx executes;
-`resolver*.ts` builds HTTP requests from caller input.
+`resolver*.ts` builds HTTP requests from caller input, and the
+`shared-kernel` `files/infrastructure/**` templates are the transport every
+generated workspace sends them through (TD-0026).
 
 Run it by hand for anything else: `/td-security-review --force`.

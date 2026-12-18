@@ -43,6 +43,7 @@ SECURITY_TRIGGERS = [
     "packages/nx/generators.json",
     "packages/nx/migrations.json",
     "packages/core/src/lib/resolver*.ts",
+    "packages/nx/src/generators/shared-kernel/files/infrastructure/**",
 ]
 
 

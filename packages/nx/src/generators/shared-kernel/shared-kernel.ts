@@ -23,6 +23,7 @@ import { resolveLibraryModuleFormat } from '../../utils/resolve-module-format';
 import { libraryExists } from '../../utils/library-exist';
 import { info, warning } from '../../utils/logger';
 import { declareDependencies } from '../../utils/declare-dependencies';
+import { workspacePackageRange } from '../../utils/workspace-package-range';
 import {
   applyDecoratorCompilerOptions,
   applyExportsAwareResolution,
@@ -49,6 +50,17 @@ import {
 /** The bus port the contracts library declares (TD-0022). */
 const EVENT_BUS_INTERFACE = 'src/lib/interfaces/event-bus.interface.ts';
 
+/** The transport port the contracts library declares (TD-0016). */
+const HTTP_TRANSPORT_INTERFACE =
+  'src/lib/interfaces/http-transport.interface.ts';
+
+/** The transport adapter the infrastructure library carries (TD-0016, TD-0025). */
+const FETCH_HTTP_TRANSPORT_ADAPTER = 'src/lib/fetch-http-transport.adapter.ts';
+
+/** The config port declared beside it (TD-0005). */
+const FETCH_HTTP_TRANSPORT_CONFIG_PORT =
+  'src/lib/fetch-http-transport-config.port.ts';
+
 export async function sharedKernelGenerator(
   tree: Tree,
   options: SharedKernelGeneratorSchema,
@@ -57,6 +69,8 @@ export async function sharedKernelGenerator(
   const contractsRoot = `${sharedDirectory}/contracts`;
   const utilsRoot = `${sharedDirectory}/utils`;
   const infrastructureRoot = `${sharedDirectory}/infrastructure`;
+  // The package the transport adapter takes its port from (TD-0005).
+  const contractsPackage = sharedLibraryName(options, 'contracts');
 
   // Install callbacks returned by the delegated `@nx/js:library` generator.
   // They must be returned to Nx so the packages backing the inferred plugins
@@ -95,9 +109,10 @@ export async function sharedKernelGenerator(
       { overwriteStrategy: OverwriteStrategy.Overwrite },
     );
 
-    // The port tokens are typed with `ServiceIdentifier` and the bus alias
-    // with the kernel's `EventBus` — type-only imports, which
-    // `@nx/dependency-checks` counts all the same (TD-0001, TD-0017, TD-0022).
+    // The port tokens are typed with `ServiceIdentifier` and the transport and
+    // bus aliases with the kernel's `HttpTransport` and `EventBus` — type-only
+    // imports, which `@nx/dependency-checks` counts all the same (TD-0001,
+    // TD-0016, TD-0017, TD-0022).
     declareDependencies(tree, contractsRoot, {
       [CORE_PACKAGE]: coreVersion(tree),
       [INVERSIFY_PACKAGE]: inversifyVersion(tree),
@@ -118,6 +133,15 @@ export async function sharedKernelGenerator(
     if (!tree.exists(eventBusInterface)) {
       info(
         `Add ${eventBusInterface} by hand (EventBus alias, EventHandler re-export, EventBus.$ token), export it from the barrel and declare ${CORE_PACKAGE} in its package.json (TD-0022).`,
+      );
+    }
+
+    // TD-0016: the same for the transport port; no generator deletes a file,
+    // so the ports of an earlier release stay where they are.
+    const httpTransportInterface = `${contractsRoot}/${HTTP_TRANSPORT_INTERFACE}`;
+    if (!tree.exists(httpTransportInterface)) {
+      info(
+        `Add ${httpTransportInterface} by hand (HttpTransport alias over the kernel port, HttpRequest/HttpMethod/HttpQuery re-export, HttpTransport.$ token) and export it from the barrel; an existing http-client.interface.ts or store.interface.ts may stay (TD-0016).`,
       );
     }
   }
@@ -183,18 +207,75 @@ export async function sharedKernelGenerator(
 
     applyJestConfigNodeTypes(tree, infrastructureRoot);
 
+    const type = resolveLibraryModuleFormat(tree, infrastructureRoot);
+
     tree.delete(`${infrastructureRoot}/src/lib/shared-infrastructure.ts`);
     tree.delete(`${infrastructureRoot}/src/lib/shared-infrastructure.spec.ts`);
-    tree.write(`${infrastructureRoot}/src/index.ts`, '');
+    // The transport adapter, its config port, its spec and the barrel that
+    // exports the first two (TD-0005, TD-0016, TD-0025). The adapter
+    // implements the port the contracts library declares, so it names that
+    // package and not the kernel the port aliases.
     generateFiles(
       tree,
       resolve(__dirname, 'files/infrastructure'),
       infrastructureRoot,
-      { prefix: options.prefix ?? '' },
+      {
+        esm: type === ModuleFormat.EsModule,
+        prefix: options.prefix ?? '',
+        contractsPackage,
+      },
       { overwriteStrategy: OverwriteStrategy.Overwrite },
     );
+
+    // A library without a test runner has no spec tsconfig and no test
+    // target: the spec would be linted and built as a source file.
+    if (options.unitTestRunner === 'none') {
+      tree.delete(
+        `${infrastructureRoot}/src/lib/fetch-http-transport.adapter.spec.ts`,
+      );
+    }
+
+    // Exactly what the generated files import (TD-0024): the adapter names
+    // `HttpTransport` and `HttpRequest` of the contracts library — type-only
+    // imports, which `@nx/dependency-checks` counts all the same — and the
+    // container's decorators; the config port types its token with
+    // `ServiceIdentifier`. The sibling library goes in through the workspace
+    // protocol (TD-0017). The kernel is not declared: no generated file
+    // imports it.
+    declareDependencies(tree, infrastructureRoot, {
+      [contractsPackage]: workspacePackageRange(tree),
+      [INVERSIFY_PACKAGE]: inversifyVersion(tree),
+    });
+    // A contracts library of an earlier release is not rewritten, so it may
+    // lack the port the adapter was just written against.
+    const httpTransportInterface = `${contractsRoot}/${HTTP_TRANSPORT_INTERFACE}`;
+    if (!tree.exists(httpTransportInterface)) {
+      warning(
+        `${infrastructureRoot}/${FETCH_HTTP_TRANSPORT_ADAPTER} imports HttpTransport from ${contractsPackage}, which does not declare it: the library will not compile until ${httpTransportInterface} is added and exported from the barrel (TD-0016).`,
+      );
+    }
+    // The same sequence a domain's `core` gets: `@injectable()`/`@inject()`
+    // compile, the container's `exports`-only manifest resolves, and jest
+    // compiles the container for the adapter's spec (TD-0017).
+    applyDecoratorCompilerOptions(tree, infrastructureRoot);
+    const installTransform = applyContainerJestTransform(
+      tree,
+      infrastructureRoot,
+    );
+    if (installTransform) {
+      tasks.push(installTransform);
+    }
   } else {
     info(`Infrastructure library already exists at ${infrastructureRoot}`);
+
+    // TD-0016: an existing library is not written to; one generated before
+    // the transport adapter may take it by hand, or keep the transport it has.
+    const adapter = `${infrastructureRoot}/${FETCH_HTTP_TRANSPORT_ADAPTER}`;
+    if (!tree.exists(adapter)) {
+      info(
+        `Optional: add ${adapter} by hand (FetchHttpTransport, the HttpTransport of ${contractsPackage} over the global fetch) with ${infrastructureRoot}/${FETCH_HTTP_TRANSPORT_CONFIG_PORT} beside it, export both from the barrel and declare ${contractsPackage} and ${INVERSIFY_PACKAGE} in its package.json (TD-0005, TD-0016, TD-0025).`,
+      );
+    }
   }
 
   // TD-0020: the platform variants of `infrastructure` (every platform) and

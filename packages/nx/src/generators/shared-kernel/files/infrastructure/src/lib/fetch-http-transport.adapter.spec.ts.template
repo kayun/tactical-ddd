@@ -1,0 +1,260 @@
+import type { HttpMethod, HttpRequest } from '<%= contractsPackage %>';
+
+import {
+  FetchHttpTransport,
+  FetchHttpTransportError,
+} from './fetch-http-transport.adapter<% if (esm) { %>.js<% } %>';
+import type { FetchHttpTransportConfig } from './fetch-http-transport-config.port<% if (esm) { %>.js<% } %>';
+
+/** What the double of `fetch` was called with. */
+type FetchCall = Readonly<{
+  url: string;
+  init: Parameters<typeof fetch>[1];
+}>;
+
+// The verbs as the wire has them. `HttpMethod` is a run-time enum of the
+// kernel, which the contracts library re-exports as a type; the adapter needs
+// its type only, and so does this spec.
+const GET = 'GET' as HttpMethod;
+const POST = 'POST' as HttpMethod;
+
+describe('FetchHttpTransport', () => {
+  const realFetch = globalThis.fetch;
+  let calls: FetchCall[];
+  let respond: () => Response;
+
+  const transport = (
+    config: FetchHttpTransportConfig = { baseUrl: 'https://api.example.test' },
+  ): FetchHttpTransport =>
+    new FetchHttpTransport({ getFetchHttpTransportConfig: () => config });
+
+  const request = (overrides: Partial<HttpRequest> = {}): HttpRequest => ({
+    method: GET,
+    url: '/accounts',
+    ...overrides,
+  });
+
+  const json = (value: unknown, status = 200): Response =>
+    new Response(JSON.stringify(value), {
+      status,
+      headers: { 'content-type': 'application/json; charset=utf-8' },
+    });
+
+  const lastCall = (): FetchCall => {
+    const call = calls[calls.length - 1];
+
+    if (call === undefined) {
+      throw new Error('fetch was not called');
+    }
+
+    return call;
+  };
+
+  const sentHeader = (name: string): string | null =>
+    new Headers(lastCall().init?.headers).get(name);
+
+  beforeEach(() => {
+    calls = [];
+    respond = () => new Response(null, { status: 204 });
+    globalThis.fetch = (input, init) => {
+      calls.push({ url: String(input), init });
+
+      return Promise.resolve(respond());
+    };
+  });
+
+  afterEach(() => {
+    globalThis.fetch = realFetch;
+  });
+
+  describe('url', () => {
+    it('joins the base url and the request url with one slash', async () => {
+      await transport({ baseUrl: 'https://api.example.test/v1/' }).send(
+        request({ url: '/accounts/42' }),
+      );
+
+      expect(lastCall().url).toBe('https://api.example.test/v1/accounts/42');
+      expect(lastCall().init?.method).toBe('GET');
+    });
+
+    it('adds the slash neither side brings', async () => {
+      await transport({ baseUrl: 'https://api.example.test/v1' }).send(
+        request({ url: 'accounts' }),
+      );
+
+      expect(lastCall().url).toBe('https://api.example.test/v1/accounts');
+    });
+
+    it('serialises the query and drops its undefined entries', async () => {
+      await transport().send(
+        request({
+          query: { page: 2, active: false, search: 'a b', cursor: undefined },
+        }),
+      );
+
+      expect(lastCall().url).toBe(
+        'https://api.example.test/accounts?page=2&active=false&search=a+b',
+      );
+    });
+
+    it('adds no question mark when nothing is left of the query', async () => {
+      await transport().send(request({ query: { cursor: undefined } }));
+
+      expect(lastCall().url).toBe('https://api.example.test/accounts');
+    });
+  });
+
+  describe('body and headers', () => {
+    it('sends the body as JSON and says so', async () => {
+      await transport().send(request({ method: POST, body: { name: 'Ada' } }));
+
+      expect(lastCall().init?.method).toBe('POST');
+      expect(lastCall().init?.body).toBe('{"name":"Ada"}');
+      expect(sentHeader('content-type')).toBe('application/json');
+    });
+
+    it('sends no body and no content type for a request without one', async () => {
+      await transport().send(request());
+
+      expect(lastCall().init?.body).toBeUndefined();
+      expect(sentHeader('content-type')).toBeNull();
+    });
+
+    it('sends the configured headers, and lets a request header of the same name win', async () => {
+      await transport({
+        baseUrl: 'https://api.example.test',
+        headers: { accept: 'application/json', 'x-client': 'configured' },
+      }).send(request({ headers: { 'X-Client': 'request' } }));
+
+      expect(sentHeader('accept')).toBe('application/json');
+      expect(sentHeader('x-client')).toBe('request');
+    });
+
+    it('reads the config on every request', async () => {
+      let baseUrl = 'https://one.example.test';
+      const adapter = new FetchHttpTransport({
+        getFetchHttpTransportConfig: () => ({ baseUrl }),
+      });
+
+      await adapter.send(request());
+      baseUrl = 'https://two.example.test';
+      await adapter.send(request());
+
+      expect(calls.map((call) => call.url)).toEqual([
+        'https://one.example.test/accounts',
+        'https://two.example.test/accounts',
+      ]);
+    });
+  });
+
+  describe('response', () => {
+    it('parses a JSON response', async () => {
+      respond = () => json({ id: '42', name: 'Ada' });
+
+      await expect(transport().send(request())).resolves.toEqual({
+        id: '42',
+        name: 'Ada',
+      });
+    });
+
+    it('returns any other content as text', async () => {
+      respond = () =>
+        new Response('pong', { headers: { 'content-type': 'text/plain' } });
+
+      await expect(transport().send(request())).resolves.toBe('pong');
+    });
+
+    it('resolves with undefined for a response without content', async () => {
+      respond = () => new Response(null, { status: 204 });
+
+      await expect(transport().send(request())).resolves.toBeUndefined();
+    });
+  });
+
+  describe('failure', () => {
+    it('rejects on a status outside 2xx with the status and the parsed body', async () => {
+      respond = () => json({ code: 'name-taken' }, 422);
+
+      const failure: unknown = await transport()
+        .send(request({ method: POST, body: { name: 'Ada' } }))
+        .catch((error: unknown) => error);
+
+      expect(failure).toBeInstanceOf(FetchHttpTransportError);
+      expect(failure).toMatchObject({
+        name: 'FetchHttpTransportError',
+        status: 422,
+        body: { code: 'name-taken' },
+      });
+    });
+
+    it('keeps the query out of the message', async () => {
+      respond = () => new Response('gone', { status: 404 });
+
+      const failure: unknown = await transport()
+        .send(request({ query: { token: 'secret' } }))
+        .catch((error: unknown) => error);
+
+      expect(failure).toMatchObject({
+        message: 'GET https://api.example.test/accounts failed with 404',
+        status: 404,
+        body: 'gone',
+      });
+    });
+
+    it('keeps the status when a failed response is not the JSON it claims to be', async () => {
+      respond = () =>
+        new Response('<html>Bad Gateway</html>', {
+          status: 502,
+          headers: { 'content-type': 'application/json' },
+        });
+
+      const failure: unknown = await transport()
+        .send(request())
+        .catch((error: unknown) => error);
+
+      expect(failure).toMatchObject({
+        status: 502,
+        body: '<html>Bad Gateway</html>',
+      });
+    });
+
+    it('rejects with the status and the text when a 2xx response is not the JSON it claims to be', async () => {
+      respond = () =>
+        new Response('<html>Sign in</html>', {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+
+      const failure: unknown = await transport()
+        .send(request({ query: { token: 'secret' } }))
+        .catch((error: unknown) => error);
+
+      expect(failure).toBeInstanceOf(FetchHttpTransportError);
+      expect(failure).toMatchObject({
+        name: 'FetchHttpTransportError',
+        message: 'GET https://api.example.test/accounts returned invalid JSON',
+        status: 200,
+        body: '<html>Sign in</html>',
+        cause: expect.any(SyntaxError),
+      });
+    });
+
+    it('carries no cause when the server answered outside 2xx', async () => {
+      respond = () => json({ code: 'name-taken' }, 422);
+
+      const failure: unknown = await transport()
+        .send(request())
+        .catch((error: unknown) => error);
+
+      expect(failure).toBeInstanceOf(FetchHttpTransportError);
+      expect(failure).not.toHaveProperty('cause');
+    });
+
+    it('rejects with the error fetch itself threw', async () => {
+      const offline = new TypeError('fetch failed');
+      globalThis.fetch = () => Promise.reject(offline);
+
+      await expect(transport().send(request())).rejects.toBe(offline);
+    });
+  });
+});

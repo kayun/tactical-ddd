@@ -1,6 +1,6 @@
 # TD-0017 — inversify is the container, and the application is its composition root
 
-- **Status:** accepted; amended 2026-11-13 (the Lit bridge: `provideContainer` and `InjectionController` from `@tactical-ddd/lit`, wrapped by `<Name>FacadeController`), 2026-12-01 (the framework-agnostic preset scaffolds nothing in `features`, so that library gets no module, no hook and none of the compiler settings), 2026-12-10 (`useContainer` in `@tactical-ddd/react`: the container, or what a selector makes of it once per mount; the bridges type their tokens with `ServiceToken<T>` from `@tactical-ddd/core`, the shape of `ServiceIdentifier<T>`), 2026-12-17 (a facade carries no lifecycle: no `initialize`/`start`/`stop`/`shutdown`/`dispose` on a facade interface; that is `start<Name>` and its disposer), 2026-12-18 (a domain config port is declared in the context's `ports` library, not `contracts`; a workspace that declared one in `contracts` moves it; `ports` takes the type-only `inversify` import and the workspace-protocol declaration, see TD-0024)
+- **Status:** accepted; amended 2026-11-13 (the Lit bridge: `provideContainer` and `InjectionController` from `@tactical-ddd/lit`, wrapped by `<Name>FacadeController`), 2026-12-01 (the framework-agnostic preset scaffolds nothing in `features`, so that library gets no module, no hook and none of the compiler settings), 2026-12-10 (`useContainer` in `@tactical-ddd/react`: the container, or what a selector makes of it once per mount; the bridges type their tokens with `ServiceToken<T>` from `@tactical-ddd/core`, the shape of `ServiceIdentifier<T>`), 2026-12-17 (a facade carries no lifecycle: no `initialize`/`start`/`stop`/`shutdown`/`dispose` on a facade interface; that is `start<Name>` and its disposer), 2026-12-18 (a domain config port is declared in the context's `ports` library, not `contracts`; a workspace that declared one in `contracts` moves it; `ports` takes the type-only `inversify` import and the workspace-protocol declaration, see TD-0024); amendment proposed 2026-12-18 (an application whose generated `composition-root.spec.ts` runs under jest and whose root imports the kernel carries its own `transformIgnorePatterns` for the container and `@tactical-ddd/core`; the application declares, the same way as `core` and `features`, each domain `contracts` package its generated `composition-root.spec.ts` imports a facade token from)
 - **Date:** 2026-11-05
 - **Scope:** how a domain's classes are registered for dependency injection, what the `core` and `features` barrels export, where the one `Container` lives, and how React, Vue and Lit reach it
 
@@ -175,7 +175,14 @@ and `@inversifyjs/*` through `transformIgnorePatterns` — written once, by
 `init` or the first `domain` run, as the last entry of the preset object so
 the Nx preset spread cannot override it; every library on the workspace preset
 inherits it, and only a library in a workspace without the preset gets the
-entry in its own `jest.config`. A `babel-jest` library compiles the two
+entry in its own `jest.config`. An application whose root spec runs under
+jest and whose root imports `@tactical-ddd/core` as a value (its bus is live,
+TD-0022) carries a list of its own in its `jest.config`: the container and the
+kernel in one lookahead, a superset of the preset's, because a config's list
+replaces the preset's rather than adding to it; the preset keeps naming the
+container only, since no library imports the kernel as a value. Removing the
+kernel from that list breaks the root spec. _(Amendment proposed
+2026-12-18.)_ A `babel-jest` library compiles the two
 packages with `@babel/preset-env` in a transform entry of its own — the preset
 is added to the workspace's `devDependencies` when it manages no version of
 it. esbuild and vitest need only `experimentalDecorators`, because every
@@ -248,7 +255,11 @@ parameter carries `@inject`. Nothing imports `reflect-metadata`.
   `inversify` and every `core` and `features` library it loads in the
   application's `package.json`, as `workspace:*` (`*` under npm, which has no
   such protocol). An application that imports a context's `ports` declares it
-  the same way (TD-0024). _(Amended 2026-12-18.)_
+  the same way (TD-0024). _(Amended 2026-12-18.)_ The root spec
+  (TD-0003) is the one application file that imports a domain's `contracts`,
+  for the `<Name>Facade.$` token; the application declares each such
+  `contracts` package the same way, and the generator adds it with the spec.
+  _(Amendment proposed 2026-12-18.)_
 - `@tactical-ddd/react`, `@tactical-ddd/vue` and `@tactical-ddd/lit` list
   `inversify` in `peerDependencies` and import only types from it.
 - Specs construct classes with `new` and hand-written doubles; decorators do
