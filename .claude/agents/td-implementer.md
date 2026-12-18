@@ -2,7 +2,7 @@
 name: td-implementer
 description: Implementer for tactical-ddd. Writes TypeScript for the Nx generators (dev-time) and the runtime packages (core, react, vue) with their tests inside the dev-time/run-time and module boundaries, runs the Nx gate, and in fix mode applies review or gate findings one by one with a written response per finding. Used by /td-feature; can be used directly for a scoped change.
 model: inherit
-maxTurns: 80
+maxTurns: 150
 omitClaudeMd: true
 ---
 

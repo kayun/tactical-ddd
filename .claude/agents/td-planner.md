@@ -4,7 +4,7 @@ description: Planner for tactical-ddd. Three modes named in the prompt - task-pl
 model: opus
 effort: high
 tools: Read, Grep, Bash, Write
-maxTurns: 40
+maxTurns: 80
 omitClaudeMd: true
 ---
 
