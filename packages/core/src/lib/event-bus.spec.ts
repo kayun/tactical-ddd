@@ -95,6 +95,18 @@ describe('DomainEventBus', () => {
     expect(seen).toEqual(['1']);
   });
 
+  it('keeps a later subscriber when an earlier unsubscribe runs again', () => {
+    const seen: string[] = [];
+    const stopFirst = bus.on('BeneficiaryAdded', () => undefined);
+
+    stopFirst();
+    bus.on('BeneficiaryAdded', (e) => void seen.push(e.id));
+    stopFirst();
+    bus.publish(added('1'));
+
+    expect(seen).toEqual(['1']);
+  });
+
   it('honours an unsubscribe made during delivery', () => {
     const seen: string[] = [];
 

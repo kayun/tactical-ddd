@@ -129,7 +129,8 @@ export class DomainEventBus<
     return () => {
       forType.delete(handler as EventHandler<TEvent>);
 
-      if (forType.size === 0) {
+      // A late second call must not drop a set a newer subscription created.
+      if (forType.size === 0 && this.handlers.get(type) === forType) {
         this.handlers.delete(type);
       }
     };
