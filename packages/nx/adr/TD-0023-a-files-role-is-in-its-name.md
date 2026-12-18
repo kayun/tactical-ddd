@@ -1,8 +1,8 @@
 # TD-0023 — A file's role is in its name
 
-- **Status:** accepted; amended 2026-12-18 (the table is the default convention; binding only for the files generators write)
+- **Status:** accepted; amended 2026-12-18 (the table is the default convention; binding only for the files generators write; `.port.ts` means not published, in `core`, in the context's `ports` library or beside the shared adapter it configures; `.repository.ts` and `.resolver.ts` only in `core`, see TD-0024, TD-0025; a domain interceptor is attached by `start<Name>` only, see TD-0016)
 - **Date:** 2026-12-17
-- **Scope:** the names of the files under `libs/*/{contracts,core,features}/src/lib/**` and `libs/shared/{contracts,infrastructure}/src/lib/**` — which suffix states which role, in which layer and folder a suffix may appear, and what a generator template is allowed to write; extends the file-name line of [TD-0011](./TD-0011-one-primitive-per-concept.md)
+- **Scope:** the names of the files under `libs/*/{contracts,ports,core,features}/src/lib/**` and `libs/shared/{contracts,infrastructure*}/src/lib/**` — which suffix states which role, in which layer and folder a suffix may appear, and what a generator template is allowed to write; extends the file-name line of [TD-0011](./TD-0011-one-primitive-per-concept.md)
 
 ## Context
 
@@ -59,31 +59,34 @@ convention a workspace follows unless it records its own naming in its
 written once, singular, and never doubled into the base name
 (`sign-in-use-case.ts`, `sign-in.usecase.ts`, `auth.types.ts` are not roles).
 
-| Suffix                         | The file holds                                                                                                                                                          | Lives in                                                                                                       | Record                    |
-| ------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- | ------------------------- |
-| `.interface.ts`                | an interface a `contracts` library **publishes**, with its `$` token: a facade type, a port another library or the application implements                               | `contracts/src/lib/interfaces/`                                                                                | TD-0001, TD-0002          |
-| `.dto.ts`                      | a data shape that crosses a boundary, no behaviour                                                                                                                      | `contracts/src/lib/dto/`                                                                                       | TD-0001, TD-0011          |
-| `.event.ts`                    | the event types one publisher declares (one fact, or that publisher's union of facts)                                                                                   | `contracts/src/lib/events/`                                                                                    | TD-0003, TD-0009          |
-| `.enum.ts`                     | one string enum                                                                                                                                                         | `contracts/src/lib/enums/`                                                                                     | TD-0001                   |
-| `.type.ts`                     | type aliases about one concept: an outcome, a state, a config shape, a machine's context and events                                                                     | `contracts/src/lib/types/`; in `core`/`features`, beside the file whose types it declares                      | TD-0001                   |
-| `.token.ts`                    | a token whose type is declared elsewhere — a multi-bound collection, a value                                                                                            | `contracts/src/lib/tokens/`                                                                                    | TD-0001, TD-0017          |
-| `.entity.ts` · `.aggregate.ts` | one `Entity` · one `AggregateRoot`                                                                                                                                      | `core/src/lib/domain/entities/` · `domain/aggregates/`                                                         | TD-0011, TD-0013          |
-| `.value-object.ts`             | one `ValueObject`                                                                                                                                                       | `core/src/lib/domain/value-objects/`                                                                           | TD-0011                   |
-| `.error.ts`                    | one error class: a `DomainError` in `domain`, an ordinary `Error` an adapter throws in `infrastructure`                                                                 | `core/src/lib/domain/errors/`; beside the adapter that throws it                                               | TD-0011                   |
-| `.service.ts`                  | a domain service (a rule over several domain objects) · an application service (owns a long-lived actor whose state the facade publishes)                               | `core/src/lib/domain/services/` · `core/src/lib/application/services/`                                         | TD-0004, TD-0011          |
-| `.facade.ts`                   | `Core<Name>Facade`, one per domain                                                                                                                                      | `core/src/lib/application/` (no subfolder)                                                                     | TD-0002                   |
-| `.use-case.ts`                 | one `UseCase`                                                                                                                                                           | `core/src/lib/application/use-cases/`                                                                          | TD-0011                   |
-| `.port.ts`                     | a port the domain's `core` declares **for itself**, with its `$` token                                                                                                  | `core/src/lib/application/ports/`                                                                              | TD-0004, TD-0012, TD-0016 |
-| `.event-handler.ts`            | one `*EventHandler`                                                                                                                                                     | `core/src/lib/application/event-handlers/`                                                                     | TD-0009                   |
-| `.machine.ts`                  | one state machine: business state · a screen flow                                                                                                                       | `core/src/lib/application/machines/` · `features/src/lib/machines/`                                            | TD-0017                   |
-| `.factory.ts`                  | a factory a module binds, building what sits beside it (a machine's actor)                                                                                              | the folder of what it builds (`machines/`)                                                                     | TD-0017                   |
-| `.resolver.ts`                 | one endpoint, `extends HttpResolver` or implements `Resolver`                                                                                                           | `core/src/lib/infrastructure/resolvers/`, or an `infrastructure` library                                       | TD-0016                   |
-| `.repository.ts`               | a repository adapter (the port is a `.port.ts`)                                                                                                                         | `core/src/lib/infrastructure/repositories/`, or an `infrastructure` library                                    | TD-0012, TD-0015          |
-| `.interceptor.ts`              | one transport interceptor                                                                                                                                               | `shared/infrastructure/src/lib/`; `core/src/lib/infrastructure/interceptors/` when it needs the domain's state | TD-0016                   |
-| `.adapter.ts`                  | any other adapter: storage, keychain, socket channel, device API                                                                                                        | `core/src/lib/infrastructure/adapters/`, or an `infrastructure` library (`shared/infrastructure` included)     | TD-0004                   |
-| `.module.ts`                   | a library's `ContainerModule` (`<name>CoreModule` + `start<Name>`, `<name>FeaturesModule`, an infrastructure library's module) — one per library, `<project>.module.ts` | `src/lib/` of the library it binds (no subfolder)                                                              | TD-0017                   |
-| `.controller.ts`               | a Lit reactive controller over a facade                                                                                                                                 | `features/src/lib/controllers/`                                                                                | TD-0017                   |
-| `.testing.ts`                  | test doubles — a fake port, an in-memory adapter, a builder — for specs only                                                                                            | beside what it doubles, or in a `type:testing` library                                                         | TD-0017, TD-0018          |
+| Suffix                         | The file holds                                                                                                                                                          | Lives in                                                                                                                                                                       | Record                                      |
+| ------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------- |
+| `.interface.ts`                | an interface a `contracts` library **publishes**, with its `$` token: a facade type, or a port in `shared/contracts` that every context may consume (TD-0025 rows 5, 7) | `contracts/src/lib/interfaces/`                                                                                                                                                | TD-0001, TD-0002                            |
+| `.dto.ts`                      | a data shape that crosses a boundary, no behaviour                                                                                                                      | `contracts/src/lib/dto/`                                                                                                                                                       | TD-0001, TD-0011                            |
+| `.event.ts`                    | the event types one publisher declares (one fact, or that publisher's union of facts)                                                                                   | `contracts/src/lib/events/`                                                                                                                                                    | TD-0003, TD-0009                            |
+| `.enum.ts`                     | one string enum                                                                                                                                                         | `contracts/src/lib/enums/`                                                                                                                                                     | TD-0001                                     |
+| `.type.ts`                     | type aliases about one concept: an outcome, a state, a config shape, a machine's context and events                                                                     | `contracts/src/lib/types/`; in `core`/`features`, beside the file whose types it declares                                                                                      | TD-0001                                     |
+| `.token.ts`                    | a token whose type is declared elsewhere — a multi-bound collection, a value                                                                                            | `contracts/src/lib/tokens/`                                                                                                                                                    | TD-0001, TD-0017                            |
+| `.entity.ts` · `.aggregate.ts` | one `Entity` · one `AggregateRoot`                                                                                                                                      | `core/src/lib/domain/entities/` · `domain/aggregates/`                                                                                                                         | TD-0011, TD-0013                            |
+| `.value-object.ts`             | one `ValueObject`                                                                                                                                                       | `core/src/lib/domain/value-objects/`                                                                                                                                           | TD-0011                                     |
+| `.error.ts`                    | one error class: a `DomainError` in `domain`, an ordinary `Error` an adapter throws in `infrastructure`                                                                 | `core/src/lib/domain/errors/`; beside the adapter that throws it                                                                                                               | TD-0011                                     |
+| `.service.ts`                  | a domain service (a rule over several domain objects) · an application service (owns a long-lived actor whose state the facade publishes)                               | `core/src/lib/domain/services/` · `core/src/lib/application/services/`                                                                                                         | TD-0004, TD-0011                            |
+| `.facade.ts`                   | `Core<Name>Facade`, one per domain                                                                                                                                      | `core/src/lib/application/` (no subfolder)                                                                                                                                     | TD-0002                                     |
+| `.use-case.ts`                 | one `UseCase`                                                                                                                                                           | `core/src/lib/application/use-cases/`                                                                                                                                          | TD-0011                                     |
+| `.port.ts`                     | a port that is **not published**, with its `$` token                                                                                                                    | `core/src/lib/application/ports/`; `ports/src/lib/` when a platform adapter or the application implements it; as `<x>-config.port.ts`, beside the shared adapter it configures | TD-0004, TD-0012, TD-0016, TD-0024, TD-0025 |
+| `.event-handler.ts`            | one `*EventHandler`                                                                                                                                                     | `core/src/lib/application/event-handlers/`                                                                                                                                     | TD-0009                                     |
+| `.machine.ts`                  | one state machine: business state · a screen flow                                                                                                                       | `core/src/lib/application/machines/` · `features/src/lib/machines/`                                                                                                            | TD-0017                                     |
+| `.factory.ts`                  | a factory a module binds, building what sits beside it (a machine's actor)                                                                                              | the folder of what it builds (`machines/`)                                                                                                                                     | TD-0017                                     |
+| `.resolver.ts`                 | one endpoint, `extends HttpResolver` or implements `Resolver`                                                                                                           | `core/src/lib/infrastructure/resolvers/` only                                                                                                                                  | TD-0016, TD-0025                            |
+| `.repository.ts`               | a repository adapter (the port is a `.port.ts`)                                                                                                                         | `core/src/lib/infrastructure/repositories/` only                                                                                                                               | TD-0012, TD-0015, TD-0025                   |
+| `.interceptor.ts`              | one transport interceptor                                                                                                                                               | `shared/infrastructure/src/lib/`; `core/src/lib/infrastructure/interceptors/` when it needs the domain's state                                                                 | TD-0016                                     |
+| `.adapter.ts`                  | any other adapter: storage, keychain, socket channel, device API                                                                                                        | `core/src/lib/infrastructure/adapters/`; `src/lib/` of an `infrastructure-<platform>` or `shared/infrastructure*` library                                                      | TD-0004, TD-0020, TD-0025                   |
+| `.module.ts`                   | a library's `ContainerModule` (`<name>CoreModule` + `start<Name>`, `<name>FeaturesModule`, an infrastructure library's module) — one per library, `<project>.module.ts` | `src/lib/` of the library it binds (no subfolder)                                                                                                                              | TD-0017                                     |
+| `.controller.ts`               | a Lit reactive controller over a facade                                                                                                                                 | `features/src/lib/controllers/`                                                                                                                                                | TD-0017                                     |
+| `.testing.ts`                  | test doubles — a fake port, an in-memory adapter, a builder — for specs only                                                                                            | beside what it doubles, or in a `type:testing` library                                                                                                                         | TD-0017, TD-0018                            |
+
+_(Amended 2026-12-18: the `.interface.ts`, `.port.ts`, `.resolver.ts`,
+`.repository.ts` and `.adapter.ts` rows.)_
 
 Three names sit outside the table on purpose: `index.ts` (the barrel), a
 React hook or Vue composable named by the framework's own prefix
@@ -93,13 +96,22 @@ A file without a role suffix is a private helper of the folder it sits in —
 a pure function, a constant — never a class a module binds and never a
 subclass of a kernel primitive.
 
-**`.interface.ts` is published, `.port.ts` is private.** A `contracts`
-library holds no `.port.ts`; a `core` library holds no `.interface.ts`. The
-suffix then answers TD-0002's question without the path: a `.port.ts`
-imported from outside its `core` is a deep import, an `.interface.ts` is the
-published language. A port another library implements (`HttpClient`,
-`Store`, a config port the application implements) is published, so it is an
-`.interface.ts` — as the `shared-kernel` template already names it.
+**`.interface.ts` is published, `.port.ts` is not.** _(Amended 2026-12-18.)_
+A `contracts` library holds no `.port.ts`; a `core` and a `ports` library hold
+no `.interface.ts`. The suffix then answers TD-0002's question without the
+path: an `.interface.ts` is the published language, and a `.port.ts` is a seam
+of the context that declares it — imported from outside its `core` it is a
+deep import, and in a `ports` library it is visible to that context and the
+application only
+([TD-0024](./TD-0024-a-contexts-ports-live-in-its-ports-library.md)).
+A port every context may consume (`HttpClient`, `Store`, `EventBus`, a
+transport's driving port) is published, so it is a `shared/contracts`
+`.interface.ts` — as the `shared-kernel` template already names it. A port a
+platform adapter or the application implements is a `.port.ts` in the
+context's `ports` library, and a shared adapter's config port is a
+`<x>-config.port.ts` beside that adapter
+([TD-0025](./TD-0025-a-port-and-its-adapter-have-one-placement-table.md),
+rows 2, 4 and 6).
 
 **One role per file.** A file holds the role its suffix names and only the
 companions that role cannot be declared without: a type and its `$` token
@@ -174,14 +186,18 @@ renames them.
 ## Consequences for code
 
 - A file a generator writes takes its suffix from the table, in the layer the
-  table gives. A new file the team writes in `contracts`, `core` or `features`
-  follows the table, or the workspace's recorded scheme; a class bound in a
-  module lives in a file with a role suffix.
+  table gives. A new file the team writes in `contracts`, `ports`, `core` or
+  `features` follows the table, or the workspace's recorded scheme; a class
+  bound in a module lives in a file with a role suffix.
 - A `core` port with its token is `application/ports/<x>.port.ts`; its adapter
   is `infrastructure/resolvers/<x>.resolver.ts`,
   `infrastructure/repositories/<x>.repository.ts` or
-  `infrastructure/adapters/<x>.adapter.ts`. A port another library implements
-  is a `contracts/src/lib/interfaces/<x>.interface.ts`.
+  `infrastructure/adapters/<x>.adapter.ts`. A port a platform adapter or the
+  application implements is `libs/<context>/ports/src/lib/<x>.port.ts`; a
+  shared adapter's config port is `<x>-config.port.ts` beside the adapter; a
+  port every context may consume is
+  `libs/shared/contracts/src/lib/interfaces/<x>.interface.ts` (TD-0025).
+  _(Amended 2026-12-18.)_
 - A spec names its subject in full; a test double is a `.testing.ts`, imported
   only by specs, other `.testing.ts` files and `type:testing` libraries.
 - Records that state a signal by role name the suffix: "a `*.machine.ts`",
@@ -193,7 +209,9 @@ renames them.
   - [TD-0016](./TD-0016-one-resolver-per-endpoint.md) says interceptors go in
     `shared/infrastructure`; it gets a dated amendment allowing
     `core/src/lib/infrastructure/interceptors/` for an interceptor that needs
-    its domain's state, bound onto the transport by the composition root.
+    its domain's state, attached to the transport by the domain's
+    `start<Name>` hook; it is not exported, so the composition root cannot
+    bind it (TD-0016, amended 2026-12-18). _(Amended 2026-12-18.)_
   - [TD-0011](./TD-0011-one-primitive-per-concept.md)'s file-name line gets a
     pointer to this record.
   - The `domain` and `shared-kernel` generator specs assert that every file
@@ -206,14 +224,16 @@ In a workspace that keeps the default table (a workspace with its own recorded
 scheme checks the same signals against it):
 
 - A `*.port.ts` under `libs/*/contracts/**`, or a `*.interface.ts` under
-  `libs/*/core/**`.
+  `libs/*/core/**` or under `libs/*/ports/**`. _(Amended 2026-12-18.)_
 - A synonym in `git diff --name-only`:
   `grep -E '\.(types|events|dtos|enums|tokens|ports|usecase)\.ts$|-(use-case|port|resolver|repository|facade)\.ts$'`.
-- A suffix outside its layer: `*.resolver.ts`, `*.repository.ts`,
-  `*.adapter.ts` or `*.interceptor.ts` outside an `infrastructure` folder or
-  library; `*.use-case.ts`, `*.facade.ts`, `*.port.ts` or `*.event-handler.ts`
-  outside `application/`; `*.entity.ts`, `*.aggregate.ts` or
-  `*.value-object.ts` outside `domain/`.
+- A suffix outside its layer: `*.resolver.ts` or `*.repository.ts` outside
+  `libs/*/core/src/lib/infrastructure/`; `*.adapter.ts` or `*.interceptor.ts`
+  outside an `infrastructure` folder or library; `*.use-case.ts`,
+  `*.facade.ts` or `*.event-handler.ts` outside `application/`; `*.port.ts`
+  outside `application/`, `libs/*/ports/src/lib/` or (as `*-config.port.ts`)
+  a `shared/infrastructure*` library; `*.entity.ts`, `*.aggregate.ts` or
+  `*.value-object.ts` outside `domain/`. _(Amended 2026-12-18.)_
 - `extends DomainError`, `extends Entity`, `extends AggregateRoot` or
   `extends ValueObject` in a file not named `.error.ts`, `.entity.ts`,
   `.aggregate.ts` or `.value-object.ts`; `implements UseCase<` outside a
@@ -236,3 +256,5 @@ scheme checks the same signals against it):
 - [TD-0012](./TD-0012-what-a-repository-is.md), [TD-0015](./TD-0015-announcing-is-not-part-of-the-write.md) — repository port and adapter, the `publish` signal on the adapter
 - [TD-0016](./TD-0016-one-resolver-per-endpoint.md) — resolvers and interceptors; amended by this record's implementation
 - [TD-0018](./TD-0018-only-the-composition-root-depends-on-core-and-infrastructure.md) — `type:testing` libraries, where `.testing.ts` files may also live
+- [TD-0024](./TD-0024-a-contexts-ports-live-in-its-ports-library.md) — the `ports` library, the second home of a `.port.ts`
+- [TD-0025](./TD-0025-a-port-and-its-adapter-have-one-placement-table.md) — the placement table the `.port.ts`, `.resolver.ts`, `.repository.ts` and `.adapter.ts` rows follow

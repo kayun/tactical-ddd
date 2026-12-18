@@ -1,6 +1,6 @@
 # TD-0004 — Inside `core`, dependencies point inward
 
-- **Status:** accepted; amended 2026-11-13 (what `domain/` may import from outside the library is spelled out: the kernel's building blocks, types from `contracts`, pure helpers from the shared `utils`; the lint rules match a layer at any depth), 2026-12-17 (a port that a platform adapter implements is declared in `contracts`, see TD-0020)
+- **Status:** accepted; amended 2026-11-13 (what `domain/` may import from outside the library is spelled out: the kernel's building blocks, types from `contracts`, pure helpers from the shared `utils`; the lint rules match a layer at any depth), 2026-12-17 (a port a platform adapter implements is declared outside `core`, see TD-0020), 2026-12-18 (a class is an adapter when it holds a detail of the outside world, not when it depends on a platform; a platform adapter's port is in the context's `ports` library, see TD-0024; placement of every port by TD-0025)
 - **Date:** 2026-08-09
 - **Scope:** `<domain>/core/src/lib/{domain,application,infrastructure}`
 
@@ -36,28 +36,43 @@ an import.
 fact that it is a port.** The two directions look alike in a type and belong in
 different folders:
 
-| Direction             | Who calls whom   | Implemented in   | Examples                                                    |
-| --------------------- | ---------------- | ---------------- | ----------------------------------------------------------- |
-| **driven** (outbound) | domain → outside | `infrastructure` | repository, OIDC client, live query, keychain, HTTP gateway |
-| **driving** (inbound) | outside → domain | `application`    | the facade; a narrow entry handed to a transport            |
+| Direction             | Who calls whom   | Declared in                                                                                                                                   | Implemented in                                                                                                 | Examples                                                      |
+| --------------------- | ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------- |
+| **driven** (outbound) | domain → outside | `core/src/lib/application/ports/`; the context's `ports` library when an `infrastructure-<platform>` library or the application implements it | `core/src/lib/infrastructure/`; an `infrastructure-<platform>` library when the adapter imports a platform SDK | repository, resolver, serializer; keychain storage (platform) |
+| **driving** (inbound) | outside → domain | the context's `contracts`, for the facade; `shared/contracts`, for an entry a transport declares                                              | `core/src/lib/application/`                                                                                    | the facade; a narrow entry handed to a transport              |
+
+_(Amended 2026-12-18: the "Declared in" column, and the platform library in
+"Implemented in".)_
 
 A driven port exists because the domain needs something done to the world, and
-its implementation is where the platform lives. A driving port is the opposite:
+its implementation is where a detail of the outside world lives. A driving port
+is the opposite:
 somebody outside wants the domain to act, so its implementation is a way _in_ —
 which is why the facade sits in `application`, and why anything else shaped like
 the facade sits there too.
 
-The practical test is the class itself: **if it holds no platform detail, it is
-not an adapter.** A class that only translates one call into a use case is an
+The practical test is the class itself: **if it holds no detail of the outside
+world — a wire format, a storage layout, a protocol, an SDK call — it is not an
+adapter.** A class that only translates one call into a use case is an
 entry point wearing an adapter's name, and putting it in `infrastructure/` makes
-that folder lie about what it contains. Note that a driving port is often
+that folder lie about what it contains. The imports then decide the library:
+an adapter that imports a platform SDK goes to an `infrastructure-<platform>`
+library, and one that imports none stays in `core/src/lib/infrastructure/`
+(TD-0020, TD-0025). _(Amended 2026-12-18.)_ Note that a driving port is often
 declared elsewhere entirely — in `shared/contracts`, by the transport that wants
 to call in — and its implementation still belongs to the domain's `application`.
 
 **Amended 2026-12-17.** A port that an adapter in an `infrastructure-<platform>`
-library implements is declared in the context's own `contracts`, not in
-`core/src/lib/application/ports/`: that library never imports `core`
-([TD-0020](./TD-0020-platform-specific-layers-are-separate-libraries.md)). Every other port stays where this record puts it.
+library implements is declared in the context's `ports` library
+([TD-0024](./TD-0024-a-contexts-ports-live-in-its-ports-library.md);
+[TD-0025](./TD-0025-a-port-and-its-adapter-have-one-placement-table.md),
+row 2), not in `core/src/lib/application/ports/` and not in `contracts`: that
+library never imports `core`
+([TD-0020](./TD-0020-platform-specific-layers-are-separate-libraries.md)),
+and `contracts` is what every other context may import. A config port the
+application implements is declared there too (row 4). Every other port stays
+where this record puts it. _(Amended 2026-12-18: the port's home was the
+context's `contracts`.)_
 
 ## Rejected alternatives
 
@@ -71,10 +86,10 @@ library implements is declared in the context's own `contracts`, not in
   interface, and swapping the adapter would change the port.
 - **"Every implementation of a port goes in `infrastructure`."** The rule as it
   reads at first glance, and wrong for inbound ports: a class that implements
-  `AccessTokenProviderPort` by delegating to a use case has no platform in it, so
-  `infrastructure/` gains a file that no second platform would ever replace —
+  `AccessTokenProviderPort` by delegating to a use case holds no outside-world
+  detail, so `infrastructure/` gains a file that is not an adapter —
   while `application/`, which owns every other way into the domain, is missing
-  one. Direction decides, not the word "port".
+  one. Direction decides, not the word "port". _(Amended 2026-12-18.)_
 
 ## Consequences for code
 
@@ -101,10 +116,10 @@ library implements is declared in the context's own `contracts`, not in
   only file in `core` that names both sides.
 - Because `application` depends on ports rather than adapters, use-case tests
   need object literals, not mocking frameworks.
-- Anything platform-specific (keychain, filesystem, native modules) belongs in
-  `infrastructure/` — which also means it is the part that a second platform
-  replaces wholesale. The converse is the check to run before creating a file
-  there: if nothing in it would change on another platform, it does not belong.
+- A file goes under `infrastructure/` only if it holds a wire format, a
+  storage layout, a protocol or an SDK call. A file that imports a platform SDK
+  (keychain, filesystem, native modules) goes to an `infrastructure-<platform>`
+  library, never to `core` (TD-0020, TD-0025). _(Amended 2026-12-18.)_
 - Ways _into_ the domain live in `application/` next to the facade, even when the
   port they satisfy is declared in another library. Their bodies delegate to use
   cases, which is exactly what the facade does.
@@ -118,13 +133,16 @@ library implements is declared in the context's own `contracts`, not in
   `@tactical-ddd/core`, a type from `contracts` or a pure helper from the shared
   `utils`.
 - A port interface declared in the `infrastructure/` folder.
-- A class in `infrastructure/` with no platform dependency — no client, no native
-  module, no file system — whose every method forwards to a use case.
-- A file in `infrastructure/` that a port to a second platform would keep
-  unchanged.
+- A class in `infrastructure/` with no url, key, wire shape or SDK call, whose
+  every method forwards to a use case. _(Amended 2026-12-18.)_
+- An import of `node:`, `react-native` or a driver package in a file under
+  `libs/*/core/**`. _(Amended 2026-12-18.)_
 - A use-case test that has to construct a real adapter to run.
 
 ## Related
 
 - [TD-0002](./TD-0002-facade-is-the-only-public-surface.md) — what `core` exposes
 - [TD-0006](./TD-0006-boundaries-enforced-by-tags.md) — the other half of the enforcement, between libraries
+- [TD-0020](./TD-0020-platform-specific-layers-are-separate-libraries.md) — the `infrastructure-<platform>` library an adapter that imports a platform SDK goes to
+- [TD-0024](./TD-0024-a-contexts-ports-live-in-its-ports-library.md) — the `ports` library where the port of such an adapter, and a config port, are declared
+- [TD-0025](./TD-0025-a-port-and-its-adapter-have-one-placement-table.md) — the placement table for every port, and the test for an adapter this record now uses

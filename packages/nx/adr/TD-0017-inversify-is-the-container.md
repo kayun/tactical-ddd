@@ -1,6 +1,6 @@
 # TD-0017 — inversify is the container, and the application is its composition root
 
-- **Status:** accepted; amended 2026-11-13 (the Lit bridge: `provideContainer` and `InjectionController` from `@tactical-ddd/lit`, wrapped by `<Name>FacadeController`), 2026-12-01 (the framework-agnostic preset scaffolds nothing in `features`, so that library gets no module, no hook and none of the compiler settings), 2026-12-10 (`useContainer` in `@tactical-ddd/react`: the container, or what a selector makes of it once per mount; the bridges type their tokens with `ServiceToken<T>` from `@tactical-ddd/core`, the shape of `ServiceIdentifier<T>`), 2026-12-17 (a facade carries no lifecycle: no `initialize`/`start`/`stop`/`shutdown`/`dispose` on a facade interface; that is `start<Name>` and its disposer)
+- **Status:** accepted; amended 2026-11-13 (the Lit bridge: `provideContainer` and `InjectionController` from `@tactical-ddd/lit`, wrapped by `<Name>FacadeController`), 2026-12-01 (the framework-agnostic preset scaffolds nothing in `features`, so that library gets no module, no hook and none of the compiler settings), 2026-12-10 (`useContainer` in `@tactical-ddd/react`: the container, or what a selector makes of it once per mount; the bridges type their tokens with `ServiceToken<T>` from `@tactical-ddd/core`, the shape of `ServiceIdentifier<T>`), 2026-12-17 (a facade carries no lifecycle: no `initialize`/`start`/`stop`/`shutdown`/`dispose` on a facade interface; that is `start<Name>` and its disposer), 2026-12-18 (a domain config port is declared in the context's `ports` library, not `contracts`; a workspace that declared one in `contracts` moves it; `ports` takes the type-only `inversify` import and the workspace-protocol declaration, see TD-0024)
 - **Date:** 2026-11-05
 - **Scope:** how a domain's classes are registered for dependency injection, what the `core` and `features` barrels export, where the one `Container` lives, and how React, Vue and Lit reach it
 
@@ -34,7 +34,7 @@ matters less than the isolation they buy.
 
 **A DI token is the `Symbol.for` + `$` constant from TD-0001, typed as
 `ServiceIdentifier<T>`.** The cast lives beside the token, in the same
-`contracts` file as the port it keys:
+`contracts` or `ports` file as the type it keys _(amended 2026-12-18)_:
 
 ```ts
 import type { ServiceIdentifier } from 'inversify';
@@ -107,8 +107,15 @@ token is never injected with a concrete class type
 `OtherFacade.$` from that domain's `contracts` and leaves the binding to the
 composition root, which loads both modules into one container (TD-0003). A
 domain config port the application must implement (`OrdersConfigPort`) is
-declared in that domain's `contracts`, so the application binds its config
-service to it without importing `core` for a type (TD-0005).
+declared in that domain's `ports` library, as
+`libs/orders/ports/src/lib/orders-config.port.ts`
+([TD-0024](./TD-0024-a-contexts-ports-live-in-its-ports-library.md);
+[TD-0025](./TD-0025-a-port-and-its-adapter-have-one-placement-table.md),
+row 4): the application imports it from `<prefix>/orders-ports` and binds its
+config service to it without importing `core` for a type (TD-0005). A
+workspace that declared the port in `contracts` moves the file and the import
+path; the token's `Symbol.for` key and the bindings stay. _(Amended
+2026-12-18: the port was declared in the domain's `contracts`.)_
 
 **`features` may export `<name>FeaturesModule`** from
 `features/src/lib/<name>-features.module.ts`, binding only screen-flow
@@ -204,9 +211,10 @@ parameter carries `@inject`. Nothing imports `reflect-metadata`.
 
 ## Consequences for code
 
-- `contracts` may `import type { ServiceIdentifier } from 'inversify'` and
-  nothing else from it; a value import of `inversify` in `contracts` is a
-  violation of TD-0001.
+- `contracts` and `ports` may
+  `import type { ServiceIdentifier } from 'inversify'` and nothing else from
+  it; a value import of `inversify` in either is a violation of TD-0001.
+  _(Amended 2026-12-18.)_
 - Inside `core`: classes carry `@injectable()`; every constructor parameter
   carries `@inject(Token.$)` (or `@inject(Class)`); every binding ends in
   `.inSingletonScope()` unless a comment says why not.
@@ -226,7 +234,7 @@ parameter carries `@inject`. Nothing imports `reflect-metadata`.
   container; a Vue application installs `diPlugin` with it; a Lit application
   calls `provideContainer` with it before the module that defines its root
   element is loaded.
-- A domain's `package.json` (`contracts`, `core`, `features`) declares
+- A domain's `package.json` (`contracts`, `ports`, `core`, `features`) declares
   `inversify`; the workspace declares it once, added by the generators only
   when it is absent, so a pinned range is never bumped. A declared major below
   8 is reported as a warning, and the libraries then declare the supported
@@ -234,10 +242,12 @@ parameter carries `@inject`. Nothing imports `reflect-metadata`.
   (`ContainerModuleLoadOptions`, synchronous `load`).
 - A sibling library is declared through the workspace protocol, never at its
   manifest version: `core` and `features` declare their domain's `contracts`,
+  `core` and `infrastructure-<platform>` declare their context's `ports`,
   and in a package-manager workspace the `composition-root` generator declares
   `inversify` and every `core` and `features` library it loads in the
   application's `package.json`, as `workspace:*` (`*` under npm, which has no
-  such protocol).
+  such protocol). An application that imports a context's `ports` declares it
+  the same way (TD-0024). _(Amended 2026-12-18.)_
 - `@tactical-ddd/react`, `@tactical-ddd/vue` and `@tactical-ddd/lit` list
   `inversify` in `peerDependencies` and import only types from it.
 - Specs construct classes with `new` and hand-written doubles; decorators do
@@ -254,7 +264,9 @@ parameter carries `@inject`. Nothing imports `reflect-metadata`.
   or `.resolver` file.
 - `bind(<Other>Facade.$)` in a module of a different domain.
 - A constructor parameter in `core` without `@inject` beside it.
-- `import { … } from 'inversify'` (a value import) in a `contracts` library.
+- `import { … } from 'inversify'` (a value import) in a `contracts` or `ports`
+  library. _(Amended 2026-12-18.)_
+- A `*ConfigPort` declared in a `contracts` library. _(Amended 2026-12-18.)_
 - `import 'reflect-metadata'` anywhere, or `inversify-react` in a
   `package.json`.
 - A `Symbol.for(` token without `as ServiceIdentifier<`.
@@ -274,3 +286,5 @@ parameter carries `@inject`. Nothing imports `reflect-metadata`.
 - [TD-0005](./TD-0005-shared-kernel-stays-business-agnostic.md) — the config port the application implements
 - [TD-0007](./TD-0007-generators-own-scaffolding.md) — the generators that write the module, the hook and the composition root
 - [TD-0008](./TD-0008-value-and-freshness-are-one-state.md) — what a screen does with the facade `use<Name>Facade` returns
+- [TD-0024](./TD-0024-a-contexts-ports-live-in-its-ports-library.md) — the `ports` library that declares a domain's config port and takes the type-only `inversify` import
+- [TD-0025](./TD-0025-a-port-and-its-adapter-have-one-placement-table.md) — the placement table: which module, or the composition root, binds each port
