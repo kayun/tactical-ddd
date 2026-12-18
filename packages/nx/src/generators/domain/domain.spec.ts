@@ -2102,6 +2102,172 @@ describe('domain generator', () => {
     });
   });
 
+  describe('node:* block in platform-free libraries (TD-0021)', () => {
+    const contractsRoot = 'libs/orders/contracts';
+    const coreRoot = 'libs/orders/core';
+    const NODE_MESSAGE =
+      'Node built-in: not available in a browser or React Native bundle (TD-0021).';
+
+    let warn: jest.SpyInstance;
+
+    beforeEach(() => {
+      warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    });
+
+    afterEach(() => {
+      warn.mockRestore();
+    });
+
+    const missingBlockWarnings = (): string[] =>
+      warn.mock.calls
+        .map(([message]) => String(message))
+        .filter((message) =>
+          message.includes('the TD-0021 block rejecting node:*'),
+        );
+
+    /**
+     * The `no-restricted-imports` options of the core block whose `files`
+     * name `glob`, serialised; `undefined` when no block names it.
+     */
+    const restrictedImportsFor = (glob: string): string | undefined => {
+      let options: string | undefined;
+      lintConfigHasOverride(tree, coreRoot, (override) => {
+        const files = [override.files ?? []].flat();
+        const rule = override.rules?.['no-restricted-imports'];
+        if (files.includes(glob) && Array.isArray(rule)) {
+          options = JSON.stringify(rule[1] ?? null);
+        }
+        return false;
+      });
+      return options;
+    };
+
+    it('writes the block into the contracts and core libraries of a default run', async () => {
+      await domainGenerator(tree, baseOptions);
+
+      expect(hasNodeBuiltinsBlock(contractsRoot)).toBe(true);
+      expect(hasNodeBuiltinsBlock(coreRoot)).toBe(true);
+      for (const root of [contractsRoot, coreRoot]) {
+        expect(tree.read(`${root}/${ESLINT_CONFIG}`, 'utf-8')).toContain(
+          NODE_MESSAGE,
+        );
+      }
+      expect(missingBlockWarnings()).toEqual([]);
+    });
+
+    it.each(['src/lib/domain/**/*.ts', 'src/lib/application/**/*.ts'])(
+      'joins node:* to the core layering block of %s and keeps its own patterns (TD-0004)',
+      async (glob) => {
+        await domainGenerator(tree, baseOptions);
+
+        const options = restrictedImportsFor(glob);
+
+        expect(options).toContain('"group":["node:*"]');
+        expect(options).toContain('Clean Architecture violation');
+      },
+    );
+
+    it('gives contracts and core the block next to an infrastructure-node library that has none', async () => {
+      await domainGenerator(tree, {
+        ...baseOptions,
+        platform: 'node',
+        layers: ['contracts', 'core', 'infrastructure'],
+      });
+
+      expect(hasNodeBuiltinsBlock('libs/orders/infrastructure-node')).toBe(
+        false,
+      );
+      expect(hasNodeBuiltinsBlock(contractsRoot)).toBe(true);
+      expect(hasNodeBuiltinsBlock(coreRoot)).toBe(true);
+    });
+
+    it('adds no platform tag to contracts or core', async () => {
+      await domainGenerator(tree, baseOptions);
+
+      expect(platformTags('orders-contracts')).toEqual([]);
+      expect(platformTags('orders-core')).toEqual([]);
+    });
+
+    it('changes neither config on a second run', async () => {
+      const configs = [contractsRoot, coreRoot].map(
+        (root) => `${root}/${ESLINT_CONFIG}`,
+      );
+
+      await domainGenerator(tree, baseOptions);
+      const first = configs.map((file) => tree.read(file, 'utf-8') ?? '');
+      await domainGenerator(tree, baseOptions);
+
+      expect(configs.map((file) => tree.read(file, 'utf-8'))).toEqual(first);
+      // The contracts config holds the block and nothing else that names it.
+      expect(first[0].split('node:*')).toHaveLength(2);
+      // The core config: the block and the two layering blocks.
+      expect(first[1].split('node:*')).toHaveLength(4);
+    });
+
+    it('leaves the config of a contracts library that already exists as it was', async () => {
+      // A library from before the amendment: its own config, no block.
+      writeStubLibrary(tree, {
+        name: 'orders-contracts',
+        directory: contractsRoot,
+        tags: `${LibraryScope.Domain},domain:orders,${LibraryType.Contracts}`,
+        linter: 'eslint',
+      });
+      const own = tree.read(`${contractsRoot}/${ESLINT_CONFIG}`, 'utf-8');
+
+      await domainGenerator(tree, baseOptions);
+
+      expect(tree.read(`${contractsRoot}/${ESLINT_CONFIG}`, 'utf-8')).toBe(own);
+      expect(hasNodeBuiltinsBlock(contractsRoot)).toBe(false);
+      // The core library the run did create carries it.
+      expect(hasNodeBuiltinsBlock(coreRoot)).toBe(true);
+      expect(missingBlockWarnings()).toEqual([]);
+    });
+
+    describe('a library left without an ESLint config', () => {
+      const actual = jest.requireActual<typeof import('@nx/js')>('@nx/js');
+      const withoutLinter: typeof actual.libraryGenerator = (host, schema) =>
+        actual.libraryGenerator(host, { ...schema, linter: 'none' });
+
+      it('warns once, naming the contracts library', async () => {
+        // The first `@nx/js` call of a default run is the contracts library.
+        jest.mocked(jsLibraryGenerator).mockImplementationOnce(withoutLinter);
+
+        await domainGenerator(tree, { ...baseOptions, linter: 'eslint' });
+
+        expect(tree.exists(`${contractsRoot}/${ESLINT_CONFIG}`)).toBe(false);
+        expect(missingBlockWarnings()).toEqual([
+          expect.stringContaining(
+            `No ESLint config found in ${contractsRoot}:`,
+          ),
+        ]);
+        expect(hasNodeBuiltinsBlock(coreRoot)).toBe(true);
+      });
+
+      it('warns once, naming the core library', async () => {
+        // The second `@nx/js` call of a default run is the core library.
+        jest
+          .mocked(jsLibraryGenerator)
+          .mockImplementationOnce(actual.libraryGenerator)
+          .mockImplementationOnce(withoutLinter);
+
+        await domainGenerator(tree, { ...baseOptions, linter: 'eslint' });
+
+        expect(missingBlockWarnings()).toEqual([
+          expect.stringContaining(`No ESLint config found in ${coreRoot}:`),
+        ]);
+        expect(hasNodeBuiltinsBlock(contractsRoot)).toBe(true);
+      });
+
+      it('does not warn under linter none', async () => {
+        await domainGenerator(tree, { ...baseOptions, linter: 'none' });
+
+        expect(tree.exists(`${contractsRoot}/${ESLINT_CONFIG}`)).toBe(false);
+        expect(tree.exists(`${coreRoot}/${ESLINT_CONFIG}`)).toBe(false);
+        expect(missingBlockWarnings()).toEqual([]);
+      });
+    });
+  });
+
   describe('platform idempotency (TD-0020, TD-0021)', () => {
     it('changes nothing on a second react run', async () => {
       const options: DomainGeneratorSchema = {

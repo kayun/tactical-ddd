@@ -1079,6 +1079,8 @@ describe('shared-kernel generator', () => {
       });
 
       it.each([
+        // Platform-free, and imported on every platform (TD-0021, amended).
+        'libs/shared/contracts',
         'libs/shared/infrastructure-web',
         'libs/shared/ui-web',
         'libs/shared/infrastructure-native',
@@ -1087,8 +1089,112 @@ describe('shared-kernel generator', () => {
         expect(hasNodeBuiltinsBlock(root)).toBe(true);
       });
 
-      it.each(LAYERS)('writes no node:* block into $root', ({ root }) => {
-        expect(hasNodeBuiltinsBlock(root)).toBe(false);
+      // TD-0021, Rejected alternatives: the platform-free `utils` and
+      // `infrastructure` libraries stay without the block.
+      it.each(['libs/shared/utils', 'libs/shared/infrastructure'])(
+        'writes no node:* block into %s',
+        (root) => {
+          expect(hasNodeBuiltinsBlock(root)).toBe(false);
+        },
+      );
+    });
+
+    describe('node:* block in shared/contracts (TD-0021)', () => {
+      const contractsRoot = 'libs/shared/contracts';
+
+      /** The flat config `@nx/js` wrote for a library, whatever its extension. */
+      const configPath = (root: string): string =>
+        `${root}/${
+          ESLINT_CONFIG_FILES.find((name) => tree.exists(`${root}/${name}`)) ??
+          ESLINT_CONFIG
+        }`;
+
+      const contractsConfig = (): string =>
+        tree.read(configPath(contractsRoot), 'utf-8') ?? '';
+
+      let warn: jest.SpyInstance;
+
+      beforeEach(() => {
+        warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+      });
+
+      afterEach(() => {
+        warn.mockRestore();
+      });
+
+      const missingConfigWarnings = (): string[] =>
+        warn.mock.calls
+          .map((call) => String(call[0]))
+          .filter((message) => message.includes('No ESLint config found in'));
+
+      it('writes the block into libs/shared/contracts on a run without platforms', async () => {
+        await sharedKernelGenerator(tree, baseOptions);
+
+        expect(hasNodeBuiltinsBlock(contractsRoot)).toBe(true);
+        expect(contractsConfig()).toContain(
+          'Node built-in: not available in a browser or React Native bundle (TD-0021).',
+        );
+        expect(missingConfigWarnings()).toEqual([]);
+      });
+
+      it.each(['libs/shared/utils', 'libs/shared/infrastructure'])(
+        'writes no block into %s on a run without platforms',
+        async (root) => {
+          await sharedKernelGenerator(tree, baseOptions);
+
+          expect(hasNodeBuiltinsBlock(root)).toBe(false);
+        },
+      );
+
+      it('keeps the block of shared/contracts on a node-only run, and writes none into the platform:node libraries', async () => {
+        await sharedKernelGenerator(tree, {
+          ...baseOptions,
+          platforms: ['node'],
+        });
+
+        expect(hasNodeBuiltinsBlock(contractsRoot)).toBe(true);
+        expect(hasNodeBuiltinsBlock('libs/shared/infrastructure-node')).toBe(
+          false,
+        );
+      });
+
+      it('writes the block once and leaves the config as it was on a second run', async () => {
+        await sharedKernelGenerator(tree, baseOptions);
+        const first = contractsConfig();
+
+        await sharedKernelGenerator(tree, baseOptions);
+
+        expect(contractsConfig()).toBe(first);
+        expect(first.split('node:*')).toHaveLength(2);
+      });
+
+      it('does not rewrite the config of a contracts library that already exists', async () => {
+        await sharedKernelGenerator(tree, baseOptions);
+        // A library from before the amendment: a config without the block, as
+        // the sibling `utils` library still has it.
+        const own = tree.read(configPath('libs/shared/utils'), 'utf-8') ?? '';
+        tree.write(configPath(contractsRoot), own);
+
+        await sharedKernelGenerator(tree, {
+          ...baseOptions,
+          platforms: ['web'],
+        });
+
+        expect(own).not.toContain('node:*');
+        expect(contractsConfig()).toBe(own);
+        expect(hasNodeBuiltinsBlock(contractsRoot)).toBe(false);
+        // The libraries the second run did create carry it.
+        expect(hasNodeBuiltinsBlock('libs/shared/ui-web')).toBe(true);
+        expect(missingConfigWarnings()).toEqual([]);
+      });
+
+      it('writes no config and logs no warning under linter none', async () => {
+        await sharedKernelGenerator(tree, { ...baseOptions, linter: 'none' });
+
+        expect(layerHasConfig('shared-contracts', ESLINT_CONFIG_FILES)).toBe(
+          false,
+        );
+        expect(missingConfigWarnings()).toEqual([]);
       });
     });
 

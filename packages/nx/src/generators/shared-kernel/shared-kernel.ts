@@ -31,7 +31,7 @@ import { applyJestConfigNodeTypes } from '../../utils/jest-config-types';
 import { applyContainerJestTransform } from '../../utils/jest-container-transform';
 import {
   addMissingDepConstraints,
-  applyNodeBuiltinsBlock,
+  applyNodeBuiltinsBlockOrWarn,
 } from '../../utils/eslint-module-boundaries';
 import { addDomLibToTsConfig } from '../../utils/dom-lib';
 import { PLATFORM_DEP_CONSTRAINTS } from '../init/module-boundaries';
@@ -106,6 +106,9 @@ export async function sharedKernelGenerator(
     // resolution an integrated workspace inherits cannot find the container's
     // `exports`-only manifest (TS2307).
     applyExportsAwareResolution(tree, contractsRoot);
+    // TD-0021: `shared/contracts` is imported on every platform and carries no
+    // platform tag, so it never reaches for a Node.js built-in.
+    applyNodeBuiltinsBlockOrWarn(tree, contractsRoot, options.linter);
   } else {
     info(`Contracts library already exists at ${contractsRoot}`);
 
@@ -403,14 +406,8 @@ function applyPlatformLintRules(
   root: string,
   platform: PlatformOption,
 ): void {
-  if (
-    platform !== 'node' &&
-    !applyNodeBuiltinsBlock(tree, root) &&
-    options.linter === 'eslint'
-  ) {
-    warning(
-      `No ESLint config found in ${root}: the TD-0021 block rejecting node:* imports was not added. Add it by hand.`,
-    );
+  if (platform !== 'node') {
+    applyNodeBuiltinsBlockOrWarn(tree, root, options.linter);
   }
 }
 

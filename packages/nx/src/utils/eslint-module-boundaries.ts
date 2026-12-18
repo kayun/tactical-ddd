@@ -536,7 +536,8 @@ const needsNodeBuiltinsGroup = (override: LintOverride): boolean =>
  * Adds the TD-0021 Node built-ins block to the project's **own** flat ESLint
  * config (`<projectRoot>/eslint.config.*`), through the `@nx/eslint` AST
  * helpers: every `node:*` import is rejected in the project's sources, specs
- * and tests excepted. Meant for a `platform:web` or `platform:native` project.
+ * and tests excepted. Meant for a `platform:web` or `platform:native` project
+ * and for a `type:core`, `type:contracts` or `type:ports` library.
  *
  * Bare built-in names (`fs`, `crypto`, `buffer`) are left out — bundlers alias
  * them to polyfills — and no library-name pattern is written: every boundary
@@ -621,4 +622,30 @@ export function applyNodeBuiltinsBlock(
   }
 
   return true;
+}
+
+/**
+ * {@link applyNodeBuiltinsBlock} for a library a generator has just created,
+ * with the linter that generator was asked for. A library that was meant to be
+ * linted (`linter: 'eslint'`) and has no ESLint config the block could go into
+ * gets a warning, so the missing block is not silent; a library generated
+ * without a linter has nothing to carry the block and is left alone.
+ *
+ * Returns what {@link applyNodeBuiltinsBlock} returns: whether the project has
+ * an ESLint config that now carries the block.
+ */
+export function applyNodeBuiltinsBlockOrWarn(
+  tree: Tree,
+  projectRoot: string,
+  linter: 'eslint' | 'none' | undefined,
+): boolean {
+  const applied = applyNodeBuiltinsBlock(tree, projectRoot);
+
+  if (!applied && linter === 'eslint') {
+    warning(
+      `No ESLint config found in ${projectRoot}: the TD-0021 block rejecting node:* imports was not added. Add it by hand.`,
+    );
+  }
+
+  return applied;
 }

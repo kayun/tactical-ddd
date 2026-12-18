@@ -8,6 +8,7 @@ import {
   applyCleanArchitectureBoundaries,
   applyDepConstraints,
   applyNodeBuiltinsBlock,
+  applyNodeBuiltinsBlockOrWarn,
   MODULE_BOUNDARIES_RULE,
   updateDepConstraints,
   type DepConstraint,
@@ -1093,6 +1094,86 @@ describe('applyNodeBuiltinsBlock', () => {
       'leaves %s alone',
       (specifier) => {
         expect(isBlocked(specifier)).toBe(false);
+      },
+    );
+  });
+});
+
+describe('applyNodeBuiltinsBlockOrWarn', () => {
+  let tree: Tree;
+  let warn: jest.SpyInstance;
+  const originalFlatConfig = process.env.ESLINT_USE_FLAT_CONFIG;
+  const PROJECT = 'libs/orders/contracts';
+  const PROJECT_CONFIG = `${PROJECT}/eslint.config.mjs`;
+  const MISSING_CONFIG = `No ESLint config found in ${PROJECT}: the TD-0021 block rejecting node:* imports was not added. Add it by hand.`;
+
+  beforeEach(() => {
+    tree = createTreeWithEmptyWorkspace();
+    process.env.ESLINT_USE_FLAT_CONFIG = 'true';
+    tree.write('eslint.config.mjs', 'export default [];\n');
+    warn = spyOnWarn();
+  });
+
+  afterEach(() => {
+    warn.mockRestore();
+    restoreFlatConfigEnv(originalFlatConfig);
+  });
+
+  const warnings = (): string[] =>
+    warn.mock.calls.map(([message]) => String(message));
+
+  const hasNodeBuiltinsBlock = (): boolean =>
+    lintConfigHasOverride(tree, PROJECT, (override) => {
+      const rule = override.rules?.['no-restricted-imports'];
+      return (
+        Array.isArray(rule) &&
+        JSON.stringify(rule[1] ?? null).includes('"group":["node:*"]')
+      );
+    });
+
+  describe('on a project with a flat config', () => {
+    beforeEach(() => {
+      tree.write(
+        PROJECT_CONFIG,
+        "import baseConfig from '../../../eslint.config.mjs';\n\nexport default [...baseConfig];\n",
+      );
+    });
+
+    it.each(['eslint', 'none', undefined] as const)(
+      'writes the block and stays silent with linter %s',
+      (linter) => {
+        expect(applyNodeBuiltinsBlockOrWarn(tree, PROJECT, linter)).toBe(true);
+
+        expect(hasNodeBuiltinsBlock()).toBe(true);
+        expect(warnings()).toEqual([]);
+      },
+    );
+
+    it('writes the block once over two calls', () => {
+      applyNodeBuiltinsBlockOrWarn(tree, PROJECT, 'eslint');
+      const first = tree.read(PROJECT_CONFIG, 'utf-8');
+
+      expect(applyNodeBuiltinsBlockOrWarn(tree, PROJECT, 'eslint')).toBe(true);
+
+      expect(tree.read(PROJECT_CONFIG, 'utf-8')).toBe(first);
+    });
+  });
+
+  describe('on a project without an ESLint config', () => {
+    it('warns once, naming the project, when the library was meant to be linted', () => {
+      expect(applyNodeBuiltinsBlockOrWarn(tree, PROJECT, 'eslint')).toBe(false);
+
+      expect(warnings()).toEqual([expect.stringContaining(MISSING_CONFIG)]);
+      expect(tree.exists(PROJECT_CONFIG)).toBe(false);
+    });
+
+    it.each(['none', undefined] as const)(
+      'stays silent with linter %s',
+      (linter) => {
+        expect(applyNodeBuiltinsBlockOrWarn(tree, PROJECT, linter)).toBe(false);
+
+        expect(warnings()).toEqual([]);
+        expect(tree.exists(PROJECT_CONFIG)).toBe(false);
       },
     );
   });

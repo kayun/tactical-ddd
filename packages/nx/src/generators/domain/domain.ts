@@ -20,7 +20,7 @@ import {
   addMissingDepConstraints,
   applyCleanArchitectureBoundaries,
   applyDepConstraints,
-  applyNodeBuiltinsBlock,
+  applyNodeBuiltinsBlockOrWarn,
 } from '../../utils/eslint-module-boundaries';
 import { info, warning } from '../../utils/logger';
 import {
@@ -216,6 +216,9 @@ export async function domainGenerator(
     // resolution an integrated workspace inherits cannot find the container's
     // `exports`-only manifest (TS2307).
     applyExportsAwareResolution(tree, contractsRoot);
+    // TD-0021: `contracts` is imported on every platform and carries no
+    // platform tag, so it never reaches for a Node.js built-in.
+    applyNodeBuiltinsBlockOrWarn(tree, contractsRoot, options.linter);
   }
 
   // The context's ports library (TD-0024), built like `contracts`: asked for
@@ -254,7 +257,7 @@ export async function domainGenerator(
     applyExportsAwareResolution(tree, portsRoot);
     // TD-0021: `ports` is imported on every platform, so it never reaches for
     // a Node.js built-in.
-    applyNodeBlockOrWarn(tree, options, portsRoot);
+    applyNodeBuiltinsBlockOrWarn(tree, portsRoot, options.linter);
 
     createdPorts = true;
   }
@@ -334,6 +337,11 @@ export async function domainGenerator(
     }
 
     applyCleanArchitectureBoundaries(tree, coreRoot, options.prefix);
+    // TD-0021: `core` runs on every platform the context has, so it never
+    // reaches for a Node.js built-in. After the layering overrides, which set
+    // `no-restricted-imports` themselves and get `node:*` joined to their own
+    // patterns (TD-0004 stays, the built-ins are added).
+    applyNodeBuiltinsBlockOrWarn(tree, coreRoot, options.linter);
   }
 
   if (
@@ -746,27 +754,10 @@ function applyPlatformLintRules(
   }
 
   if (platform === LibraryPlatform.Web || platform === LibraryPlatform.Native) {
-    applyNodeBlockOrWarn(tree, options, root);
+    applyNodeBuiltinsBlockOrWarn(tree, root, options.linter);
   }
 
   return true;
-}
-
-/**
- * Writes the TD-0021 `node:*` block into the ESLint config of the library at
- * `root`. A library that was meant to be linted (`--linter=eslint`) but has no
- * config gets a warning instead, so the missing block is not silent.
- */
-function applyNodeBlockOrWarn(
-  tree: Tree,
-  options: NormalizedDomainOptions,
-  root: string,
-): void {
-  if (!applyNodeBuiltinsBlock(tree, root) && options.linter === 'eslint') {
-    warning(
-      `No ESLint config found in ${root}: the TD-0021 block rejecting node:* imports was not added. Add it by hand.`,
-    );
-  }
 }
 
 /** The ESLint plugin set `@nx/react` declares for a React library. */
