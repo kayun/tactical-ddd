@@ -1,5 +1,5 @@
 import { execSync } from 'child_process';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { dirname, join } from 'path';
 
 import {
@@ -45,8 +45,11 @@ const replaceAnchor = (
  * type-check, build and lint as generated. The suite then adds one fact to the
  * domain's contracts, sets `AppEvent` to it and subscribes with `bus.on(…)`
  * whose `Unsubscribe` goes into the disposers: the app must still type-check
- * (the `on` signature narrows the handler without a cast, TD-0014). The suite
- * runs against both project-linking strategies.
+ * (the `on` signature narrows the handler without a cast, TD-0014). Last, the
+ * domain gets a `features` library for the browser and the root is generated
+ * again: a Node application must not load a `platform:web` module, and the
+ * import the generator leaves out is the one `nx lint` rejects (TD-0020,
+ * TD-0021). The suite runs against both project-linking strategies.
  */
 describe.each(WORKSPACE_TYPES)(
   '@tactical-ddd/nx composition-root generator (e2e) (%s)',
@@ -298,6 +301,101 @@ describe.each(WORKSPACE_TYPES)(
         expect(
           ws.lintOutputUntil(DOMAIN_CONTRACTS, (output) => output === ''),
         ).toBe('');
+      });
+    });
+
+    // Runs last: it deletes the root the suites above edited and generates a
+    // fresh one, since an existing root is never rewritten.
+    describe('with a features library of another platform (TD-0021)', () => {
+      const FEATURES_DIR = `libs/${DOMAIN}/features`;
+      const DOMAIN_FEATURES = `${PREFIX}/${DOMAIN}-features`;
+      const FEATURES_MODULE = `${DOMAIN}FeaturesModule`;
+
+      let generatorOutput: string;
+
+      beforeAll(() => {
+        // A browser `features` library for the domain the Node app already
+        // loads: the `lit` preset generates it with `@nx/js` and tags it
+        // `platform:web`. The rerun adds only that library.
+        generate(
+          `@tactical-ddd/nx:domain ${DOMAIN} --directory=libs/${DOMAIN} --prefix=${PREFIX} --layers=features --linter=eslint --unitTestRunner=none --bundler=tsc --preset=lit`,
+        );
+
+        rmSync(file(ROOT_FILE));
+        generatorOutput = execSync(
+          `npx nx g @tactical-ddd/nx:composition-root ${app} --preset=none --no-interactive 2>&1`,
+          {
+            cwd: projectDirectory,
+            stdio: 'pipe',
+            env: { ...process.env, NX_ISOLATE_PLUGINS: 'false' },
+          },
+        ).toString();
+      });
+
+      it('has a Node application and a web features library that exports its module', () => {
+        expect(ws.readTags(APP_DIR)).toEqual(
+          expect.arrayContaining(['type:app', 'platform:node']),
+        );
+        expect(ws.readTags(FEATURES_DIR)).toEqual(
+          expect.arrayContaining([
+            'type:features',
+            `domain:${DOMAIN}`,
+            'platform:web',
+          ]),
+        );
+        expect(
+          readFileSync(file(FEATURES_DIR, 'src', 'index.ts'), 'utf-8'),
+        ).toContain(`${DOMAIN}-features.module`);
+      });
+
+      it('loads the core module and leaves the web features module out', () => {
+        const root = readRoot();
+
+        expect(root).toContain(`${DOMAIN}CoreModule`);
+        expect(root).not.toContain(FEATURES_MODULE);
+        expect(root).not.toContain(DOMAIN_FEATURES);
+      });
+
+      it('names the library it left out', () => {
+        expect(generatorOutput).toContain(
+          `Not loaded into a platform:node application: ${DOMAIN_FEATURES} (platform:web) (TD-0021).`,
+        );
+      });
+
+      it('does not declare the features library in the app manifest', () => {
+        if (!existsSync(file(APP_DIR, 'package.json'))) {
+          return;
+        }
+
+        expect(ws.readManifest(APP_DIR).dependencies ?? {}).not.toHaveProperty(
+          DOMAIN_FEATURES,
+        );
+      });
+
+      it('type-checks, builds and lints the app next to the web library', () => {
+        expect(typecheckOutput(app, APP_DIR, 'tsconfig.app.json')).toBe('');
+        expect(ws.buildOutput(app)).toBe('');
+        expect(ws.lintOutputUntil(app, (output) => output === '')).toBe('');
+      });
+
+      // The control: the import the generator used to write. It must be the
+      // platform constraint that rejects it — `type:app` may depend on
+      // `type:features`, and the app carries no scope or domain tag.
+      it('is rejected by the platform constraint when the import is written by hand', () => {
+        writeFileSync(
+          file(ROOT_FILE),
+          `import { ${FEATURES_MODULE} } from '${DOMAIN_FEATURES}';\n${readRoot()}\nexport const loadedByHand = ${FEATURES_MODULE};\n`,
+        );
+
+        const output = ws.lintOutputUntil(app, (o) =>
+          o.includes('can not depend on libs tagged with'),
+        );
+
+        expect(output).toContain('@nx/enforce-module-boundaries');
+        expect(output).toContain(
+          'A project tagged with "platform:node" can not depend on libs tagged with',
+        );
+        expect(output).toContain('"platform:web"');
       });
     });
   },
