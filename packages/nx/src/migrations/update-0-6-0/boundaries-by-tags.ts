@@ -9,6 +9,7 @@ import {
 
 import {
   APP_DEP_CONSTRAINT,
+  applyPortsDepConstraints,
   DEP_CONSTRAINTS,
   PLATFORM_DEP_CONSTRAINTS,
 } from '../../generators/init/module-boundaries';
@@ -145,7 +146,47 @@ function applyCompositionRootBoundaries(tree: Tree): boolean {
   return true;
 }
 
+const TD_0024 = '[TD-0024]';
+
+/**
+ * The TD-0024 step: a context's ports live in its `ports` library. Adds the
+ * `type:ports` constraint when no entry has that source tag and appends
+ * `type:ports` to the `type:core`, `type:infrastructure`, `type:testing` and
+ * `type:app` lists that lack it, through the append-only
+ * `applyPortsDepConstraints` (ADR-0007): no entry is replaced and no other
+ * list is touched. It creates no library and moves no port; when it changed
+ * the config it says once where TD-0024 puts the ports.
+ *
+ * `hasRule` is the outcome of the TD-0018 step, which is `false` only for a
+ * workspace without an ESLint config or the boundary rule: the step is skipped
+ * then, with one warning of its own. Returns whether the step ran.
+ */
+function applyPortsBoundaries(tree: Tree, hasRule: boolean): boolean {
+  if (!hasRule) {
+    warning(`${TD_0024} No module boundary rule to update — skipped.`);
+    return false;
+  }
+
+  if (applyPortsDepConstraints(tree)) {
+    info(
+      `${TD_0024} ${LibraryType.Ports} constraints added. Platform and config ports are declared in libs/<context>/ports/src/lib/<x>.port.ts; "nx g @tactical-ddd/nx:domain <context> --layers=ports" creates the library. Moving a port there keeps its Symbol.for key, so no binding changes; this migration moved no file.`,
+    );
+  }
+
+  return true;
+}
+
 const TD_0021 = '[TD-0021]';
+
+/**
+ * The library types that carry no platform tag and import no Node built-in
+ * (TD-0021, amended): each gets the `node:*` block in its own ESLint config.
+ */
+const PLATFORM_FREE_TYPES: readonly string[] = [
+  LibraryType.Core,
+  LibraryType.Contracts,
+  LibraryType.Ports,
+];
 
 const PLATFORMS: readonly LibraryPlatform[] = [
   LibraryPlatform.Node,
@@ -325,19 +366,20 @@ function findLibraryNamePatterns(tree: Tree): Map<string, string[]> {
 }
 
 /** A project the `node:*` block of TD-0021 goes into. */
-interface BrowserOrNativeProject {
+interface NodeBuiltinsProject {
   name: string;
   root: string;
 }
 
 /**
  * The outcome of the TD-0021 step, for the steps that build on it.
- * `browserAndNativeProjects` holds the name and root of every project tagged
- * `platform:web` or `platform:native` after the step (tagged now or before):
+ * `nodeBuiltinsProjects` holds, once each, the name and root of every project
+ * tagged `platform:web` or `platform:native` after the step (tagged now or
+ * before) and of every `type:core`, `type:contracts` and `type:ports` project:
  * the projects the `node:*` block of TD-0021 goes into.
  */
 interface PlatformBoundaries {
-  browserAndNativeProjects: BrowserOrNativeProject[];
+  nodeBuiltinsProjects: NodeBuiltinsProject[];
 }
 
 /**
@@ -346,9 +388,11 @@ interface PlatformBoundaries {
  * entry), tags `platform:<p>` on the projects TD-0021 classifies and that
  * carry no platform tag yet (never removing a tag), and logs the tagged and
  * unclassified projects and every hand-written `no-restricted-imports`
- * library-name pattern to retire. A workspace without an ESLint config or the
- * rule is skipped with a warning and nothing is tagged; `undefined` is
- * returned then.
+ * library-name pattern to retire. It also collects the projects the `node:*`
+ * block goes into: the web and native ones and the platform-free `core`,
+ * `contracts` and `ports` libraries, which get no platform tag. A workspace
+ * without an ESLint config or the rule is skipped with a warning and nothing
+ * is tagged; `undefined` is returned then.
  */
 function applyPlatformBoundaries(tree: Tree): PlatformBoundaries | undefined {
   if (!updateDepConstraints(tree, editTd0021Constraints)) {
@@ -364,7 +408,7 @@ function applyPlatformBoundaries(tree: Tree): PlatformBoundaries | undefined {
     PLATFORMS.map((platform) => [platform, []]),
   );
   const notClassified: string[] = [];
-  const browserAndNativeProjects: BrowserOrNativeProject[] = [];
+  const nodeBuiltinsProjects: NodeBuiltinsProject[] = [];
 
   for (const [name, project] of getProjects(tree)) {
     const existing = (project.tags ?? []).filter((tag) =>
@@ -383,9 +427,10 @@ function applyPlatformBoundaries(tree: Tree): PlatformBoundaries | undefined {
     }
     if (
       platforms.includes(LibraryPlatform.Web) ||
-      platforms.includes(LibraryPlatform.Native)
+      platforms.includes(LibraryPlatform.Native) ||
+      (project.tags ?? []).some((tag) => PLATFORM_FREE_TYPES.includes(tag))
     ) {
-      browserAndNativeProjects.push({ name, root: project.root });
+      nodeBuiltinsProjects.push({ name, root: project.root });
     }
   }
 
@@ -403,7 +448,7 @@ function applyPlatformBoundaries(tree: Tree): PlatformBoundaries | undefined {
     );
   }
 
-  return { browserAndNativeProjects };
+  return { nodeBuiltinsProjects };
 }
 
 /**
@@ -422,14 +467,16 @@ const ownEslintConfigs = (tree: Tree, root: string): (string | null)[] =>
 
 /**
  * The last TD-0021 step: the `node:*` `no-restricted-imports` block goes into
- * the own ESLint config of every web and native project (spec files left out);
- * a project's own `no-restricted-imports` is kept, with `node:*` joined to it.
- * Logs the projects that got the block and those that have no ESLint config
- * and so got nothing; a project that already had it is in neither list.
+ * the own ESLint config of every web and native project and of every
+ * `type:core`, `type:contracts` and `type:ports` library (spec files left
+ * out); a project's own `no-restricted-imports` — the TD-0004 layering blocks
+ * of a `core` library among them — is kept, with `node:*` joined to it. Logs
+ * the projects that got the block and those that have no ESLint config and so
+ * got nothing; a project that already had it is in neither list.
  */
 function addNodeBuiltinsBlock(
   tree: Tree,
-  projects: readonly BrowserOrNativeProject[],
+  projects: readonly NodeBuiltinsProject[],
 ): void {
   const added: string[] = [];
   const skipped: string[] = [];
@@ -463,23 +510,32 @@ function addNodeBuiltinsBlock(
  *
  * - TD-0018: only the application that owns the composition root (`type:app`)
  *   depends on `type:core` and `type:infrastructure`.
+ * - TD-0024: the `type:ports` constraint is added when missing and
+ *   `type:ports` is appended to the `type:core`, `type:infrastructure`,
+ *   `type:testing` and `type:app` lists (`applyPortsBoundaries`); no list is
+ *   replaced, no library is created and no port is moved — the log says where
+ *   TD-0024 puts them.
  * - TD-0021: platform boundaries are tag rules (`applyPlatformBoundaries`),
- *   and every project in its `browserAndNativeProjects` gets the `node:*`
- *   `no-restricted-imports` block in its own ESLint config, spec files left
- *   out, its own `no-restricted-imports` kept with `node:*` joined
- *   (`addNodeBuiltinsBlock`); a project without an ESLint config is logged.
+ *   and every project in its `nodeBuiltinsProjects` — the web and native
+ *   projects and the `type:core`, `type:contracts` and `type:ports` libraries
+ *   — gets the `node:*` `no-restricted-imports` block in its own ESLint
+ *   config, spec files left out, its own `no-restricted-imports` kept with
+ *   `node:*` joined (`addNodeBuiltinsBlock`); a project without an ESLint
+ *   config is logged.
  *
- * Each step decides on skipping by itself; the TD-0021 step runs after the
- * TD-0018 one, so applications already carry `type:app`. The lint hint is
- * printed once, and only when a step ran.
+ * Each step decides on skipping by itself. The TD-0024 step runs after the
+ * TD-0018 one, so the `type:app` entry that step adds is already there; the
+ * TD-0021 step runs after both, so applications already carry `type:app`. The
+ * lint hint is printed once, and only when a step ran.
  */
 export default async function boundariesByTags(tree: Tree): Promise<void> {
   const compositionRoot = applyCompositionRootBoundaries(tree);
+  const ports = applyPortsBoundaries(tree, compositionRoot);
   const platform = applyPlatformBoundaries(tree);
   if (platform !== undefined) {
-    addNodeBuiltinsBlock(tree, platform.browserAndNativeProjects);
+    addNodeBuiltinsBlock(tree, platform.nodeBuiltinsProjects);
   }
-  const ran = [compositionRoot, platform !== undefined];
+  const ran = [compositionRoot, ports, platform !== undefined];
 
   if (ran.some(Boolean)) {
     info(

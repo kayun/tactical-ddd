@@ -11,6 +11,7 @@ import boundariesByTags from './boundaries-by-tags';
 import {
   APP_DEP_CONSTRAINT,
   PLATFORM_DEP_CONSTRAINTS,
+  PORTS_DEP_CONSTRAINT,
 } from '../../generators/init/module-boundaries';
 import {
   MODULE_BOUNDARIES_RULE,
@@ -200,10 +201,12 @@ describe('0-6-0-boundaries-by-tags', () => {
         'type:testing',
         'type:features',
       ]);
+      // TD-0024 appends type:ports to the narrowed type:core list.
       expect(entryOf('type:core')?.onlyDependOnLibsWithTags).toEqual([
         'type:contracts',
         'type:utils',
         'type:core',
+        'type:ports',
       ]);
       expect(entryOf('type:app')).toEqual(APP_DEP_CONSTRAINT);
     });
@@ -212,7 +215,14 @@ describe('0-6-0-boundaries-by-tags', () => {
       await boundariesByTags(tree);
 
       expect(entryOf('scope:shared')).toEqual(SHARED);
-      expect(entryOf('type:testing')).toEqual(TESTING);
+      // TD-0024: a fake implements a port, so the testing list gains type:ports.
+      expect(entryOf('type:testing')).toEqual({
+        ...TESTING,
+        onlyDependOnLibsWithTags: [
+          ...(TESTING.onlyDependOnLibsWithTags ?? []),
+          'type:ports',
+        ],
+      });
       // TD-0006: lint is the authority, the rule is never downgraded.
       expect(normalise(config())).toContain(
         `"${MODULE_BOUNDARIES_RULE}":["error",`,
@@ -330,7 +340,7 @@ describe('0-6-0-boundaries-by-tags', () => {
       });
     });
 
-    it('leaves an existing custom type:app entry as it is', async () => {
+    it('keeps a custom type:app list and appends type:ports', async () => {
       const customApp = {
         sourceTag: 'type:app',
         onlyDependOnLibsWithTags: ['type:core', 'type:features'],
@@ -342,7 +352,10 @@ describe('0-6-0-boundaries-by-tags', () => {
 
       await boundariesByTags(tree);
 
-      expect(entryOf('type:app')).toEqual(customApp);
+      expect(entryOf('type:app')).toEqual({
+        sourceTag: 'type:app',
+        onlyDependOnLibsWithTags: ['type:core', 'type:features', 'type:ports'],
+      });
     });
 
     it('keeps a hand-made app constraint that lists type:core and names it in the log', async () => {
@@ -398,6 +411,236 @@ describe('0-6-0-boundaries-by-tags', () => {
       expect(logs.join('\n')).not.toContain(LINT_HINT);
     });
   });
+
+  describe('TD-0024: type:ports constraints', () => {
+    /** Entries the step must never touch, in the shape TD-0018 leaves them. */
+    const FEATURES: DepConstraint = {
+      sourceTag: 'type:features',
+      onlyDependOnLibsWithTags: [
+        'type:contracts',
+        'type:utils',
+        'type:ui',
+        'type:testing',
+        'type:features',
+      ],
+    };
+    const UI: DepConstraint = {
+      sourceTag: 'type:ui',
+      onlyDependOnLibsWithTags: ['type:contracts', 'type:utils', 'type:ui'],
+    };
+    const UTILS: DepConstraint = {
+      sourceTag: 'type:utils',
+      onlyDependOnLibsWithTags: ['type:contracts', 'type:utils'],
+    };
+    const CONTRACTS: DepConstraint = {
+      sourceTag: 'type:contracts',
+      onlyDependOnLibsWithTags: ['type:contracts'],
+    };
+    const DOMAIN_ORDERS: DepConstraint = {
+      sourceTag: 'domain:orders',
+      onlyDependOnLibsWithTags: ['domain:orders', 'scope:shared'],
+    };
+    const INFRASTRUCTURE: DepConstraint = {
+      sourceTag: 'type:infrastructure',
+      onlyDependOnLibsWithTags: [
+        'type:contracts',
+        'type:utils',
+        'type:infrastructure',
+      ],
+    };
+
+    const portsLogs = (): string[] =>
+      logs.filter((line) => line.includes('TD-0024'));
+    const portsWarnings = (): string[] =>
+      warnings.filter((line) => line.includes('TD-0024'));
+
+    describe('a workspace with the boundary rule', () => {
+      beforeEach(() => {
+        tree.write(
+          'eslint.config.mjs',
+          flatConfigWith([
+            SHARED,
+            OLD_CORE,
+            OLD_FEATURES,
+            INFRASTRUCTURE,
+            TESTING,
+          ]),
+        );
+      });
+
+      it('adds the type:ports entry when it is missing', async () => {
+        await boundariesByTags(tree);
+
+        expect(entryOf('type:ports')).toEqual(PORTS_DEP_CONSTRAINT);
+      });
+
+      it('appends type:ports to the infrastructure, testing and app lists', async () => {
+        await boundariesByTags(tree);
+
+        expect(entryOf('type:infrastructure')).toEqual({
+          ...INFRASTRUCTURE,
+          onlyDependOnLibsWithTags: [
+            ...(INFRASTRUCTURE.onlyDependOnLibsWithTags ?? []),
+            'type:ports',
+          ],
+        });
+        expect(entryOf('type:testing')?.onlyDependOnLibsWithTags).toEqual([
+          'type:contracts',
+          'type:core',
+          'type:testing',
+          'type:ports',
+        ]);
+        expect(entryOf('type:app')).toEqual(APP_DEP_CONSTRAINT);
+      });
+
+      it('keeps the tags and keys of a custom type:core list and appends type:ports once', async () => {
+        const customCore = {
+          sourceTag: 'type:core',
+          onlyDependOnLibsWithTags: [
+            'type:contracts',
+            'type:utils',
+            'type:core',
+            'type:data-access',
+          ],
+          bannedExternalImports: ['lodash'],
+        };
+        tree.write(
+          'eslint.config.mjs',
+          flatConfigWith([customCore, OLD_FEATURES]),
+        );
+
+        await boundariesByTags(tree);
+
+        expect(entryOf('type:core')).toEqual({
+          sourceTag: 'type:core',
+          onlyDependOnLibsWithTags: [
+            'type:contracts',
+            'type:utils',
+            'type:core',
+            'type:data-access',
+            'type:ports',
+          ],
+          bannedExternalImports: ['lodash'],
+        });
+      });
+
+      it('leaves the features, ui, utils, contracts and domain lists as they are', async () => {
+        const untouched = [FEATURES, UI, UTILS, CONTRACTS, DOMAIN_ORDERS];
+        tree.write(
+          'eslint.config.mjs',
+          flatConfigWith([OLD_CORE, ...untouched]),
+        );
+
+        await boundariesByTags(tree);
+
+        for (const entry of untouched) {
+          expect(entryOf(entry.sourceTag)).toEqual(entry);
+        }
+        expect(entryOf('type:ports')).toEqual(PORTS_DEP_CONSTRAINT);
+      });
+
+      it('keeps a hand-written type:ports entry as it is', async () => {
+        const handWritten = {
+          sourceTag: 'type:ports',
+          onlyDependOnLibsWithTags: ['type:contracts'],
+          bannedExternalImports: ['inversify'],
+        };
+        tree.write(
+          'eslint.config.mjs',
+          flatConfigWith([OLD_CORE, OLD_FEATURES, handWritten]),
+        );
+
+        await boundariesByTags(tree);
+
+        expect(entryOf('type:ports')).toEqual(handWritten);
+      });
+
+      it('changes nothing and says nothing about ports on a second run', async () => {
+        await boundariesByTags(tree);
+        const configAfterFirst = config();
+        logs = [];
+
+        await boundariesByTags(tree);
+
+        expect(config()).toBe(configAfterFirst);
+        expect(entriesOf('type:ports')).toHaveLength(1);
+        expect(
+          entryOf('type:core')?.onlyDependOnLibsWithTags?.filter(
+            (tag) => tag === 'type:ports',
+          ),
+        ).toHaveLength(1);
+        expect(portsLogs()).toEqual([]);
+        expect(portsWarnings()).toEqual([]);
+      });
+
+      it('moves, renames, deletes and creates nothing in the libraries', async () => {
+        addLib('orders-contracts', 'libs/orders/contracts', [
+          'scope:domain',
+          'domain:orders',
+          'type:contracts',
+        ]);
+        const port =
+          "export const PAYMENT_PORT = Symbol.for('orders/PaymentPort');\n";
+        tree.write('libs/orders/contracts/src/lib/payment.port.ts', port);
+        const libraryFiles = (): [string, string | undefined][] =>
+          tree
+            .listChanges()
+            .filter(({ path }) => path.startsWith('libs/'))
+            .map(({ path, content }) => [path, content?.toString()]);
+        const before = libraryFiles();
+
+        await boundariesByTags(tree);
+
+        expect(
+          tree.read('libs/orders/contracts/src/lib/payment.port.ts', 'utf-8'),
+        ).toBe(port);
+        expect(tree.exists('libs/orders/ports')).toBe(false);
+        expect(libraryFiles()).toEqual(before);
+        expect(
+          tree.listChanges().filter(({ type }) => type === 'DELETE'),
+        ).toEqual([]);
+      });
+
+      it('says once where TD-0024 puts the ports', async () => {
+        await boundariesByTags(tree);
+
+        expect(portsLogs()).toHaveLength(1);
+        const [line] = portsLogs();
+        expect(line).toContain('libs/<context>/ports/src/lib/<x>.port.ts');
+        expect(line).toContain(
+          'nx g @tactical-ddd/nx:domain <context> --layers=ports',
+        );
+        expect(line).toContain('Symbol.for');
+        expect(portsWarnings()).toEqual([]);
+        expect(logs.join('\n')).toContain(LINT_HINT);
+      });
+    });
+
+    describe('a workspace without the boundary rule', () => {
+      it('skips with one warning when there is no ESLint config', async () => {
+        await boundariesByTags(tree);
+
+        expect(tree.exists('eslint.config.mjs')).toBe(false);
+        expect(portsWarnings()).toHaveLength(1);
+        expect(portsWarnings()[0]).toContain('skipped');
+        expect(portsLogs()).toEqual([]);
+      });
+
+      it('skips with one warning when the config has no boundary rule', async () => {
+        const original = 'export default [];\n';
+        tree.write('eslint.config.mjs', original);
+
+        await boundariesByTags(tree);
+
+        expect(config()).toBe(original);
+        expect(portsWarnings()).toHaveLength(1);
+        expect(portsWarnings()[0]).toContain('skipped');
+        expect(portsLogs()).toEqual([]);
+        expect(logs.join('\n')).not.toContain(LINT_HINT);
+      });
+    });
+  });
+
   describe('TD-0021: platform boundaries', () => {
     const output = (): string => logs.join('\n');
 
@@ -706,10 +949,17 @@ export default [...baseConfig];
       };
       const ownConfig = (root: string): string =>
         tree.read(`${root}/eslint.config.mjs`, 'utf-8') ?? '';
-      const addLibWithConfig = (name: string, root: string, text?: string) => {
-        addLib(name, root, ['type:ui']);
+      const addLibWithConfig = (
+        name: string,
+        root: string,
+        text?: string,
+        tags: string[] = ['type:ui'],
+      ) => {
+        addLib(name, root, tags);
         tree.write(`${root}/eslint.config.mjs`, text ?? ownConfigText(root));
       };
+      const addedLine = (): string =>
+        logs.find((line) => line.includes('node:* block added:')) ?? '';
 
       it('adds the block to web and native projects and lists them', async () => {
         addLibWithConfig('shared-ui-web', 'libs/shared/ui-web');
@@ -824,6 +1074,133 @@ export default [
 
         expect(ownConfig('apps/shop').match(NODE_GROUP)).toHaveLength(1);
         expect(output()).toContain('node:* block added: shop.');
+      });
+
+      it('adds the block to core, contracts and ports libraries and lists them', async () => {
+        const layers = ['core', 'contracts', 'ports'];
+        for (const layer of layers) {
+          addLibWithConfig(
+            `orders-${layer}`,
+            `libs/orders/${layer}`,
+            undefined,
+            ['scope:domain', 'domain:orders', `type:${layer}`],
+          );
+        }
+
+        await boundariesByTags(tree);
+
+        for (const layer of layers) {
+          const root = `libs/orders/${layer}`;
+          expect(ownConfig(root).match(NODE_GROUP)).toHaveLength(1);
+          expect(ownConfig(root)).toContain('(TD-0021)');
+          expect(addedLine()).toContain(`orders-${layer}`);
+          // Platform-free: the block comes without a platform tag.
+          expect(tagsOf(root)).toEqual([
+            'scope:domain',
+            'domain:orders',
+            `type:${layer}`,
+          ]);
+        }
+        expect(output()).toContain(
+          'node:* block not added, no ESLint config: none.',
+        );
+      });
+
+      it('leaves a platform:node infrastructure library unchanged and does not list it', async () => {
+        const root = 'libs/orders/infrastructure-node';
+        addLibWithConfig('orders-infrastructure-node', root, undefined, [
+          'scope:domain',
+          'domain:orders',
+          'type:infrastructure',
+        ]);
+
+        await boundariesByTags(tree);
+
+        expect(tagsOf(root)).toContain('platform:node');
+        expect(ownConfig(root)).toBe(ownConfigText(root));
+        expect(output()).toContain('node:* block added: none.');
+        expect(output()).toContain(
+          'node:* block not added, no ESLint config: none.',
+        );
+      });
+
+      it('keeps the layering block of a core library and joins node:* to it', async () => {
+        addLibWithConfig(
+          'orders-core',
+          'libs/orders/core',
+          `import baseConfig from '../../../eslint.config.mjs';
+
+export default [
+  ...baseConfig,
+  {
+    files: ['**/src/lib/domain/**/*.ts'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        { patterns: [{ group: ['../**/application/*'], message: 'TD-0004' }] },
+      ],
+    },
+  },
+];
+`,
+          ['scope:domain', 'domain:orders', 'type:core'],
+        );
+
+        await boundariesByTags(tree);
+
+        const text = ownConfig('libs/orders/core');
+        expect(text).toMatch(/["']\.\.\/\*\*\/application\/\*["']/);
+        expect(text).toContain('TD-0004');
+        // The TD-0021 block and the layering block both carry node:*.
+        expect(text.match(NODE_GROUP)).toHaveLength(2);
+        expect(output()).toContain('node:* block added: orders-core.');
+      });
+
+      it('creates no config for a contracts library without one and lists it', async () => {
+        addLib('orders-contracts', 'libs/orders/contracts', [
+          'scope:domain',
+          'domain:orders',
+          'type:contracts',
+        ]);
+
+        await boundariesByTags(tree);
+
+        expect(
+          tree
+            .children('libs/orders/contracts')
+            .filter(
+              (file) =>
+                file.startsWith('eslint.config') ||
+                file.startsWith('.eslintrc'),
+            ),
+        ).toEqual([]);
+        expect(output()).toContain(
+          'node:* block not added, no ESLint config: orders-contracts.',
+        );
+      });
+
+      it('changes nothing in core, contracts and ports libraries on a second run', async () => {
+        const roots = ['core', 'contracts', 'ports'].map((layer) => {
+          const root = `libs/orders/${layer}`;
+          addLibWithConfig(`orders-${layer}`, root, undefined, [
+            'scope:domain',
+            'domain:orders',
+            `type:${layer}`,
+          ]);
+          return root;
+        });
+
+        await boundariesByTags(tree);
+        const afterFirst = roots.map(ownConfig);
+        logs = [];
+
+        await boundariesByTags(tree);
+
+        expect(roots.map(ownConfig)).toEqual(afterFirst);
+        for (const root of roots) {
+          expect(ownConfig(root).match(NODE_GROUP)).toHaveLength(1);
+        }
+        expect(output()).toContain('node:* block added: none.');
       });
 
       it('changes nothing on a second run', async () => {

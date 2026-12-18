@@ -153,7 +153,10 @@ description mentions the `type:ports` step.
   `-ports` package.
 - `packages/nx/src/migrations/update-0-6-0/boundaries-by-tags.ts` adds the
   `type:ports` entry and appends `type:ports` through `updateDepConstraints`,
-  and calls no `tree.rename`, `tree.delete` or `tree.write` under `libs/`;
+  and calls no `tree.rename` or `tree.delete`; under `libs/` it writes only
+  the TD-0021 `node:*` block, through the flat-config helpers, into the own
+  ESLint config of a `type:core`, `type:contracts` or `type:ports` library —
+  never a source file, a barrel or a manifest;
   its spec covers an existing custom `type:core` list keeping its tags, a
   second run changing nothing, and a workspace without the rule being skipped.
 
@@ -171,8 +174,11 @@ description mentions the `type:ports` step.
 - `applyDepConstraints(` (the replacing merge) used for the `type:ports`
   entries in the migration, or `type:ports` appended to a `type:features`,
   `type:ui`, `type:utils`, `type:contracts` or `domain:` list.
-- `tree.rename(`, `tree.delete(` or a write to `libs/*/contracts/**` in
-  `packages/nx/src/migrations/update-0-6-0/**`.
+- `tree.rename(` or `tree.delete(` in
+  `packages/nx/src/migrations/update-0-6-0/**`, or a write there to a source
+  file of a library (`libs/**/src/**`, a `*.port.ts`, a barrel, a
+  `package.json`). The TD-0021 `node:*` block the migration adds to a
+  library's own `eslint.config.*` is not one.
 - A second migration entry for `type:ports` in `packages/nx/migrations.json`.
 - An `infrastructure` step in `domain.ts` that writes its library without
   checking for or creating `<directory>/ports`.
