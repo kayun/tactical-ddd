@@ -413,6 +413,7 @@ Worth knowing:
 - **`failed(reason)` has no `value` key**, not `value: undefined`. Pass the last known value as the second argument and it is kept; leave it out, or pass `undefined`, and the state carries the reason alone.
 - **`loading()` needs its type where nothing infers it** — `loading<Beneficiary[]>()` inside an operator chain; a declared return type or variable type is enough elsewhere.
 - **rxjs is the adapter's dependency, not this package's.** The constructors return plain objects; `@tactical-ddd/core` still depends on nothing.
+- **A cache library stays out of the domain.** When reads are cached, the library is named only in `shared/infrastructure`, behind a port declared in `shared/contracts` that the domain's adapter injects; the adapter still builds the `Loadable` (TD-0008).
 
 ### Facade
 
@@ -530,6 +531,7 @@ Worth knowing:
 - **Domain queries belong on the port**, not on the base type: `findOverdue()` is added by the interface that extends `Repository`, because only the domain can name it.
 - **A read-only view is `Pick<KeyValueStore<T>, 'get'>`** rather than another named type.
 - **Neither is for a single value with no key** (a session, the active account) or for a question about the present (`getCurrentIdentity()`) — those are state and query ports, and calling them repositories is what blurs the word.
+- **Where the adapter lives** (TD-0025). A repository port is a `.port.ts` in the domain's `core/src/lib/application/ports/`, its adapter a `.repository.ts` in `core/src/lib/infrastructure/repositories/`. When the storage belongs to a platform (`localStorage`, SQLite, a keychain), the repository injects a `KeyValueStore`-shaped storage port declared in the domain's `ports` library and implemented in its `infrastructure-<platform>` library. A store no business owns goes to `shared/contracts`, with its adapter in `shared/infrastructure` or `shared/infrastructure-<platform>`. The shared kernel scaffolds no generic store port (TD-0012).
 
 ### Resolver
 
@@ -579,11 +581,27 @@ export class SignInResolver extends HttpResolver<Credentials, TokenSet> {
 }
 ```
 
+In a workspace the `shared-kernel` generator scaffolded, the transport is already declared and implemented. `shared/contracts` exposes the kernel `HttpTransport` as an alias with an `HttpTransport.$` token beside it, and re-exports `HttpRequest`, `HttpMethod` and `HttpQuery` as types. `shared/infrastructure` holds its one implementation, `FetchHttpTransport` over the global `fetch`, with the `FetchHttpTransportConfigPort` it reads (`baseUrl`, default headers). The application binds them in its `src/composition-root.ts`: `HttpTransport.$` to `FetchHttpTransport` as a singleton, and `FetchHttpTransportConfigPort.$` to its own implementation with the `baseUrl`. The generated root carries these two bindings as a commented step the application uncomments and fills in; until it does, resolving a resolver fails with no binding for `HttpTransport.$` (TD-0016; TD-0026, proposed). A resolver then takes the transport by its token:
+
+```ts
+// core/src/lib/infrastructure/resolvers/sign-in.resolver.ts — in a scaffolded workspace
+import { HttpTransport } from '@acme/shared-contracts';
+import { inject, injectable } from 'inversify';
+
+@injectable()
+export class SignInResolver extends HttpResolver<Credentials, TokenSet> {
+  constructor(@inject(HttpTransport.$) transport: HttpTransport) {
+    super(transport);
+  }
+  // method, url and body as above
+}
+```
+
 Worth knowing:
 
 - **No cache inside.** A resolver returns what the server said, every time. Whether that value is stale, or a refresh is in flight, is the business of the port that _reads_ the result and publishes it as a watch — see [Loadable](#loadable). A resolver that must be cached is wrapped in a decorator with the same `resolve`, so its callers never learn the difference.
-- **Only what is about this endpoint.** Its verb, path, query, body, and the headers only it needs (`Idempotency-Key`, `If-None-Match`). Credentials, retries, a language header apply to every request the same way, so they live in the `HttpTransport` adapter — an interceptor on the workspace's HTTP client, typically — and an endpoint never mentions them.
-- **`meta` is for opting out of a policy.** It is not sent; the transport's interceptors read it. `{ skipAuth: true }` on a sign-in endpoint tells the session interceptor to stay out, without the interceptor knowing which endpoint that is.
+- **Only what is about this endpoint.** Its verb, path, query, body, and the headers only it needs (`Idempotency-Key`, `If-None-Match`). Credentials, retries, a language header apply to every request the same way, so they live in the workspace's one `HttpTransport` adapter in `shared/infrastructure`, and an endpoint never mentions them.
+- **`meta` is for opting out of a policy.** It is not sent; a transport that implements a policy reads it. `{ skipAuth: true }` on a sign-in endpoint tells the session policy to stay out, without the policy knowing which endpoint that is. The generated `FetchHttpTransport` reads no `meta` and has no interceptor API: a workspace that needs a shared policy changes or replaces that class rather than adding a second adapter (TD-0026, proposed), and an interceptor that belongs to one domain is attached by that domain's `start<Name>` (TD-0016).
 - **Failures pass through.** The resolver knows the url; it does not know that a 401 here means "wrong password" and a 401 there means "session expired". The use case that called `resolve` decides, and turns it into an [outcome](#facade).
 - **`void` in, `void` out are both fine.** `Resolver<void, void>` is a write with nothing to say back; `map` drops whatever the server returned.
 - **A resolver is a gateway, not a repository.** It owns nothing and looks nothing up by identity — see [Repository and KeyValueStore](#repository-and-keyvaluestore).
