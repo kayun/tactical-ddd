@@ -175,11 +175,25 @@ export class DomainEventBus<
 
       try {
         void Promise.resolve(handler(event)).catch((error: unknown) =>
-          this.onError(error, event),
+          this.report(error, event),
         );
       } catch (error) {
-        this.onError(error, event);
+        this.report(error, event);
       }
+    }
+  }
+
+  /**
+   * Hands a handler's failure to `onError`. An `onError` that throws itself
+   * (a logger that fails) is rethrown in a microtask, like an unhandled
+   * failure: it never leaves `publish`, skips the remaining handlers or
+   * strands the queued events.
+   */
+  private report(error: unknown, event: TEvent): void {
+    try {
+      this.onError(error, event);
+    } catch (reportFailure) {
+      reportUnhandled(reportFailure);
     }
   }
 }

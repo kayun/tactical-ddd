@@ -96,7 +96,7 @@ Every record below is `accepted` and states its decision as it is in the current
 ### TD-0010 — Commands return no data — nothing, or how they went
 
 - **Status:** accepted.
-- **Consequences:** Facade commands (`Command<TOutcome>`) return `Promise<void>` or `Promise<Outcome>` (`{ readonly ok: boolean }` with primitive fields only). Updated domain data is observed through watches or queries.
+- **Consequences:** Facade commands (`Command<TOutcome>`) return `Promise<void>` or `Promise<Outcome>` : a status plus primitive detail, built by `outcome()` from the kernel (a branded type, so a DTO, a `Loadable` or a `{ status }` literal does not compile as an outcome). Updated domain data is observed through watches or queries.
 - **Violation signals:** A command returning an `Entity`, DTO object, or list of records.
 
 ### TD-0011 — Each domain concept maps to one kernel primitive
@@ -119,7 +119,7 @@ Every record below is `accepted` and states its decision as it is in the current
 ### TD-0014 — The bus carries facts, and never fails loudly
 
 - **Status:** accepted.
-- **Consequences:** `DomainEvent<TType, TPayload>` names a past-tense fact (e.g. `'OrderPaid'`). `DomainEventBus({ transport, onError })` catches handler and transport errors and reports them via `onError` without aborting other subscribers.
+- **Consequences:** `DomainEvent<TType, TPayload>` names a past-tense fact (e.g. `'OrderPaid'`). `DomainEventBus({ transport, onError })` catches handler and transport errors and reports them via `onError` without aborting other subscribers; an `onError` that throws is rethrown in a microtask and never leaves `publish`.
 - **Violation signals:** Imperative command names on `EventBus` (`CreateInvoiceCommand`) or relying on `publish()` to throw when a subscriber fails.
 
 ### TD-0015 — Announcing is not part of the write

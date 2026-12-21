@@ -25,7 +25,8 @@ import type { Subscribable, Subscription } from '@tactical-ddd/core';
  * pushing into a ref no one reads.
  *
  * Stream failures are deliberately not handled here. They belong to the source
- * (a `catchError` in the repository, a `failed` state in the value), because an
+ * (the adapter of the state or query port turns a failure into a `failed`
+ * state of the `Loadable` it builds), because an
  * error delivered to the observer ends the subscription for good and the screen
  * would stop updating.
  */

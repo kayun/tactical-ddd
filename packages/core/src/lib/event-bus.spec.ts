@@ -173,6 +173,72 @@ describe('DomainEventBus', () => {
     expect(errors).toEqual([boom]);
   });
 
+  describe('when onError itself throws', () => {
+    let rethrown: (() => void)[];
+    let failingBus: DomainEventBus<BeneficiaryEvent>;
+    const reportFailure = new Error('logger down');
+
+    beforeEach(() => {
+      rethrown = [];
+      jest
+        .spyOn(globalThis, 'queueMicrotask')
+        .mockImplementation((callback) => void rethrown.push(callback));
+      failingBus = new DomainEventBus<BeneficiaryEvent>({
+        onError: () => {
+          throw reportFailure;
+        },
+      });
+    });
+
+    afterEach(() => jest.restoreAllMocks());
+
+    it('still delivers to the other handlers and the queued events, and publish does not throw', () => {
+      const seen: string[] = [];
+
+      failingBus.on('BeneficiaryAdded', ({ id }) => {
+        if (id === '1') {
+          failingBus.publish(removed('1'));
+        }
+        throw new Error('boom');
+      });
+      failingBus.on(
+        'BeneficiaryAdded',
+        ({ id }) => void seen.push(`added ${id}`),
+      );
+      failingBus.on(
+        'BeneficiaryRemoved',
+        ({ id }) => void seen.push(`removed ${id}`),
+      );
+
+      expect(() => failingBus.publish(added('1'))).not.toThrow();
+      expect(seen).toEqual(['added 1', 'removed 1']);
+    });
+
+    it('rethrows what onError threw in a microtask', () => {
+      failingBus.on('BeneficiaryAdded', () => {
+        throw new Error('boom');
+      });
+
+      failingBus.publish(added('1'));
+
+      expect(rethrown).toHaveLength(1);
+      expect(() => rethrown[0]()).toThrow(reportFailure);
+    });
+
+    it('rethrows it for a rejected async handler too, with no unhandled rejection', async () => {
+      failingBus.on('BeneficiaryAdded', () =>
+        Promise.reject(new Error('boom')),
+      );
+
+      failingBus.publish(added('1'));
+      await Promise.resolve();
+      await Promise.resolve();
+
+      expect(rethrown).toHaveLength(1);
+      expect(() => rethrown[0]()).toThrow(reportFailure);
+    });
+  });
+
   it('queues a re-entrant publish instead of nesting it', () => {
     const seen: string[] = [];
 

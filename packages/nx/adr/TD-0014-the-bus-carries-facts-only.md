@@ -59,7 +59,9 @@ not have, and pretending otherwise is how a bus becomes an unreliable RPC layer.
 rejected — are routed to an `onError` callback; the remaining handlers still run,
 `publish` does not throw, and **the failed subscription stays subscribed**. By
 default an unreported error is rethrown in a microtask, so the environment
-surfaces it as an unhandled error rather than the bus swallowing it.
+surfaces it as an unhandled error rather than the bus swallowing it. An
+`onError` that throws itself — a logger that is down — is rethrown the same way:
+it never leaves `publish`, skips a handler or strands a queued event.
 
 **3. Delivery is synchronous; re-entrant publishing is queued.** Handlers run
 inside `publish`, in subscription order. When a handler publishes, that event is
