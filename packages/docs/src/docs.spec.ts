@@ -180,6 +180,19 @@ describe('@tactical-ddd/docs workspace boundaries and structure', () => {
     expect(workflow).not.toContain('actions/checkout');
     expect(workflow).toContain('secrets.SITE_TRIGGER_URL');
     expect(workflow).toContain('secrets.SITE_TRIGGER_TOKEN');
+
+    // Deployed by a library release (the tag of nx release), never by a push
+    // to main.
+    const tagPattern = (
+      JSON.parse(
+        readFileSync(path.join(workspaceRoot, 'nx.json'), 'utf-8'),
+      ) as {
+        release?: { releaseTag?: { pattern?: string } };
+      }
+    ).release?.releaseTag?.pattern;
+    expect(tagPattern).toBe('release/v{version}');
+    expect(workflow).toContain("tags: ['release/v*']");
+    expect(workflow).not.toMatch(/branches:\s*\[main\]/);
   });
 
   it('builds the site image from both static sites with an unprivileged nginx', () => {

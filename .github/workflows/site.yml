@@ -1,5 +1,5 @@
 # Starts the pipeline that builds and releases the landing page and the docs
-# (ADR-0010). The image is built and deployed outside GitHub, from a private
+# (ADR-0010) when the libraries are released. The image is built and deployed outside GitHub, from a private
 # deploy repository; this workflow only tells it which commit to build. It
 # needs no token of this repository and checks nothing out.
 #
@@ -10,15 +10,12 @@
 name: Site
 
 on:
+  # A library release: release.yml pushes the `release/v<version>` tag of nx
+  # release with its token, which starts this workflow. A push to main does
+  # not, so the docs always describe a version that is on npm.
   push:
-    branches: [main]
-    paths:
-      - 'packages/docs/**'
-      - 'packages/landing/**'
-      - 'packages/site-theme/**'
-      - 'packages/nx/adr/**'
-      - 'deploy/site/**'
-      - 'package-lock.json'
+    tags: ['release/v*']
+  # Rebuilds the site from main between releases, by hand.
   workflow_dispatch:
 
 permissions: {}
@@ -29,6 +26,9 @@ concurrency:
 
 jobs:
   trigger:
+    # Only a release tag, or a manual run from main: a manual run from another
+    # branch would deploy that branch's commit to production.
+    if: startsWith(github.ref, 'refs/tags/release/v') || github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

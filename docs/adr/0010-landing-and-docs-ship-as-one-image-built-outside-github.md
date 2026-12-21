@@ -19,7 +19,7 @@ The project gets a landing page on its own host and moves the documentation to a
 
 **One image serves both sites:** `deploy/site/Dockerfile` builds them in `node:22` and copies them into `nginxinc/nginx-unprivileged`. The landing page answers on port 8080 and the docs on 8081, so the image holds no hostname. nginx runs on a read-only root filesystem with its temporary paths in `/tmp`. It caches `/_astro/` as immutable, revalidates HTML, and sends a self-only CSP. TLS, client addresses and rate limits belong to the proxies in front of it.
 
-**GitHub only starts the build.** `.github/workflows/site.yml` runs with `permissions: {}` and checks nothing out. It POSTs the pushed SHA to a pipeline trigger whose URL and token are the `SITE_TRIGGER_URL` and `SITE_TRIGGER_TOKEN` secrets. Building, pushing and releasing the image happen in a private deploy repository outside this one. `.github/workflows/docs.yml` (GitHub Pages) is removed.
+**GitHub only starts the build.** `.github/workflows/site.yml` runs with `permissions: {}` and checks nothing out. It POSTs the SHA to a pipeline trigger whose URL and token are the `SITE_TRIGGER_URL` and `SITE_TRIGGER_TOKEN` secrets. Building, pushing and releasing the image happen in a private deploy repository outside this one. `.github/workflows/docs.yml` (GitHub Pages) is removed.
 
 ## Rejected alternatives
 
@@ -48,3 +48,7 @@ The project gets a landing page on its own host and moves the documentation to a
 - [ADR-0001](./0001-astro-starlight-docs-site.md) — the docs site itself; its deployment section is replaced by this record
 - [TD-0007](../../packages/nx/adr/TD-0007-generators-own-scaffolding.md) — site tooling stays out of the published packages
 - [TD-0018](../../packages/nx/adr/TD-0018-only-the-composition-root-depends-on-core-and-infrastructure.md) — the key prohibitions the matrix marks
+
+## Amendment 2026-12-21: deployed by a library release
+
+The site is no longer rebuilt on every push to `main` that touches it. `site.yml` runs on the `release/v*` tag that `nx release` creates and `release.yml` pushes with its own token (a tag pushed with the workflow's `GITHUB_TOKEN` would start nothing), and by hand from `main`. The published docs therefore describe the version on npm, not unreleased work on `main`. A dry-run release pushes no tag and deploys nothing.
