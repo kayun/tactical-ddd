@@ -61,6 +61,70 @@ const FETCH_HTTP_TRANSPORT_ADAPTER = 'src/lib/fetch-http-transport.adapter.ts';
 const FETCH_HTTP_TRANSPORT_CONFIG_PORT =
   'src/lib/fetch-http-transport-config.port.ts';
 
+/** The adapter's spec, deleted when the library has no test runner. */
+const FETCH_HTTP_TRANSPORT_ADAPTER_SPEC = FETCH_HTTP_TRANSPORT_ADAPTER.replace(
+  /\.ts$/,
+  '.spec.ts',
+);
+
+/**
+ * A port the contracts library declares, as an existing library is checked
+ * for it: a generator never writes into a library it did not create, so a
+ * library of an earlier release gets a hint naming what to add by hand.
+ */
+interface ContractsPortHint {
+  /** The port file, relative to the contracts root. */
+  readonly file: string;
+  /** The hint when the file is missing; `path` is its workspace path. */
+  readonly missing: (path: string) => string;
+  /** A later addition to the file, and the hint when the file lacks it. */
+  readonly lacking?: {
+    readonly name: RegExp;
+    readonly hint: (path: string) => string;
+  };
+}
+
+/** TD-0016, TD-0027: the transport port and the interceptor it gained later. */
+const HTTP_TRANSPORT_PORT_HINT: ContractsPortHint = {
+  file: HTTP_TRANSPORT_INTERFACE,
+  missing: (path) =>
+    `Add ${path} by hand (HttpTransport and HttpInterceptor aliases over the kernel ports, HttpRequest/HttpMethod/HttpQuery/HttpNext and HttpError type re-exports, HttpTransport.$ and HttpInterceptor.$ tokens) and export it from the barrel; an existing http-client.interface.ts or store.interface.ts may stay (TD-0016, TD-0027).`,
+  lacking: {
+    name: /\bHttpInterceptor\b/,
+    hint: (path) =>
+      `Add to ${path} by hand the HttpInterceptor alias over the kernel port, the HttpNext and HttpError type re-exports and the HttpInterceptor.$ token (TD-0027).`,
+  },
+};
+
+/** The ports an existing contracts library is checked for, in hint order. */
+const CONTRACTS_PORT_HINTS: readonly ContractsPortHint[] = [
+  // TD-0022: a library generated before the record gets the bus port by hand.
+  {
+    file: EVENT_BUS_INTERFACE,
+    missing: (path) =>
+      `Add ${path} by hand (EventBus alias, EventHandler re-export, EventBus.$ token), export it from the barrel and declare ${CORE_PACKAGE} in its package.json (TD-0022).`,
+  },
+  // TD-0016: no generator deletes a file, so the ports of an earlier release
+  // stay where they are.
+  HTTP_TRANSPORT_PORT_HINT,
+];
+
+/** What an existing contracts library lacks of `hint`'s port, if anything. */
+function contractsPortGap(
+  tree: Tree,
+  contractsRoot: string,
+  hint: ContractsPortHint,
+): 'missing' | 'lacking' | undefined {
+  const path = `${contractsRoot}/${hint.file}`;
+  if (!tree.exists(path)) {
+    return 'missing';
+  }
+  if (hint.lacking && !hint.lacking.name.test(tree.read(path, 'utf-8') ?? '')) {
+    return 'lacking';
+  }
+  return undefined;
+}
+
 export async function sharedKernelGenerator(
   tree: Tree,
   options: SharedKernelGeneratorSchema,
@@ -127,22 +191,15 @@ export async function sharedKernelGenerator(
   } else {
     info(`Contracts library already exists at ${contractsRoot}`);
 
-    // TD-0022: an existing library is not rewritten; a library generated
-    // before the record gets the bus port by hand.
-    const eventBusInterface = `${contractsRoot}/${EVENT_BUS_INTERFACE}`;
-    if (!tree.exists(eventBusInterface)) {
-      info(
-        `Add ${eventBusInterface} by hand (EventBus alias, EventHandler re-export, EventBus.$ token), export it from the barrel and declare ${CORE_PACKAGE} in its package.json (TD-0022).`,
-      );
-    }
-
-    // TD-0016: the same for the transport port; no generator deletes a file,
-    // so the ports of an earlier release stay where they are.
-    const httpTransportInterface = `${contractsRoot}/${HTTP_TRANSPORT_INTERFACE}`;
-    if (!tree.exists(httpTransportInterface)) {
-      info(
-        `Add ${httpTransportInterface} by hand (HttpTransport and HttpInterceptor aliases over the kernel ports, HttpRequest/HttpMethod/HttpQuery/HttpNext and HttpError type re-exports, HttpTransport.$ and HttpInterceptor.$ tokens) and export it from the barrel; an existing http-client.interface.ts or store.interface.ts may stay (TD-0016, TD-0027).`,
-      );
+    // An existing library is not rewritten: each port it lacks gets a hint.
+    for (const hint of CONTRACTS_PORT_HINTS) {
+      const path = `${contractsRoot}/${hint.file}`;
+      const gap = contractsPortGap(tree, contractsRoot, hint);
+      if (gap === 'missing') {
+        info(hint.missing(path));
+      } else if (gap === 'lacking' && hint.lacking) {
+        info(hint.lacking.hint(path));
+      }
     }
   }
 
@@ -232,9 +289,7 @@ export async function sharedKernelGenerator(
     // A library without a test runner has no spec tsconfig and no test
     // target: the spec would be linted and built as a source file.
     if (options.unitTestRunner === 'none') {
-      tree.delete(
-        `${infrastructureRoot}/src/lib/fetch-http-transport.adapter.spec.ts`,
-      );
+      tree.delete(`${infrastructureRoot}/${FETCH_HTTP_TRANSPORT_ADAPTER_SPEC}`);
     }
 
     // Exactly what the generated files import (TD-0024): the adapter names
@@ -250,11 +305,20 @@ export async function sharedKernelGenerator(
       [CORE_PACKAGE]: coreVersion(tree),
     });
     // A contracts library of an earlier release is not rewritten, so it may
-    // lack the port the adapter was just written against.
+    // lack the port, or the interceptor, the adapter was just written against.
     const httpTransportInterface = `${contractsRoot}/${HTTP_TRANSPORT_INTERFACE}`;
-    if (!tree.exists(httpTransportInterface)) {
+    const transportGap = contractsPortGap(
+      tree,
+      contractsRoot,
+      HTTP_TRANSPORT_PORT_HINT,
+    );
+    if (transportGap === 'missing') {
       warning(
         `${infrastructureRoot}/${FETCH_HTTP_TRANSPORT_ADAPTER} imports HttpTransport from ${contractsPackage}, which does not declare it: the library will not compile until ${httpTransportInterface} is added with the HttpTransport.$ and HttpInterceptor.$ tokens and exported from the barrel (TD-0016, TD-0027).`,
+      );
+    } else if (transportGap === 'lacking') {
+      warning(
+        `${infrastructureRoot}/${FETCH_HTTP_TRANSPORT_ADAPTER} imports HttpInterceptor from ${contractsPackage}, which does not declare it: the library will not compile until ${httpTransportInterface} adds the HttpInterceptor alias and the HttpInterceptor.$ token (TD-0027).`,
       );
     }
     // The same sequence a domain's `core` gets: `@injectable()`/`@inject()`

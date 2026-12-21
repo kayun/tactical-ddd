@@ -17,6 +17,10 @@ import {
   MODULE_BOUNDARIES_RULE,
   type DepConstraint,
 } from '../../utils/eslint-module-boundaries';
+import {
+  depConstraintsOf,
+  normaliseEslintConfig,
+} from '../../utils/dep-constraints.testing';
 
 const LINT_HINT = 'nx run-many -t lint';
 
@@ -68,17 +72,6 @@ const flatConfigWith = (constraints: object[]): string =>
 ];
 `;
 
-/**
- * Turns the config text (raw or Prettier-formatted: single quotes, bare keys,
- * trailing commas) into compact JSON-like text, so entries can be parsed back.
- */
-const normalise = (text: string): string =>
-  text
-    .replace(/\s/g, '')
-    .replace(/'/g, '"')
-    .replace(/([{,])([A-Za-z]\w*):/g, '$1"$2":')
-    .replace(/,(?=[\]}])/g, '');
-
 let tree: Tree;
 let logs: string[];
 let warnings: string[];
@@ -87,11 +80,7 @@ const config = (): string => tree.read('eslint.config.mjs', 'utf-8') ?? '';
 
 /** The constraints whose source tag is `sourceTag`, parsed from the config. */
 const entriesOf = (sourceTag: string): DepConstraint[] =>
-  (
-    normalise(config()).match(
-      new RegExp(`\\{"sourceTag":"${sourceTag}"[^{}]*\\}`, 'g'),
-    ) ?? []
-  ).map((entry) => JSON.parse(entry) as DepConstraint);
+  depConstraintsOf(config(), sourceTag);
 
 const entryOf = (sourceTag: string): DepConstraint | undefined => {
   const entries = entriesOf(sourceTag);
@@ -224,7 +213,7 @@ describe('0-6-0-boundaries-by-tags', () => {
         ],
       });
       // TD-0006: lint is the authority, the rule is never downgraded.
-      expect(normalise(config())).toContain(
+      expect(normaliseEslintConfig(config())).toContain(
         `"${MODULE_BOUNDARIES_RULE}":["error",`,
       );
     });

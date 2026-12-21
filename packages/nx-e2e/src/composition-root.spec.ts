@@ -257,14 +257,28 @@ describe.each(WORKSPACE_TYPES)(
         expect(spec).toContain('dispose');
       });
 
+      // ADR-0009: the app manifest declares the contracts only when the app
+      // has one (an Nx 23 node app in a TS solution has none); without it the
+      // import resolves through the npm workspace package of that name (TS
+      // solution) or the root paths (tsconfig paths). Every layout asserts
+      // how the import resolves.
       it('declares the domain contracts the spec imports', () => {
-        if (!existsSync(file(APP_DIR, 'package.json'))) {
-          return;
-        }
+        const hasManifest = existsSync(file(APP_DIR, 'package.json'));
 
-        expect(ws.readManifest(APP_DIR).dependencies ?? {}).toHaveProperty([
-          DOMAIN_CONTRACTS,
-        ]);
+        if (workspaceType === 'ts-solution') {
+          expect(ws.readManifest(`libs/${DOMAIN}/contracts`).name).toBe(
+            DOMAIN_CONTRACTS,
+          );
+        } else {
+          const paths: Record<string, string[]> =
+            ws.readJson('tsconfig.base.json').compilerOptions?.paths ?? {};
+          expect(paths).toHaveProperty([DOMAIN_CONTRACTS]);
+        }
+        if (hasManifest) {
+          const dependencies: Record<string, string> =
+            ws.readManifest(APP_DIR).dependencies ?? {};
+          expect(dependencies).toHaveProperty([DOMAIN_CONTRACTS]);
+        }
       });
 
       // The kernel transform the generator writes into the app's jest config

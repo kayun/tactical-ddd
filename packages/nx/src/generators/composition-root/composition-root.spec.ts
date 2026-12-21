@@ -21,6 +21,7 @@ import {
   KERNEL_TRANSFORM_IGNORE_PATTERN,
 } from '../../utils/jest-container-transform';
 import { APP_DEP_CONSTRAINT } from '../init/module-boundaries';
+import { depConstraintsOf } from '../../utils/dep-constraints.testing';
 import { domainGenerator } from '../domain/domain';
 import { sharedKernelGenerator } from '../shared-kernel/shared-kernel';
 import { DomainGeneratorSchema } from '../domain/schema';
@@ -1639,14 +1640,10 @@ describe('composition root', () => {
         expect(config).toMatch(new RegExp(`["']${tag}["']`));
       }
       // The application binds config ports, so its list names them (TD-0024).
-      const appList = config
-        .replace(/\s/g, '')
-        .replace(/'/g, '"')
-        .match(
-          /"?sourceTag"?:"type:app","?onlyDependOnLibsWithTags"?:(\[[^\]]*\])/,
-        )?.[1];
+      const appList = depConstraintsOf(config, 'type:app')[0]
+        ?.onlyDependOnLibsWithTags;
       expect(appList).toBeDefined();
-      expect(JSON.parse(appList ?? '[]')).toContain('type:ports');
+      expect(appList).toContain('type:ports');
       expect(config).toMatch(entry('platform:web'));
       expect(config).toMatch(entry('platform:native'));
       expect(config).toMatch(entry('platform:node'));

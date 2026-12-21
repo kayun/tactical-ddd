@@ -274,7 +274,10 @@ describe('agentsContextSyncGenerator', () => {
       expect(cited.length).toBeGreaterThan(0);
       for (const id of cited) {
         const file = shippedRecords().find((name) => name.startsWith(`${id}-`));
-        expect(file).toBeDefined();
+        expect({ id, shipped: file !== undefined }).toEqual({
+          id,
+          shipped: true,
+        });
         const status = readFileSync(resolve(ADR_SOURCE, file ?? ''), 'utf-8')
           .split('\n')
           .find((line) => line.startsWith('- **Status:**'));

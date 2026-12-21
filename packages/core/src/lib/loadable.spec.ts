@@ -56,18 +56,12 @@ describe('Loadable constructors', () => {
   it('builds the loading state with nothing but the status', () => {
     const state: Loadable<number> = loading();
 
-    expect(state).toEqual({ status: LoadStatus.Loading });
     expect(state).toStrictEqual({ status: LoadStatus.Loading });
   });
 
   it('builds a ready state that is fresh unless told otherwise', () => {
     const state: Loadable<number> = ready(1);
 
-    expect(state).toEqual({
-      status: LoadStatus.Ready,
-      value: 1,
-      stale: false,
-    });
     expect(state).toStrictEqual({
       status: LoadStatus.Ready,
       value: 1,
@@ -102,7 +96,6 @@ describe('Loadable constructors', () => {
   it('builds a failed state without a value key when none was given', () => {
     const state: Loadable<number> = failed(reason);
 
-    expect(state).toEqual({ status: LoadStatus.Failed, reason });
     expect(state).toStrictEqual({ status: LoadStatus.Failed, reason });
     expect(state).not.toHaveProperty('value');
     expect('value' in state).toBe(false);
@@ -119,7 +112,6 @@ describe('Loadable constructors', () => {
   it('builds a failed state that keeps the last known value', () => {
     const state: Loadable<number> = failed(reason, 1);
 
-    expect(state).toEqual({ status: LoadStatus.Failed, reason, value: 1 });
     expect(state).toStrictEqual({
       status: LoadStatus.Failed,
       reason,

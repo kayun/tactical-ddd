@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import * as path from 'node:path';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import type { Tree } from '@nx/devkit';
 
@@ -11,6 +13,7 @@ import {
 } from './module-boundaries';
 import { LibraryType } from '../../types';
 import { MODULE_BOUNDARIES_RULE } from '../../utils/eslint-module-boundaries';
+import { depConstraintsOf } from '../../utils/dep-constraints.testing';
 
 const entryFor = (sourceTag: string): DepConstraint | undefined =>
   DEP_CONSTRAINTS.find((constraint) => constraint.sourceTag === sourceTag);
@@ -127,6 +130,41 @@ describe('DEP_CONSTRAINTS (TD-0018)', () => {
         constraint.sourceTag.startsWith('platform:'),
       ),
     ).toEqual([]);
+  });
+
+  it('matches the import matrix of the landing page (packages/landing/src/data/layer-rules.json)', () => {
+    // The landing page draws this table; it is read as data so that neither
+    // project imports the other's source.
+    const rules = JSON.parse(
+      readFileSync(
+        path.resolve(
+          __dirname,
+          '../../../../landing/src/data/layer-rules.json',
+        ),
+        'utf-8',
+      ),
+    ) as Record<string, string[]>;
+    const columns = new Set(
+      Object.keys(rules)
+        .filter((row) => row !== 'app')
+        .map((row) => `type:${row}`),
+    );
+    const byTag = new Map(
+      [...DEP_CONSTRAINTS, APP_DEP_CONSTRAINT].map((constraint) => [
+        constraint.sourceTag,
+        constraint,
+      ]),
+    );
+
+    for (const [row, allowed] of Object.entries(rules)) {
+      const constraint = byTag.get(`type:${row}`);
+      expect(constraint).toBeDefined();
+      const expected = (constraint?.onlyDependOnLibsWithTags ?? [])
+        .filter((tag) => columns.has(tag))
+        .map((tag) => tag.replace(/^type:/, ''))
+        .sort();
+      expect([...allowed].sort()).toEqual(expected);
+    }
   });
 });
 
@@ -266,17 +304,6 @@ describe('applyPortsDepConstraints (ADR-0007, TD-0024)', () => {
 ];
 `;
 
-  /**
-   * Turns the config text into compact JSON-like text (double quotes, quoted
-   * keys, no trailing commas), so entries can be parsed back.
-   */
-  const normalise = (text: string): string =>
-    text
-      .replace(/\s/g, '')
-      .replace(/'/g, '"')
-      .replace(/([{,])([A-Za-z]\w*):/g, '$1"$2":')
-      .replace(/,(?=[\]}])/g, '');
-
   let tree: Tree;
   let warnings: string[];
 
@@ -284,14 +311,7 @@ describe('applyPortsDepConstraints (ADR-0007, TD-0024)', () => {
 
   /** The constraints whose source tag is `sourceTag`, parsed from the config. */
   const entriesOf = (sourceTag: string): DepConstraint[] =>
-    (
-      normalise(config()).match(
-        new RegExp(
-          `\\{"sourceTag":"${sourceTag.replace('*', '\\*')}"[^{}]*\\}`,
-          'g',
-        ),
-      ) ?? []
-    ).map((entry) => JSON.parse(entry) as DepConstraint);
+    depConstraintsOf(config(), sourceTag);
 
   const entryOf = (sourceTag: string): DepConstraint | undefined => {
     const entries = entriesOf(sourceTag);

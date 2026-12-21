@@ -17,6 +17,7 @@ import {
   PLATFORM_DEP_CONSTRAINTS,
 } from './module-boundaries';
 import { LibraryScope } from '../../types';
+import { depConstraintsOf } from '../../utils/dep-constraints.testing';
 
 // Prettier v3 ships as ESM behind a CJS shim whose top-level `import()` throws
 // under jest's VM ("dynamic import callback was invoked without
@@ -408,34 +409,23 @@ describe('init generator', () => {
     it('writes the TD-0018 lists for features and core', async () => {
       await initGenerator(tree, baseOptions);
 
-      const config = compact(tree.read(ESLINT_CONFIG, 'utf-8') ?? '').replace(
-        /'/g,
-        '"',
-      );
-      const listOf = (tag: string): string =>
-        config.match(
-          new RegExp(
-            `sourceTag"?:"${tag}","?onlyDependOnLibsWithTags"?:(\\[[^\\]]*\\])`,
-          ),
-        )?.[1] ?? '';
+      const config = tree.read(ESLINT_CONFIG, 'utf-8') ?? '';
+      const listOf = (tag: string): string[] | undefined =>
+        depConstraintsOf(config, tag)[0]?.onlyDependOnLibsWithTags;
 
-      expect(listOf('type:features')).toBe(
-        JSON.stringify([
-          'type:contracts',
-          'type:utils',
-          'type:ui',
-          'type:testing',
-          'type:features',
-        ]),
-      );
-      expect(listOf('type:core')).toBe(
-        JSON.stringify([
-          'type:contracts',
-          'type:utils',
-          'type:ports',
-          'type:core',
-        ]),
-      );
+      expect(listOf('type:features')).toEqual([
+        'type:contracts',
+        'type:utils',
+        'type:ui',
+        'type:testing',
+        'type:features',
+      ]);
+      expect(listOf('type:core')).toEqual([
+        'type:contracts',
+        'type:utils',
+        'type:ports',
+        'type:core',
+      ]);
       expect(listOf('type:core')).not.toContain('type:infrastructure');
     });
 
@@ -447,13 +437,9 @@ describe('init generator', () => {
         '"',
       );
       const listOf = (tag: string): string[] => {
-        const list = config.match(
-          new RegExp(
-            `sourceTag"?:"${tag}","?onlyDependOnLibsWithTags"?:(\\[[^\\]]*\\])`,
-          ),
-        )?.[1];
+        const list = depConstraintsOf(config, tag)[0]?.onlyDependOnLibsWithTags;
         expect(list).toBeDefined();
-        return JSON.parse(list ?? '[]') as string[];
+        return list ?? [];
       };
 
       expect(config.match(sourceTagPattern('type:ports'))).toHaveLength(1);
