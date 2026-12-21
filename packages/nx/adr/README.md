@@ -41,16 +41,16 @@ violating it** (how a violation looks in a diff).
 
 ## Status vocabulary
 
-`proposed` — written, not yet in force until accepted. `accepted` — in force.
-`accepted; amendment proposed YYYY-MM-DD` — an accepted record that gains a
-rule without reversing its decision; only the dated amendment is not yet in
-force, and accepting it turns the note into `amended YYYY-MM-DD`.
-`accepted; amended YYYY-MM-DD` — an accepted record whose dated amendment is
-in force. A `proposed` record may also carry a dated amendment
-(`proposed; amended YYYY-MM-DD …`); neither part is in force until the record
-is accepted. `superseded by TD-NNNN` — kept in place, no longer
-followed; the replacement states what changed. Records are never deleted or
-renumbered: a decision that vanishes leaves code no one can explain.
+`proposed` — written, not yet in force. `accepted` — in force.
+`accepted; amended YYYY-MM-DD` — an accepted record that gained a rule
+without reversing its decision. `superseded by TD-NNNN` — kept in place, no
+longer followed; the replacement states what changed.
+
+A record states its decision as it is in the release that ships it. Until a
+release has shipped a record, it is edited in place; after that, a change
+that keeps the decision is a dated amendment, and a change that reverses it
+is a new record that supersedes it. Records are never deleted or renumbered:
+a decision that vanishes leaves code no one can explain.
 
 ## Scope
 

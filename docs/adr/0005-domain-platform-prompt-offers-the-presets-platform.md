@@ -1,33 +1,28 @@
 # ADR-0005 — The `domain` generator's `platform` prompt offers the preset's platform as a `preset` item, which means the same as an omitted `--platform`
 
-- **Status:** proposed
+- **Status:** accepted
 - **Date:** 2026-12-17
 - **Scope:** the `platform` option of the `domain` generator — its `schema.json` enum and `x-prompt`, its `schema.d.ts` mirror, and how `domain.ts` reads the value before it resolves the effective platform; how an interactive run (the CLI prompt, Nx Console) reaches the unsuffixed, preset-tagged `ui` and `features` libraries. What `--platform` means for the names and tags of the libraries is [TD-0020](../../packages/nx/adr/TD-0020-platform-specific-layers-are-separate-libraries.md)'s decision and is not restated here. A repository record: it describes how the generator is built and is not shipped to scaffolded workspaces
 
 ## Context
 
 [TD-0020](../../packages/nx/adr/TD-0020-platform-specific-layers-are-separate-libraries.md)
-gave `domain` a `--platform` option (`node | web | native`) and fixed its
-meaning: "the effective platform is `--platform`, or the one the preset
-implies when it is omitted; `--platform` suffixes the `ui`, `features` and
-`infrastructure` libraries of that run". An unsuffixed `ui` or `features` is
-what a run without `--platform` produces, tagged with the preset's platform
-(`react`, `vue`, `lit` → `platform:web`; `react-native` → `platform:native`;
-`none` → no tag). So a `--platform=web` next to `--preset=react` produces
-`ui-web`, even for the context's first platform; a caller who wants the
-unsuffixed library leaves the option out. The same record, and CLAUDE §3,
-require the option to carry an `x-prompt`.
+fixes what the `domain` generator's `--platform` option means: the effective
+platform is `--platform`, or the one the preset implies when it is omitted,
+and a given `--platform` suffixes the `ui`, `features` and `infrastructure`
+libraries of that run. An unsuffixed `ui` or `features` is what a run without
+a platform value produces, tagged with the preset's platform (`react`, `vue`,
+`lit` → `platform:web`; `react-native` → `platform:native`; `none` → no tag).
+So `--platform=web` next to `--preset=react` produces `ui-web`, even for the
+context's first platform; a caller who wants the unsuffixed library leaves the
+option out. CLAUDE §3 requires the option to carry an `x-prompt`.
 
 Those two requirements collide on an interactive run. Nx asks every
-`x-prompt` property the caller did not pass, and the first schema of M2/t2
-(`packages/nx/src/generators/domain/schema.json`) listed only `node`, `web`
-and `native` with no default. Every answer set `options.platform`, so every
-interactive run took the suffixed path, and no answer meant "leave it out".
-Until M2/t3 that path throws "not generated yet", so every interactive `ui`
-or `features` run failed; after M2/t3 it would always write `ui-web`, never
-the unsuffixed library TD-0020 describes for a context's first platform. The
-architecture review of M2/t2 (`tmp/td-milestone/M2/t2/04-arch-review.md`)
-reported it as a MAJOR finding and a DECISION.
+`x-prompt` property the caller did not pass. A prompt that lists only the
+three platforms, with no default, gives every interactive answer a platform
+value: every interactive run takes the suffixed path, writes `ui-web` rather
+than the unsuffixed library a context's first platform gets, and no answer
+means "leave it out".
 
 ## Decision
 
@@ -73,8 +68,8 @@ of the context to decide it.
   the interactive flow and from Nx Console's form, against CLAUDE §3 and the
   TD-0020 consequence that the option has an `x-prompt`.
 - **A `default` of `web` or `native`.** It picks a platform for the caller
-  and sends every run that accepts it to the suffixed path, which is the bug
-  this record fixes.
+  and sends every run that accepts it to the suffixed path, which is the
+  problem this record solves.
 - **A `none` or empty-string item.** `none` is already a preset value that
   means "no platform tag", so `--preset=react --platform=none` would read as
   "no platform" while producing `platform:web`; an empty string is not a

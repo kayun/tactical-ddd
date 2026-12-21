@@ -1,6 +1,6 @@
 # ADR-0003 — The `lit` preset generates its layers with `@nx/js`, tests them with Vitest, and scaffolds a facade controller
 
-- **Status:** proposed
+- **Status:** accepted
 - **Date:** 2026-11-13
 - **Scope:** the `lit` value of `--preset` in the `init`, `domain` and `composition-root` generators — which generator produces a Lit `ui` or `features` library, which test runner it gets, which packages are added to the workspace, and what the `features` scaffolding contains; completes [ADR-0002](./0002-lit-bindings-are-reactive-controllers.md), which fixed the run-time package only. A repository record: it describes how the generators are built and is not shipped to scaffolded workspaces
 
@@ -20,8 +20,8 @@ Three more things differ from the existing presets:
   controllers and that nothing named `use*` is exported;
 - `lit`, `@lit/context` and `@tactical-ddd/lit` publish ES modules only, and
   the workspace-wide jest support the generators write
-  ([TD-0017](../../packages/nx/adr/TD-0017-inversify-is-the-container.md)) lets exactly one ESM
-  package through — the container;
+  ([ADR-0011](./0011-generated-libraries-get-decorator-settings-and-the-container-jest-transform.md))
+  lets exactly one ESM package through — the container;
 - `@nx/dependency-checks` counts a type-only import, so every package a
   generated file imports has to be declared in that library's manifest.
 
@@ -85,7 +85,7 @@ presets: its `contracts`, `inversify` and the bindings.
 nor the templates use a Lit decorator. An element that does use them needs
 `useDefineForClassFields: false`, which is the project's choice to make; the
 `experimentalDecorators` a `features` library already gets is the container's
-(TD-0017).
+(ADR-0011).
 
 **`composition-root --preset=lit` prints the provider call and the import
 order.** `provideContainer(document.body, app.container)` comes before the
@@ -144,7 +144,7 @@ the other presets, the entry file is never edited.
   the tags, the DOM lib in both tsconfigs, the jsdom Vitest config, the
   coercion of a non-Vitest runner, the generated files, the dependencies
   added and left alone, and a second run that changes nothing.
-  `packages/nx-e2e/src/domain-lit.spec.ts` lints and builds the result in a
+  `apps/nx-e2e/src/domain-lit.spec.ts` lints and builds the result in a
   real workspace.
 - `CLAUDE.md` §7.2, the generated `AGENTS.md`, `packages/nx/README.md` and the
   documentation site name the preset and the controller wherever they name
@@ -170,7 +170,8 @@ the other presets, the entry file is never edited.
 ## Related
 
 - [ADR-0002](./0002-lit-bindings-are-reactive-controllers.md) — the run-time package this preset installs and the controllers its scaffolding extends
-- [TD-0017](../../packages/nx/adr/TD-0017-inversify-is-the-container.md) — the features module, the facade token, and the jest support that covers the container only
+- [TD-0017](../../packages/nx/adr/TD-0017-inversify-is-the-container.md) — the features module and the facade token
+- [ADR-0011](./0011-generated-libraries-get-decorator-settings-and-the-container-jest-transform.md) — the decorator settings and the jest support that covers the container only
 - [TD-0007](../../packages/nx/adr/TD-0007-generators-own-scaffolding.md) — generators own the structure; dev-time stays out of the run-time package
 - [TD-0002](../../packages/nx/adr/TD-0002-facade-is-the-only-public-surface.md) — the facade the generated controller resolves
 - [TD-0006](../../packages/nx/adr/TD-0006-boundaries-enforced-by-tags.md) — the tags a Lit layer carries, the same as under every preset

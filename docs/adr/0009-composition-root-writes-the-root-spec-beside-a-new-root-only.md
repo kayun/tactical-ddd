@@ -1,42 +1,38 @@
 # ADR-0009 — The composition-root generator writes the root spec only beside a root it creates and only for an application with a jest or vitest config, and the application declares the contracts the spec imports
 
-- **Status:** proposed
+- **Status:** accepted
 - **Date:** 2026-12-18
-- **Scope:** when `writeRootSpec` (`packages/nx/src/generators/composition-root/composition-root.ts`) writes `apps/<app>/src/composition-root.spec.ts`, which `<Name>Facade.$` tokens the spec resolves (`facadesToResolve`, the `contracts` entry of `discoverDomains`), how the runner is read (`appTestRunner`), and which `contracts` packages the generator adds to the application's `package.json` for the spec. The jest transform entry the spec needs is [ADR-0008](./0008-composition-root-writes-a-kernel-jest-transform-for-the-root-spec.md). A repository record: it describes how the generator is built and is not shipped to scaffolded workspaces; the user-facing rules are dated amendments to [TD-0003](../../packages/nx/adr/TD-0003-cross-domain-through-contracts.md) and [TD-0017](../../packages/nx/adr/TD-0017-inversify-is-the-container.md)
+- **Scope:** when `writeRootSpec` (`packages/nx/src/generators/composition-root/composition-root.ts`) writes `apps/<app>/src/composition-root.spec.ts`, which `<Name>Facade.$` tokens the spec resolves (`facadesToResolve`, the `contracts` entry of `discoverDomains`), how the runner is read (`appTestRunner`), and which `contracts` packages the generator adds to the application's `package.json` for the spec. The jest transform entry the spec needs is [ADR-0008](./0008-composition-root-writes-a-kernel-jest-transform-for-the-root-spec.md). A repository record: it describes how the generator is built and is not shipped to scaffolded workspaces; the user-facing rules are in [TD-0003](../../packages/nx/adr/TD-0003-cross-domain-through-contracts.md) and [TD-0017](../../packages/nx/adr/TD-0017-inversify-is-the-container.md)
 
 ## Context
 
-[TD-0003](../../packages/nx/adr/TD-0003-cross-domain-through-contracts.md),
-amended 2026-12-18, says that two `core` libraries whose facades inject each
-other form no project cycle. Lint and `nx graph` therefore stay silent, and
-the container fails only when it resolves the first of the two facades. The
-record names the guard: the spec the `composition-root` generator writes
-beside the root resolves every `<Name>Facade.$` the root loads, so the cycle
-fails in CI.
+[TD-0003](../../packages/nx/adr/TD-0003-cross-domain-through-contracts.md)
+says that two `core` libraries whose facades inject each other form no
+project cycle. Lint and `nx graph` therefore stay silent, and the container
+fails only when it resolves the first of the two facades. The guard is the
+spec the `composition-root` generator writes beside the root
+(`files/spec/composition-root.spec.ts.template`): it imports
+`initAppContainer` from `./composition-root`, imports each facade's token
+from the domain's `contracts` package, calls `container.get(<Name>Facade.$)`
+for each, and calls `dispose` in a `finally`, so the cycle fails in CI.
 
-M8/t4 implemented that spec (`files/spec/composition-root.spec.ts.template`).
-It imports `initAppContainer` from `./composition-root`, imports each facade's
-token from the domain's `contracts` package, calls `container.get(<Name>Facade.$)`
-for each, and calls `dispose` in a `finally`. The implementation made four
-choices that no record states:
+Four facts constrain when and how that spec is written:
 
 - The generator never rewrites an existing `composition-root.ts`. It warns
-  about the modules that root does not load. The spec was written only on the
-  branch that creates the root.
+  about the modules that root does not load.
 - An application can have no test runner. Nx creates applications with
   `--unitTestRunner=none`, and some presets create no `test` target.
 - A domain's facade token is known only from its `contracts` barrel. A domain
   loaded for its `features` module only binds no facade.
 - [TD-0017](../../packages/nx/adr/TD-0017-inversify-is-the-container.md) lists
-  what the application's manifest declares: `inversify`, every `core` and
-  `features` library the root loads, the shared contracts and the kernel when
-  the bus is live, and a context's `ports` when the application imports it.
-  The root imports no domain `contracts`. The spec is the first application
-  file that does, and `@nx/dependency-checks` reports an undeclared import.
-
-The architecture review (`tmp/td-milestone/M8/t4/04-arch-review.md`) reported
-these choices as a DECISION. It also reported as a MINOR that the code comment
-at the call site cites TD-0003 for the skip rule, which TD-0003 does not hold.
+  what the application's manifest declares for the root: `inversify`, every
+  `core` and `features` library the root loads, the shared contracts and the
+  kernel when the bus is live, the shared infrastructure when the root binds
+  `FetchHttpTransport`
+  ([TD-0026](../../packages/nx/adr/TD-0026-the-shared-kernel-scaffolds-a-fetch-http-transport.md)),
+  and a context's `ports` when the application imports it. The root imports
+  no domain `contracts`. The spec does, and `@nx/dependency-checks` reports
+  an undeclared import.
 
 ## Decision
 
@@ -119,19 +115,18 @@ changes.
   `declareDependencies` with `workspacePackageRange(tree)`. That happens only
   inside `writeRootSpec`, after the spec is written.
 - The comment at the `writeRootSpec` call site cites this record for the skip
-  rules, not TD-0003. TD-0003 states the purpose of the spec, not when it is
-  written.
+  rules. TD-0003 states the purpose of the spec, not when it is written.
 - `composition-root.spec.ts` covers each rule: no spec beside an existing
   root; no spec and an `info` for an application without a runner; a jest
   application and a vitest application (with and without `globals`); an
   existing spec left untouched; a `features`-only domain left out of the
   facade list; the `contracts` packages in the application's
   `package.json` as `workspace:*`/`*`.
-- The user-facing facts go into a dated amendment of TD-0003 (the spec comes
-  with a new root and a configured runner; an application without it covers
-  the cycle by hand) and of TD-0017 (the application declares the `contracts`
-  packages its root spec imports). Neither amendment cites this record. The
-  generated `AGENTS.md` is not changed by this record.
+- The user-facing facts are in TD-0003 (the spec comes with a new root and a
+  configured runner; an application without it covers the cycle by hand) and
+  TD-0017 (the application declares the `contracts` packages its root spec
+  imports); neither cites this record. The generated `AGENTS.md` is not
+  changed by this record.
 
 ## Signals you are violating it
 
@@ -153,9 +148,10 @@ changes.
 
 ## Related
 
-- [TD-0003](../../packages/nx/adr/TD-0003-cross-domain-through-contracts.md) — the cycle the spec guards against; carries the user-facing amendment on when the spec exists
-- [TD-0017](../../packages/nx/adr/TD-0017-inversify-is-the-container.md) — what the application's manifest declares; carries the amendment that adds the `contracts` packages of the spec
+- [TD-0003](../../packages/nx/adr/TD-0003-cross-domain-through-contracts.md) — the cycle the spec guards against, and the user-facing rule on when the spec exists
+- [TD-0017](../../packages/nx/adr/TD-0017-inversify-is-the-container.md) — what the application's manifest declares, the `contracts` packages of the spec included
 - [ADR-0008](./0008-composition-root-writes-a-kernel-jest-transform-for-the-root-spec.md) — the jest transform entry the spec needs; this record decides when the spec exists
+- [TD-0026](../../packages/nx/adr/TD-0026-the-shared-kernel-scaffolds-a-fetch-http-transport.md) — the shared infrastructure the root binds and its manifest declares
 - [TD-0007](../../packages/nx/adr/TD-0007-generators-own-scaffolding.md) — the generator owns the configuration of what it scaffolds, and nothing else
 - [TD-0018](../../packages/nx/adr/TD-0018-only-the-composition-root-depends-on-core-and-infrastructure.md) — the `type:app` constraint that already admits `type:contracts`
 - [TD-0023](../../packages/nx/adr/TD-0023-a-files-role-is-in-its-name.md) — the `.spec.ts` name beside the file it tests

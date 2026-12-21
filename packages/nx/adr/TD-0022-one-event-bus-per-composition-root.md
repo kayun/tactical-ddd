@@ -1,26 +1,22 @@
 # TD-0022 — One event bus per composition root, bound on the shared `EventBus.$` token
 
-- **Status:** accepted; amended 2026-12-18 (`event-bus.interface.ts` sits beside the `HttpTransport` port; the generic store port and the HTTP client port that used to be named there are gone, see [TD-0016](./TD-0016-one-resolver-per-endpoint.md))
+- **Status:** accepted
 - **Date:** 2026-12-17
 - **Scope:** the bus token in `libs/shared/contracts`, the one `DomainEventBus` each composition root creates and binds, the union that types it, where a fact is declared, who owns a long-lived subscription, and what the `shared-kernel` and `composition-root` generators write for it
 
 ## Context
 
-The records already say what the bus is for and how it behaves.
+The other records say what the bus is for and how it behaves.
 [TD-0009](./TD-0009-notifications-go-to-the-bus.md) puts facts on the bus and
 state in a watch; [TD-0014](./TD-0014-the-bus-carries-facts-only.md) states
-the port, the guarantees of `DomainEventBus`, that `onError` is wired at
-composition and that long-lived subscriptions belong to the composition root;
+the port and the guarantees of `DomainEventBus`;
 [TD-0015](./TD-0015-announcing-is-not-part-of-the-write.md) makes the use case
 the only publisher, after the save. This record restates none of it.
 
-What none of them says is where the bus comes from. No record names its DI
-token, which library holds it, who calls `new DomainEventBus`, how many
-instances an application has, or how the instance is typed; and neither the
-`shared-kernel` generator nor the `composition-root` generator
-([TD-0017](./TD-0017-inversify-is-the-container.md)) writes anything for it.
-A use case that injects the bus therefore has nothing to inject, and every
-workspace answers the questions on its own.
+What is left is where the bus comes from: its DI token, which library holds
+it, who calls `new DomainEventBus`, how many instances an application has, and
+how the instance is typed. A use case that injects the bus needs all of that
+answered before it has anything to inject.
 
 The field evidence is one workspace scaffolded by this library. For months it
 bound no bus at all; the only facts it declared, in an `auth` contracts
@@ -31,18 +27,14 @@ with an order and a failure path, which the bus has neither of. Its own record
 settled on one token in the shared kernel, one kernel bus per composition root,
 facts declared with their first subscriber, and coordination kept off the bus.
 
-This record is therefore about **placement and binding**: the token, the one
-instance, what the generators write, where a fact is declared and who owns a
-subscription.
-
 ## Decision
 
 **The token is `EventBus.$` in `shared/contracts`, and the `shared-kernel`
 generator writes it.** The file is
 `libs/shared/contracts/src/lib/interfaces/event-bus.interface.ts`, beside the
-`HttpTransport` port (`http-transport.interface.ts`,
-[TD-0016](./TD-0016-one-resolver-per-endpoint.md)), exported from the
-library's barrel _(amended 2026-12-18)_:
+`HttpTransport` port
+([TD-0016](./TD-0016-one-resolver-per-endpoint.md)), exported from the
+library's barrel:
 
 ```ts
 import type {
@@ -63,18 +55,17 @@ export const EventBus = {
 ```
 
 The token follows [TD-0001](./TD-0001-contracts-contain-types-only.md) and
-TD-0017: `Symbol.for` plus `$`, cast to `ServiceIdentifier<T>`, merged with a
-type of the same name. The type is an alias rather than
-`export type { EventBus } from '@tactical-ddd/core'`, because a re-exported
-name cannot merge with a local `const` (TypeScript reports TS2323). Both
-imports are type-only, which TD-0001 allows for `@tactical-ddd/core` and
-`inversify`. The file names no event and no domain, so it stays in the shared
-kernel by [TD-0005](./TD-0005-shared-kernel-stays-business-agnostic.md).
+[TD-0017](./TD-0017-inversify-is-the-container.md). The type is an alias
+rather than `export type { EventBus } from '@tactical-ddd/core'`, because a
+re-exported name cannot merge with a local `const` (TypeScript reports TS2323).
+Both imports are type-only. The file names no event and no domain, so it stays
+in the shared kernel by
+[TD-0005](./TD-0005-shared-kernel-stays-business-agnostic.md).
 
 **Each composition root creates exactly one `DomainEventBus` and binds it once,
-with `toConstantValue`, in `apps/<app>/src/composition-root.ts`.** The
-`composition-root` generator writes it, before the domain modules are loaded,
-so that every module can inject `EventBus.$`:
+with `toConstantValue`, in `composition-root.ts`.** The `composition-root`
+generator writes it, before the domain modules are loaded, so that every
+module can inject `EventBus.$`:
 
 ```ts
 import { DomainEventBus, type DomainEvent } from '@tactical-ddd/core';
@@ -88,31 +79,34 @@ export const initAppContainer = (): AppContainer => {
 
   const bus = new DomainEventBus<AppEvent>({
     onError: (error: unknown, event: DomainEvent) => {
-      console.error('Event handler failed', { eventType: event.type, error });
+      // Switch to the application's logger once it has one.
+      console.error({ eventType: event.type, error });
     },
   });
   container.bind(EventBus.$).toConstantValue(bus);
-  // … infrastructure, modules, start hooks (TD-0017)
+  // … shared infrastructure, modules, start hooks (TD-0017)
 };
 ```
 
 The bus is the kernel's class, over its default `InMemoryEventTransport`, with
 no workspace class around it. Its `onError` reports the event type and the
-error; the generated root writes to `console.error`, and an application that
-binds a logger routes the same two fields through it. The handler's `event` is
-typed `DomainEvent`, not `AppEvent`, so the callback still compiles while the
-union is `never`. The binding needs no cast: the kernel port bounds `on`'s
-type parameter by `string` and its argument by `TEvent['type']`, so a
-`DomainEventBus<AppEvent>` is assignable to the plain `EventBus` the token
-carries, whatever the union holds (`@tactical-ddd/core` from 0.6.0; before it
-the port's `on<TType extends TEvent['type']>` made the two types unrelated).
+error; an application that binds a logger routes the same two fields through
+it. The handler's `event` is typed `DomainEvent`, not `AppEvent`, so the
+callback compiles while the union is `never`. The binding needs no cast: the
+kernel port bounds `on`'s type parameter by `string` and its argument by
+`TEvent['type']`, so a `DomainEventBus<AppEvent>` is assignable to the plain
+`EventBus` the token carries, whatever the union holds.
 
 The root binds the bus even before any fact exists. A use case that publishes
 injects `EventBus.$` the day it is written, and an unbound token fails at the
-first resolution, at run time; an idle bus costs one object. A micro-frontend
-whose own root receives the host's bus binds that instance rather than creating
-a second one (TD-0014). A root built on another container binds the same token
-to the same single instance with that container's own mechanism.
+first resolution, at run time; an idle bus costs one object. When the
+workspace has no shared contracts library, the token does not exist yet: the
+generator writes the bus lines commented out, so the root still compiles, and
+warns that they are to be uncommented once `shared-kernel` has run. A
+micro-frontend whose own root receives the host's bus binds that instance
+rather than creating a second one (TD-0014). A root built on another container
+binds the same token to the same single instance with that container's own
+mechanism.
 
 **The root types its bus by the union of the facts it carries.** `AppEvent` is
 declared in `composition-root.ts` as the union of the `<Name>Event` unions the
@@ -227,14 +221,15 @@ subscribers that cannot see each other.
 - A class that publishes or subscribes injects `@inject(EventBus.$)`, typed
   `EventBus<…>` from `shared/contracts` with the facts it handles; it never
   constructs a bus.
-- `apps/<app>/src/composition-root.ts` holds `export type AppEvent`, one
+- `composition-root.ts` holds `export type AppEvent`, one
   `new DomainEventBus<AppEvent>({ onError })` and one
   `container.bind(EventBus.$).toConstantValue(bus)`, with no cast, before
-  `container.load(…)`. The `composition-root` generator writes the three, and
-  declares `@tactical-ddd/core` and the shared contracts library in the
-  application's `package.json` as TD-0017 declares the others; it does not
-  rewrite a root that exists, so a root written before this record adds them
-  by hand.
+  `container.load(…)`. The `composition-root` generator writes the three in a
+  root it creates, live when the workspace has a shared contracts library and
+  commented out when it has none, and then declares `@tactical-ddd/core` and
+  the shared contracts library in the application's `package.json` as TD-0017
+  declares the others. It does not rewrite a root that exists; for one without
+  `EventBus.$` its warning names the lines to add by hand.
 - `onError` reports `event.type` and the error, through the application's
   logger once it has one.
 - `new DomainEventBus` appears in a composition root and in specs — and in a
@@ -258,7 +253,7 @@ subscribers that cannot see each other.
   `libs/shared/contracts/src/lib/interfaces/event-bus.interface.ts`, or a
   second bus token (`AppEventBus`, `<Name>EventBus.$`) in an app or a domain.
 - `bind(EventBus.$)` in a `ContainerModule` or anywhere but
-  `apps/*/src/composition-root.ts`.
+  `composition-root.ts`.
 - `new DomainEventBus(` without `onError`, or an `onError` that drops
   `event.type`.
 - `extends DomainEventBus`, or a class implementing `EventBus` with a method
@@ -275,14 +270,12 @@ subscribers that cannot see each other.
 
 ## Related
 
-- [TD-0014](./TD-0014-the-bus-carries-facts-only.md) — the port and the guarantees of the instance this record places; `onError` at composition, subscriptions owned by the root
+- [TD-0014](./TD-0014-the-bus-carries-facts-only.md) — the port and the guarantees of the instance this record places
 - [TD-0009](./TD-0009-notifications-go-to-the-bus.md) — what a fact is, the `*EventHandler` naming, who owns a subscription's lifetime
 - [TD-0015](./TD-0015-announcing-is-not-part-of-the-write.md) — the use case publishes, after the save
 - [TD-0017](./TD-0017-inversify-is-the-container.md) — the composition root, the start hook and its disposer, the token shape
 - [TD-0001](./TD-0001-contracts-contain-types-only.md) — the token and the type-only imports the shared file makes
 - [TD-0005](./TD-0005-shared-kernel-stays-business-agnostic.md) — why the token may live in `shared/contracts` and no fact may
-- [TD-0003](./TD-0003-cross-domain-through-contracts.md) — a subscriber reaches the publisher's facts through its `contracts`
 - [TD-0010](./TD-0010-commands-return-no-data.md) — why a request is a facade call, not a message
-- [TD-0018](./TD-0018-only-the-composition-root-depends-on-core-and-infrastructure.md) — the `type:testing` library as a test-time composition root
-- [TD-0007](./TD-0007-generators-own-scaffolding.md) — the generators that write the token and the binding
 - [TD-0016](./TD-0016-one-resolver-per-endpoint.md) — the `HttpTransport` port the token file sits beside
+- [TD-0018](./TD-0018-only-the-composition-root-depends-on-core-and-infrastructure.md) — the `type:testing` library as a test-time composition root

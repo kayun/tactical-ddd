@@ -1,8 +1,8 @@
 # TD-0019 — Libraries are organised by bounded context; an application owns only its wiring
 
-- **Status:** accepted; amended 2026-12-18 (no router-specific export; generators write only the context map's empty template)
+- **Status:** accepted
 - **Date:** 2026-12-17
-- **Scope:** the folders directly under `libs/`, the `--directory` given to the `domain` generator, what lives in `apps/<app>/src` instead of a library, how a `features` library exposes its screens to the application's navigation, and the workspace's `docs/context-map.md`, which the `domain` and `agents-context-sync` generators create and extend
+- **Scope:** the folders directly under `libs/`, the `--directory` given to the `domain` generator, what lives in `apps/<app>/src` instead of a library, how a `features` library exposes its screens to the application's navigation, and the workspace's `docs/context-map.md`, whose empty template `agents-context-sync` writes and whose rows the team keeps
 
 ## Context
 
@@ -28,25 +28,17 @@ graph, so its libraries end up tagged `scope:shared` although they belong to
 one application, or untagged. And the question "where does this library go"
 gets answered by "who uses it today" instead of "what it models".
 
-The records touch the layout without stating it. TD-0003 says a missing owner
-is a missing bounded context, to be created with the generator.
-[TD-0007](./TD-0007-generators-own-scaffolding.md) shows
-`--directory=libs/<name>` as the way to call it, as an example.
-[TD-0005](./TD-0005-shared-kernel-stays-business-agnostic.md) fixes
-`libs/shared/{contracts,utils,infrastructure}`.
-[TD-0017](./TD-0017-inversify-is-the-container.md) and
-[TD-0018](./TD-0018-only-the-composition-root-depends-on-core-and-infrastructure.md)
-make the application the composition root and tag it `type:app`, but say
-nothing about the rest of what an application owns — its navigation, its
-configuration, its resources — and so that code drifts into a
-`libs/<app>/common` library.
+Placing the composition root in the application
+([TD-0017](./TD-0017-inversify-is-the-container.md)) leaves the rest of what an
+application owns — its navigation, its configuration, its resources — without
+a home, and that code drifts into a `libs/<app>/common` library.
 
 Finally, a workspace with several contexts needs a list of them: what each is
 responsible for, which libraries it has, which applications consume it. A
-record cannot hold that list — records are not amended to say something else
-— and neither can the generated guide or the copied records:
-`agents-context-sync` writes the guide once and owns `docs/adr/td/`
-wholesale, so a list kept there is overwritten or goes stale.
+record states rules, not an inventory, and neither the generated guide nor the
+copied records can hold it: `agents-context-sync` re-renders the guide's
+generated section and re-copies the records wholesale, so a list kept there
+is overwritten or goes stale.
 
 ## Decision
 
@@ -57,9 +49,12 @@ application, a platform (`web`, `mobile`, `server`) or a product — and
 name, the `domain:<context>` tag and the `<context>-` prefix of the library
 names are one word: a context is created with
 `nx g @tactical-ddd/nx:domain <context> --directory=libs/<context>`, which
-gives `libs/<context>/{contracts,core,ui,features}` tagged `scope:domain`,
-`domain:<context>` and `type:<layer>` (TD-0006). Nothing sits between the
-context and the layer.
+gives `libs/<context>/<layer>` for each layer it writes (`contracts` and `core`
+by default, more with `--layers`), tagged `scope:domain`, `domain:<context>`
+and `type:<layer>` ([TD-0006](./TD-0006-boundaries-enforced-by-tags.md)). A
+platform is a `-<platform>` suffix of the layer, never a folder
+([TD-0020](./TD-0020-platform-specific-layers-are-separate-libraries.md)).
+Nothing sits between the context and the layer.
 
 **A new application never creates a folder in `libs/`.** It is a composition
 root (TD-0017): it imports the contexts it needs and, at most, adds a layer to
@@ -89,9 +84,8 @@ of other contexts as callbacks or props (`onSignedIn`, `on<Event>`); whatever
 the router needs to know about the library's own screens — a typed route list,
 a route table — is exported from its barrel, in the shape that router uses,
 and the application composes the root from those exports and decides where
-each callback leads. This record names no router and prescribes no export: a
-generator writes none _(amended 2026-12-18; the earlier
-`<Name>NavigationParamList` was one router's convention)_. A library never
+each callback leads. This record names no router and prescribes no export, and
+no generator writes one. A library never
 imports from `apps/` — Nx's `@nx/enforce-module-boundaries` already reports
 that as `noImportsOfApps` — and the root route list never moves to
 `libs/shared`, where screen names of several contexts would be business
@@ -112,8 +106,7 @@ the record is not edited when a context is added. The map belongs to
 the team: `agents-context-sync` writes its empty template — a title, one
 sentence linking this record in the ADR directory it copies the records to,
 and the table header — when the file is missing, and no generator ever adds,
-edits or reorders a row _(amended 2026-12-18; the `domain` generator no longer
-appends rows)_.
+edits or reorders a row.
 
 The team fills Responsible for in the change that creates the context, and
 Consumers in the change where an application starts importing it.
@@ -137,15 +130,14 @@ Consumers in the change where an application starts importing it.
 - **One context with two meanings of the same word.** Its types grow optional
   fields for each meaning, and every consumer must know which meaning it is
   holding.
-- **The `domain` generator appending a row per context** _(tried and dropped
-  2026-12-18)_. The row it can write holds only the name and the layers, the
+- **The `domain` generator appending a row per context.** The row it can write holds only the name and the layers, the
   two cells `nx graph` already knows; the cells that matter are the team's.
   Writing into a team-owned Markdown table also fights the workspace's
   formatter, which re-aligns every row it touches.
-- **The list of contexts in this record or in `AGENTS.md`.** A record is not
-  amended to say something else, so it would go stale with the first new
-  context; the guide is written once and the records are re-copied by
-  `agents-context-sync`, so a list there drifts or is overwritten.
+- **The list of contexts in this record or in `AGENTS.md`.** A record would
+  go stale with the first new context; the guide's generated section and the
+  records are rewritten by `agents-context-sync`, so a list there drifts or is
+  overwritten.
 
 ## Consequences for code
 
@@ -153,10 +145,12 @@ Consumers in the change where an application starts importing it.
   that name is the `domain:<name>` tag of every library below it and the
   first cell of a row in `docs/context-map.md`.
 - Every library path has exactly three segments, `libs/<context>/<layer>` or
-  `libs/shared/<layer>`; the `domain` generator is run with
+  `libs/shared/<layer>`, a platform library included
+  (`libs/<context>/infrastructure-web`); the `domain` generator is run with
   `--directory=libs/<name>`, whose last segment is its `--name`.
 - Adding an application adds files under `apps/<app>/`, and at most a layer
-  under an existing `libs/<context>/` or a new context with its row; it adds
+  under an existing `libs/<context>/` or a new context, whose row the team
+  adds; it adds
   no other folder under `libs/`.
 - The root navigator and its param list, the config service, the resources
   and `composition-root.ts` are under `apps/<app>/src`.
@@ -196,9 +190,7 @@ Consumers in the change where an application starts importing it.
 ## Related
 
 - [TD-0003](./TD-0003-cross-domain-through-contracts.md) — a missing owner is a missing context; contexts talk through contracts, whichever applications consume them
-- [TD-0005](./TD-0005-shared-kernel-stays-business-agnostic.md) — `libs/shared/<layer>`, the one folder under `libs/` that is not a context, and why the root param list cannot live there
+- [TD-0005](./TD-0005-shared-kernel-stays-business-agnostic.md) — `libs/shared/<layer>`, the one folder under `libs/` that is not a context, and why the root route list cannot live there
 - [TD-0006](./TD-0006-boundaries-enforced-by-tags.md) — the `domain:<name>` tags the folder layout mirrors and the context map lists
-- [TD-0007](./TD-0007-generators-own-scaffolding.md) — the `domain` generator and its `--directory=libs/<name>`, and `agents-context-sync`, which this record extends with the context map
-- [TD-0017](./TD-0017-inversify-is-the-container.md) — the composition root in `apps/<app>/src`, the part of the application's own code the records already placed
-- [TD-0018](./TD-0018-only-the-composition-root-depends-on-core-and-infrastructure.md) — the `type:app` application that consumes contexts without a `domain:` tag of its own
-- [TD-0020](./TD-0020-platform-specific-layers-are-separate-libraries.md) — extends this record with platform-specific layers, `<layer>-<platform>`
+- [TD-0017](./TD-0017-inversify-is-the-container.md) — the composition root in `apps/<app>/src`
+- [TD-0020](./TD-0020-platform-specific-layers-are-separate-libraries.md) — platform layers as a `-<platform>` suffix of the layer

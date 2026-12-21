@@ -59,15 +59,13 @@ class Order extends AggregateRoot<string, OrderEvent> {
 }
 ```
 
-```ts
-// application
-await this.orders.save(order); // stored first…
-this.bus.publishAll(order.pullEvents()); // …announced second
-```
-
 Publishing from inside the domain method would announce a change that has not
-been stored and cannot be taken back if the save fails. `pullEvents` drains
-rather than reads, so a retried publish cannot emit the same fact twice.
+been stored and cannot be taken back if the save fails. The events are taken
+with `pullEvents()` by the code that owns the write — after a successful save,
+or into the same transaction when an outbox stores them; it drains rather
+than reads, so a retried publish cannot emit the same fact twice. Who takes
+them and publishes them is
+[TD-0015](./TD-0015-announcing-is-not-part-of-the-write.md).
 
 **Drawing the boundary** — three questions, most reliable first:
 
@@ -109,8 +107,10 @@ every write is large. When in doubt, split and connect with events.
 - The root extends `AggregateRoot<TId, TEvent>` and declares the union of events
   it can record; `recordEvent` is `protected`, so only the aggregate itself can
   state that something happened.
-- Events are drained after a successful save, by the use case or by the adapter
-  that owns the transaction — never inside a domain method.
+- Events are drained by the code that owns the write — after a successful
+  save, or inside the transaction of an outbox — never inside a domain method;
+  the use case publishes them
+  ([TD-0015](./TD-0015-announcing-is-not-part-of-the-write.md)).
 - Cross-aggregate work is a use case reacting to an event, not a second write in
   the same transaction. Where the two must not diverge, the compensating action
   is part of the design, not an afterthought.
@@ -137,4 +137,4 @@ every write is large. When in doubt, split and connect with events.
 - [TD-0011](./TD-0011-one-primitive-per-concept.md) — the primitives an aggregate is built from
 - [TD-0012](./TD-0012-what-a-repository-is.md) — why the repository follows the aggregate, not the class
 - [TD-0009](./TD-0009-notifications-go-to-the-bus.md) — how the world outside the boundary catches up
-- [TD-0015](./TD-0015-announcing-is-not-part-of-the-write.md) — who publishes, what the gap after `save` costs, and when a fact needs an outbox
+- [TD-0015](./TD-0015-announcing-is-not-part-of-the-write.md) — who drains and publishes, what the gap after `save` costs, and when a fact needs an outbox

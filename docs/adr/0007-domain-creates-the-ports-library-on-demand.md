@@ -1,6 +1,6 @@
 # ADR-0007 — The `domain` generator creates a context's `ports` library on demand, and the 0.6.0 migration adds the `type:ports` constraints without moving a port
 
-- **Status:** proposed
+- **Status:** accepted
 - **Date:** 2026-12-18
 - **Scope:** how this repository's generators and migration produce the `ports` library [TD-0024](../../packages/nx/adr/TD-0024-a-contexts-ports-live-in-its-ports-library.md) describes: the `ports` value of the `domain` generator's `layers` option (`schema.json`, `schema.d.ts`, `x-prompt`), when `domain.ts` creates the library and what it writes into it, `LibraryType.Ports` and the `type:ports` entries of `DEP_CONSTRAINTS` and `APP_DEP_CONSTRAINT` (`packages/nx/src/generators/init/module-boundaries.ts`), and the `type:ports` step of the `update-0-6-0` migration. Where a port lives, the library's tags and its constraints are TD-0024's decision and are not restated here. A repository record: it describes how the generators are built and is not shipped to scaffolded workspaces
 
@@ -15,25 +15,15 @@ while `type:core`, `type:infrastructure`, `type:testing` and `type:app` list
 `type:ports`. [TD-0007](../../packages/nx/adr/TD-0007-generators-own-scaffolding.md)
 makes that layout the generators' job.
 
-Today nothing produces it. `LibraryType` in `packages/nx/src/types.ts` has no
-`Ports` member, `DEP_CONSTRAINTS` and `APP_DEP_CONSTRAINT` do not mention
-`type:ports`, the `layers` enum of `domain` is
-`contracts | core | ui | features | infrastructure`, and the
-`infrastructure` step of `domain.ts` warns that a missing `contracts` library
-is where its ports go. A hand-made `ports` library is rejected by lint as soon
-as `core` imports it. The `update-0-6-0` migration (`0-6-0-boundaries-by-tags`)
-already edits the same constraint lists for
+Producing it touches four places: the `layers` option of `domain`, the
+`LibraryType` vocabulary in `packages/nx/src/types.ts`, the constraint table
+in `packages/nx/src/generators/init/module-boundaries.ts`, and the
+`update-0-6-0` migration (`0-6-0-boundaries-by-tags`), which edits the same
+constraint lists for
 [TD-0018](../../packages/nx/adr/TD-0018-only-the-composition-root-depends-on-core-and-infrastructure.md)
-and [TD-0021](../../packages/nx/adr/TD-0021-platform-boundaries-are-tag-rules.md);
-0.6.0 is not published, so it is extended rather than followed by a second
-migration.
-
-The architecture review of the ports record reported the generator side as a
-DECISION: a new `layers` value, when the
-library is created, idempotence, and what the migration does with ports
-already declared in `contracts`. The review's proposed title said the
-migration moves those ports; the scope the user set for the migration says it
-moves no code, and this record follows the scope.
+and [TD-0021](../../packages/nx/adr/TD-0021-platform-boundaries-are-tag-rules.md).
+A hand-made `ports` library without the `type:ports` constraints is rejected
+by lint as soon as `core` imports it. The migration moves no code.
 
 ## Decision
 
@@ -45,13 +35,15 @@ implement, TD-0024"). The `default` stays `["contracts", "core"]`: a context
 with no adapter outside `core` gets no `ports` library (TD-0024).
 
 **The library is created on demand: when `layers` names `ports`, or when the
-run writes `infrastructure` and the context has none.** The second case is
-composition in the sense of CLAUDE.md §3: an `infrastructure-<platform>`
-library cannot compile without a port to implement, and TD-0020 no longer
-lets that port sit in `contracts`. The step is guarded by
+run writes an `infrastructure-<platform>` library and the context has no
+`ports`.** An `infrastructure` layer the run skips — because that library
+already exists, or because the context already has one for that platform —
+brings nothing. The second case is composition in the sense of CLAUDE.md §3:
+an `infrastructure-<platform>` library cannot compile without a port to
+implement, and TD-0024 does not let that port sit in `contracts`. The step is guarded by
 `libraryExists(tree, '<directory>/ports')`, like every other layer, so a rerun
 or a second platform adds nothing. The `contracts`-missing warning of the
-`infrastructure` step names `ports` instead.
+`infrastructure` step names `ports` as where its ports are declared.
 
 **It is built like `contracts`.** `jsLibraryGenerator` from `@nx/js` with
 `unitTestRunner: 'none'`, the run's `bundler` and `linter`, the name
@@ -83,7 +75,7 @@ and the `type:core`, `type:infrastructure` and `type:testing` lists gain
 `type:ports`; `APP_DEP_CONSTRAINT` gains it, so `init` and
 `composition-root` write it. A `domain` run that created a `ports` library
 calls the same append-only edit the migration uses (below), so a workspace
-initialised before this change lints green after it.
+initialised without the `type:ports` entries lints green.
 
 **The migration adds constraints, appends tags to lists, and moves no code.**
 The `update-0-6-0` factory gains a `type:ports` step on
@@ -120,15 +112,13 @@ description mentions the `type:ports` step.
   home, and the user would have to know the second command; CLAUDE.md §3
   composes a dependent layer rather than warning about it.
 - **A migration that moves ports from `contracts` into a new `ports`
-  library.** TD-0023 filed both published interfaces and platform ports as
-  `.interface.ts` in `contracts/src/lib/interfaces/`, so a file name cannot
-  tell which is which; moving the wrong file breaks another context's import,
-  and rewriting imports across `apps/**` and `libs/**` is a refactoring no
-  migration can check. The user's M7 decision is that the migration moves no
-  code.
-- **A separate `0.6.1` migration for `type:ports`.** 0.6.0 is unpublished;
-  two migrations of the same release editing the same lists would run in an
-  order the user cannot see.
+  library.** A workspace built on 0.5.0 files both published interfaces and
+  platform ports as `.interface.ts` in `contracts/src/lib/interfaces/`, so a
+  file name cannot tell which is which; moving the wrong file breaks another
+  context's import, and rewriting imports across `apps/**` and `libs/**` is a
+  refactoring no migration can check.
+- **A second migration for `type:ports`.** Two migrations of the same
+  release editing the same lists would run in an order the user cannot see.
 
 ## Consequences for code
 
@@ -141,8 +131,9 @@ description mentions the `type:ports` step.
   entry in `DEP_CONSTRAINTS`; `type:ports` in the `type:core`,
   `type:infrastructure`, `type:testing` lists and in `APP_DEP_CONSTRAINT`;
   in no other list.
-- `domain.ts` creates `<directory>/ports` when `layers` includes `ports` or
-  `infrastructure` and `libraryExists` is false, through `jsLibraryGenerator`,
+- `domain.ts` creates `<directory>/ports` when `libraryExists` is false and
+  `layers` includes `ports` or the run writes an `infrastructure-<platform>`
+  library, through `jsLibraryGenerator`,
   with an empty barrel, no declared dependency, the exports-aware
   resolution and the `node:*` block; it never passes a
   `platform:*` tag or a suffix for it.
@@ -171,8 +162,9 @@ description mentions the `type:ports` step.
   or `declareDependencies(` called for the ports root, or a `-ports` package
   passed to it for `core` or `infrastructure` — a declaration no generated
   file imports, which `@nx/dependency-checks` reports.
-- `applyDepConstraints(` (the replacing merge) used for the `type:ports`
-  entries in the migration, or `type:ports` appended to a `type:features`,
+- `extendDepConstraints(` or `extendBoundaryRule(` used for the `type:ports`
+  entries in the migration (it would append a consumer entry the workspace
+  does not have), or `type:ports` appended to a `type:features`,
   `type:ui`, `type:utils`, `type:contracts` or `domain:` list.
 - `tree.rename(` or `tree.delete(` in
   `packages/nx/src/migrations/update-0-6-0/**`, or a write there to a source
@@ -187,7 +179,8 @@ description mentions the `type:ports` step.
 
 - [TD-0024](../../packages/nx/adr/TD-0024-a-contexts-ports-live-in-its-ports-library.md) — what the `ports` library is, where it lives, its tags and constraints; this record only decides how the generators and the migration produce it
 - [TD-0007](../../packages/nx/adr/TD-0007-generators-own-scaffolding.md) — the generators, not the user, own the layout
-- [TD-0018](../../packages/nx/adr/TD-0018-only-the-composition-root-depends-on-core-and-infrastructure.md) — the constraint lists the migration appends to, and the append-only rule it already follows
+- [TD-0018](../../packages/nx/adr/TD-0018-only-the-composition-root-depends-on-core-and-infrastructure.md) — the `type:app` list the migration appends to
+- [ADR-0012](./0012-generators-edit-the-boundary-rule-through-the-eslint-ast.md) — the append-only edit the migration and `domain` share
 - [TD-0020](../../packages/nx/adr/TD-0020-platform-specific-layers-are-separate-libraries.md) — the `infrastructure-<platform>` library whose run creates `ports`
 - [TD-0021](../../packages/nx/adr/TD-0021-platform-boundaries-are-tag-rules.md) — the `node:*` block written into the library; why it has no platform tag
 - [ADR-0005](./0005-domain-platform-prompt-offers-the-presets-platform.md) — the other `domain` option whose interactive behaviour a record fixes

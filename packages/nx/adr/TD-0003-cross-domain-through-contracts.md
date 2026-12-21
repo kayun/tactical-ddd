@@ -1,6 +1,6 @@
 # TD-0003 — Cross-domain communication goes through contracts, never through shared code
 
-- **Status:** accepted; amended 2026-12-18 (two `core` libraries importing each other's `contracts` form no project cycle; mutual facade injection fails when the container resolves the first facade, and the composition root's spec catches it; events travel over the one bus of [TD-0022](./TD-0022-one-event-bus-per-composition-root.md)); amendment proposed 2026-12-18 (the generator writes the root spec only with a root it creates, in an application with a jest or vitest config; an application without it writes that spec itself)
+- **Status:** accepted
 - **Date:** 2026-08-09
 - **Scope:** all `scope:domain` libraries; the rule the shared kernel exists to protect
 
@@ -48,25 +48,19 @@ module to `shared/*`.
   same fetch means two.
 - A one-directional notification is an event; a synchronous need for data is a
   facade call. If A's `core` injects B's facade _and_ B's `core` injects A's,
-  each library still imports only the other's `contracts`, so
-  no project cycle forms and neither lint nor `nx graph` reports anything. The
-  failure comes at run time: the container fails when it resolves the first
-  of the two facades. The spec the `composition-root` generator writes beside
-  the root, `apps/<app>/src/composition-root.spec.ts`, resolves every
-  `<Name>Facade.$` the root loads, so it fails in CI — one direction must
-  become an event. _(Amended 2026-12-18.)_
-  The generator writes that spec only in the run that creates the root, and
-  only for an application with a `jest.config.*`, a `vitest.config.*` or a
-  `vite.config.*` with a `test` block; it never writes over an existing spec.
-  An application whose root was written by hand, or which had no test runner
-  then, keeps the guard by writing the same spec itself: `initAppContainer()`,
-  one `container.get(<Name>Facade.$)` per facade the root loads, `dispose`.
-  _(Amendment proposed 2026-12-18.)_
-- Events are declared in the publisher's `contracts` as types. They travel
-  over the one `DomainEventBus` the composition root creates and binds on
-  `EventBus.$`
+  each library still imports only the other's `contracts`, so no project cycle
+  forms and neither lint nor `nx graph` reports anything. The failure comes at
+  run time, when the container resolves the first of the two facades. The
+  composition root's spec, `apps/<app>/src/composition-root.spec.ts`, builds
+  the container, resolves every `<Name>Facade.$` the root loads and disposes
+  it, so the cycle fails in CI and one direction becomes an event. The
+  `composition-root` generator writes that spec beside a root it creates, in an
+  application with a `jest.config.*`, a `vitest.config.*` or a `vite.config.*`
+  with a `test` block, and never over an existing one; any other application
+  writes the same spec itself.
+- Events are declared in the publisher's `contracts` as types and travel over
+  the one bus the composition root binds on `EventBus.$`
   ([TD-0022](./TD-0022-one-event-bus-per-composition-root.md)).
-  _(Amended 2026-12-18.)_
 
 ## Signals you are violating it
 
@@ -75,7 +69,9 @@ module to `shared/*`.
 - The same request appears in two domains' repositories.
 - Two domains reference the same cache-key string.
 - `@inject(<B>Facade.$)` in a file of A's `core` and `@inject(<A>Facade.$)` in
-  a file of B's `core`. _(Amended 2026-12-18.)_
+  a file of B's `core`.
+- An application with a composition root and a test runner but no
+  `composition-root.spec.ts` that resolves every facade the root loads.
 
 ## Related
 

@@ -83,8 +83,9 @@ To choose a channel, three questions:
 - A domain may listen to another domain's event, update its own source of truth,
   and let its own watch emit the new state. One channel in, the other out; this
   chain is not duplication.
-- Bus subscriptions live in `application`, not in `ui`. A component subscribes to
-  watches only.
+- Bus subscriptions live in the subscribing domain's `core/src/lib/application/`,
+  or in the composition root — never in `ui` or `features`. A component
+  subscribes to watches only.
 - What subscribes is named `*EventHandler`, after the fact it handles
   (`BeneficiaryRemovedEventHandler`), and it only connects the fact to a use
   case — it decides nothing itself, which is why it is not domain code. Where one
@@ -96,9 +97,11 @@ To choose a channel, three questions:
   facts, sets timeouts, compensates), and a **projector** maintains a read model
   from events instead of calling a use case.
 - A subscription's lifetime belongs to whoever created it: application-wide
-  handlers to the composition root, per-session ones to whatever owns the session
-  (a state machine's `entry`/`exit`, a session scope). A use case that ends a
-  session publishes the fact and knows nothing about listeners.
+  handlers are started by a start hook or by the composition root, per-session
+  ones by whatever owns the session (a state machine's `entry`/`exit`, a
+  session scope); how a long-lived subscription is started and ended is
+  [TD-0022](./TD-0022-one-event-bus-per-composition-root.md)'s. A use case that
+  ends a session publishes the fact and knows nothing about listeners.
 
 ## Signals you are violating it
 
@@ -116,3 +119,4 @@ To choose a channel, three questions:
 - [TD-0003](./TD-0003-cross-domain-through-contracts.md) — why cross-domain traffic is limited to published language
 - [TD-0008](./TD-0008-value-and-freshness-are-one-state.md) — what a watch carries and why
 - [TD-0002](./TD-0002-facade-is-the-only-public-surface.md) — the surface a watch belongs to
+- [TD-0022](./TD-0022-one-event-bus-per-composition-root.md) — where a fact is declared and who starts and ends a long-lived subscription

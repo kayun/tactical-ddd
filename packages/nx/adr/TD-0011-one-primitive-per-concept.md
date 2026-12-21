@@ -1,6 +1,6 @@
 # TD-0011 — Each domain concept maps to one kernel primitive
 
-- **Status:** accepted; amended 2026-12-17 (file names follow the role table of TD-0023)
+- **Status:** accepted
 - **Date:** 2026-08-11
 - **Scope:** `<domain>/core` — the `domain` and `application` layers
 
@@ -61,9 +61,10 @@ Two boundaries that keep the set honest:
   the same primitive type (two ids, an amount and a count). A type alias is the
   honest answer otherwise.
 
-**Amended 2026-12-17.** The file-name rule below is extended to every role by
-[TD-0023](./TD-0023-a-files-role-is-in-its-name.md), which holds the default table of suffixes and the folder each
-may live in.
+The events an aggregate root records and the bus that carries them are
+[TD-0013](./TD-0013-aggregate-is-the-unit-of-change.md) and
+[TD-0014](./TD-0014-the-bus-carries-facts-only.md); the repository roles are
+[TD-0012](./TD-0012-what-a-repository-is.md).
 
 ## Rejected alternatives
 
@@ -100,9 +101,10 @@ may live in.
   outward surface only ([TD-0002](./TD-0002-facade-is-the-only-public-surface.md)).
 - Repositories deal in entities and value objects; the snapshot ⇄ object mapping
   belongs to the adapter, so persistence shape never dictates domain shape.
-- File names state the role: `*.entity.ts`, `*.value-object.ts`, use cases as
-  `*.use-case.ts`. A reader should not have to open a file to learn which
-  primitive it holds.
+- File names state the role — `*.entity.ts`, `*.aggregate.ts`,
+  `*.value-object.ts`, `*.error.ts`, `*.use-case.ts` — by the table of
+  [TD-0023](./TD-0023-a-files-role-is-in-its-name.md). A reader should not
+  have to open a file to learn which primitive it holds.
 
 ## Signals you are violating it
 
@@ -125,31 +127,17 @@ The set is deliberately small and grows as the need is proven. A primitive earns
 its place when it **describes the whole of what it names**, when code is written
 against it — a decorator, a shared test double, generated wiring — or when it
 **makes a wrong use impossible**, which is the strongest of the three: a bound
-that refuses to compile teaches faster than any document. A type
-that covers part of a surface is a vocabulary, not a structure, and a vocabulary
-costs an import and a rename without preventing a single mistake.
+that refuses to compile teaches faster than any document. A type that covers
+part of a surface is a vocabulary, not a structure, and a vocabulary costs an
+import and a rename without preventing a single mistake.
 
-Planned, and already sketched here so the gap is visible rather than filled ad
-hoc:
+Planned, and sketched here so the gap is visible rather than filled ad hoc:
 
-- **Aggregate root** — now shipped as `AggregateRoot`
-  ([TD-0013](./TD-0013-aggregate-is-the-unit-of-change.md)): it names the
-  consistency boundary and collects the events a change produced, so there is
-  both a rule it states and code written against it.
-- **Domain events** — shipped in full: `DomainEvent` recorded by an aggregate
-  root, and `EventBus` with an in-memory implementation carrying them
-  ([TD-0014](./TD-0014-the-bus-carries-facts-only.md)). Only cross-process
-  transports stay the workspace's own.
-- **Repository** — now shipped, on the third ground above: `Repository` and
-  `KeyValueStore` exist to make the wrong one refuse to compile
-  ([TD-0012](./TD-0012-what-a-repository-is.md)). Domain-specific queries are
-  still declared by the port, since only the domain can name them.
 - **Specification** — a named, composable predicate, for when filters start being
   duplicated between a repository and a use case.
 
-When one of these lands, this record is amended with its criteria rather than
-superseded: the question it answers — which primitive fits a concept — stays the
-same.
+When one lands, this record gains its criteria: the question it answers — which
+primitive fits a concept — stays the same.
 
 ## Related
 
@@ -157,3 +145,7 @@ same.
 - [TD-0004](./TD-0004-inward-dependencies-inside-core.md) — where each primitive sits inside `core`
 - [TD-0002](./TD-0002-facade-is-the-only-public-surface.md) — how use cases reach the outside world
 - [TD-0010](./TD-0010-commands-return-no-data.md) — expected outcomes versus thrown domain errors
+- [TD-0012](./TD-0012-what-a-repository-is.md) — the repository roles the kernel declares
+- [TD-0013](./TD-0013-aggregate-is-the-unit-of-change.md) — `AggregateRoot` and the events it records
+- [TD-0014](./TD-0014-the-bus-carries-facts-only.md) — the bus that carries those events
+- [TD-0023](./TD-0023-a-files-role-is-in-its-name.md) — the file-name suffix of each primitive

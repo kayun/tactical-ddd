@@ -49,13 +49,21 @@ The facade does not publish either; it is thin by
 aggregate per transaction, by TD-0013's fourth rule.
 
 ```ts
+// libs/beneficiaries/core/src/lib/application/use-cases/remove-beneficiary.use-case.ts
+import type { UseCase } from '@tactical-ddd/core';
+import { EventBus } from '@acme/shared-contracts';
+import type { BeneficiariesEvent } from '@acme/beneficiaries-contracts';
+import { inject, injectable } from 'inversify';
+
+@injectable()
 export class RemoveBeneficiaryUseCase implements UseCase<
   [id: string],
   Promise<void>
 > {
   constructor(
+    @inject(BeneficiaryRepositoryPort.$)
     private readonly repository: BeneficiaryRepositoryPort,
-    private readonly bus: EventBus<BeneficiaryEvent>,
+    @inject(EventBus.$) private readonly bus: EventBus<BeneficiariesEvent>,
   ) {}
 
   async execute(id: string): Promise<void> {
@@ -88,23 +96,31 @@ difference. The kernel ships the extension point, not the outbox; which events
 need durability is a product decision, recorded in that workspace's own ADR.
 
 ```ts
-// infrastructure — the adapter persists the facts; it still does not publish
-export class SqliteBeneficiaryRepository implements BeneficiaryRepositoryPort {
+// libs/beneficiaries/core/src/lib/infrastructure/repositories/stored-beneficiary.repository.ts
+// The adapter persists the facts with the snapshot; it still does not publish.
+@injectable()
+export class StoredBeneficiaryRepository implements BeneficiaryRepositoryPort {
+  constructor(
+    @inject(BeneficiaryStorePort.$)
+    private readonly store: BeneficiaryStorePort,
+  ) {}
+
   async save(beneficiary: Beneficiary): Promise<void> {
-    const events = beneficiary.pullEvents(); // drained here, once
-    await this.db.transaction(async (tx) => {
-      await tx.upsert(
-        'beneficiaries',
-        beneficiary.id,
-        beneficiary.toSnapshot(),
-      );
-      await tx.insertAll('outbox', events);
+    const events = beneficiary.pullEvents(); // taken once, written with the snapshot
+    await this.store.transaction(async (tx) => {
+      await tx.put(beneficiary.id, toStored(beneficiary));
+      await tx.appendToOutbox(events);
     });
+    // A rejected transaction rejects `save`, so the command fails. This
+    // instance has given its events away and is never saved again: a retry
+    // runs the command anew from a fresh `findById`, which records them again.
   }
+
+  // findById, remove …
 }
 
-// the relay is a transport: local publishes pass through, stored facts are
-// delivered from the outbox — right after the write, and again after a restart
+// The relay is a transport: local publishes pass through, stored facts are
+// delivered from the outbox — right after the write, and again after a restart.
 export class OutboxTransport implements EventTransport {
   send(event: DomainEvent): void {
     this.local.send(event);
@@ -122,8 +138,12 @@ export class OutboxTransport implements EventTransport {
 ```
 
 The use case is unchanged in this mode: it still ends with `publishAll`, which
-now finds nothing to publish because the adapter drained the events into the
-store. Delivery — the first time and every retry — comes from the relay, over
+finds nothing to publish because the adapter drained the events into the
+store. The relay is handed to the bus as its `transport` in the composition
+root (`new DomainEventBus({ transport, onError })`,
+[TD-0022](./TD-0022-one-event-bus-per-composition-root.md)), and the storage
+under the repository is a port placed by
+[TD-0025](./TD-0025-a-port-and-its-adapter-have-one-placement-table.md). Delivery — the first time and every retry — comes from the relay, over
 the same path a local publish takes. The use case cannot tell which mode it is
 in, which is the point: durability is an infrastructure decision, not an
 application one.
@@ -135,10 +155,10 @@ await a handler's asynchronous work and does nothing after `publishAll`.
 
 ```ts
 it('resolves even though a subscriber throws', async () => {
-  const bus = new DomainEventBus<BeneficiaryEvent>({
+  const bus = new DomainEventBus<BeneficiariesEvent>({
     onError: () => undefined,
   });
-  bus.on('BeneficiaryRemoved', () => {
+  bus.on('beneficiaries.BeneficiaryRemoved', () => {
     throw new Error('subscriber broke');
   });
 
@@ -153,7 +173,7 @@ a no-op — by the identity in the event and the state it produced, not by a
 counter.
 
 ```ts
-bus.on('BeneficiaryRemoved', async ({ beneficiaryId }) => {
+bus.on('beneficiaries.BeneficiaryRemoved', async ({ beneficiaryId }) => {
   // cancelling already-cancelled drafts changes nothing: safe to repeat
   await this.cancelDrafts.execute(beneficiaryId);
 });
@@ -170,8 +190,8 @@ bus.on('BeneficiaryRemoved', async ({ beneficiaryId }) => {
   events exist for an in-process reaction; storing them costs space, migrations
   and a relay for no benefit. Durability is opted into per fact.
 - **Publishing before the save, with compensation.** Announces a lie that must
-  be taken back. Rejected in TD-0013; restated here because it is the first thing
-  proposed when the gap is noticed.
+  be taken back ([TD-0013](./TD-0013-aggregate-is-the-unit-of-change.md)); it is
+  the first thing proposed when the gap is noticed.
 - **Awaiting handlers in the use case.** The write's success starts depending on
   subscribers the domain does not know. A slow subscriber delays the command; a
   broken one fails it. Exactly what TD-0014 protects the bus from, moved one
@@ -187,13 +207,18 @@ bus.on('BeneficiaryRemoved', async ({ beneficiaryId }) => {
 - A use case ends with `await repository.save(root)` followed by
   `bus.publishAll(root.pullEvents())`. Nothing comes after.
 - A repository adapter's constructor does not take an `EventBus`. An adapter that
-  implements an outbox takes an event store instead, and still does not publish.
+  implements an outbox takes a transactional store port instead, drains the
+  root's events inside its transaction, and still does not publish.
+- A `save` that rejected is not retried with the same aggregate instance: its
+  events are gone. The command runs again from a fresh load.
 - `Command` resolves after the synchronous part of every handler has run, and
   independently of what any handler did. A test in which a handler throws
   asserts that the command still resolved.
-- A domain that needs durable facts adds, in `infrastructure`, an outbox-writing
-  repository adapter and a relay `EventTransport`, and records in a product ADR
-  which events go through it.
+- A domain that needs durable facts adds an outbox-writing repository adapter
+  and a relay `EventTransport`, placed by their imports
+  ([TD-0025](./TD-0025-a-port-and-its-adapter-have-one-placement-table.md)),
+  hands the relay to the bus in the composition root, and records in a product
+  ADR which events go through it.
 - An event carries identifiers, and a subscriber re-reads what it needs
   (TD-0013). That is also what makes a lost event recoverable: the neighbour can
   recompute from a watch.
@@ -211,6 +236,8 @@ bus.on('BeneficiaryRemoved', async ({ beneficiaryId }) => {
 - The in-memory bus used as the mechanism for syncing with a server or between
   devices. That is an outbox and a transport.
 - A handler that, given the same event twice, performs its action twice.
+- `pullEvents()` called before a write in a use case, or a `save` retried on the
+  instance whose previous `save` rejected.
 
 ## Related
 
@@ -218,3 +245,6 @@ bus.on('BeneficiaryRemoved', async ({ beneficiaryId }) => {
 - [TD-0014](./TD-0014-the-bus-carries-facts-only.md) — what the bus guarantees once `publishAll` is called
 - [TD-0009](./TD-0009-notifications-go-to-the-bus.md) — why a lost event does not lose state
 - [TD-0012](./TD-0012-what-a-repository-is.md) — why a repository does not publish
+- [TD-0017](./TD-0017-inversify-is-the-container.md) — `@injectable()` and `@inject(Token.$)` in the use case
+- [TD-0022](./TD-0022-one-event-bus-per-composition-root.md) — the `EventBus.$` token, the fact names, and the bus the relay is handed to
+- [TD-0025](./TD-0025-a-port-and-its-adapter-have-one-placement-table.md) — where the repository, its store port and the relay are placed

@@ -1,6 +1,6 @@
 # TD-0010 — Commands return no data
 
-- **Status:** accepted; amended 2026-11-01 (a long-running command is cancelled by a separate command and rejects)
+- **Status:** accepted
 - **Date:** 2026-08-11
 - **Scope:** command methods on facades declared in `<domain>/contracts`
 
@@ -34,6 +34,8 @@ A command resolves to **nothing by default**, and otherwise to an **`Outcome`** 
 never to domain data:
 
 ```ts
+// @tactical-ddd/core — `OutcomeDetail` and `AnyOutcome` are the kernel's
+// internal bounds: primitive detail, and "an object with a string `status`"
 export type Outcome<
   TStatus extends string,
   TDetail extends OutcomeDetail = Record<never, never>,

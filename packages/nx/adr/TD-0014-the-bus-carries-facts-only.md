@@ -1,6 +1,6 @@
 # TD-0014 — The bus carries facts, and never fails loudly
 
-- **Status:** accepted; amended 2026-12-17 (the port's `on` bounds its type parameter by `string`, so a bus over a union is assignable to the plain `EventBus`; where the bus is bound, see TD-0022)
+- **Status:** accepted
 - **Date:** 2026-08-12
 - **Scope:** the event bus in `@tactical-ddd/core`, and every publisher or subscriber in a workspace
 
@@ -87,12 +87,12 @@ process boundary is crossed, carries only data that survives serialisation.
 React Native, break tree-shaking, hide registration from the reader, and tie a
 class to one channel forever.
 
-**Amended 2026-12-17.** `on` takes `TType extends string` and a `type` of
-`TType & TEvent['type']`, rather than `TType extends TEvent['type']`. Callers
-see the same checks — an unknown type is rejected and the handler is narrowed —
-but an `EventBus<AppEvent>` is now assignable to the plain `EventBus`, so the
-composition root binds its bus on the shared token without a cast. Where the
-token lives and who binds the one instance is [TD-0022](./TD-0022-one-event-bus-per-composition-root.md).
+`on` takes `TType extends string` and a `type` of `TType & TEvent['type']`:
+an unknown type is rejected and the handler is narrowed, and an
+`EventBus<AppEvent>` is still assignable to the plain `EventBus`, so a bus over
+a union is bound on the shared token without a cast. Where the token lives and
+who binds the one instance is
+[TD-0022](./TD-0022-one-event-bus-per-composition-root.md).
 
 ## Rejected alternatives
 
@@ -124,12 +124,12 @@ token lives and who binds the one instance is [TD-0022](./TD-0022-one-event-bus-
 - A domain publishes through `EventBus<ItsOwnEvents>`; the union in the type
   parameter makes a foreign event type a compile error, and `on` narrows the
   handler's payload without a cast.
-- Aggregates record, use cases publish — after the write succeeds
-  ([TD-0013](./TD-0013-aggregate-is-the-unit-of-change.md)): `save(order)` then
-  `publishAll(order.pullEvents())`.
-- Every subscription is owned: a feature that subscribes stores its `Unsubscribe`
-  and calls it on teardown. Long-lived subscriptions belong to the composition
-  root.
+- Aggregates record ([TD-0013](./TD-0013-aggregate-is-the-unit-of-change.md)),
+  use cases publish after the write
+  ([TD-0015](./TD-0015-announcing-is-not-part-of-the-write.md)).
+- Every subscription is owned: whoever calls `on` stores its `Unsubscribe` and
+  calls it on teardown. Who owns a long-lived subscription is
+  [TD-0022](./TD-0022-one-event-bus-per-composition-root.md).
 - `onError` is wired at composition to the workspace's logger; leaving the
   default means unhandled errors reach the platform's reporter instead.
 - A handler doing slow work does its own scheduling — the bus does not await it,
@@ -145,7 +145,7 @@ token lives and who binds the one instance is [TD-0022](./TD-0022-one-event-bus-
 ## Signals you are violating it
 
 - A `send`, `request`, or anything returning a reply on the bus.
-- `subscribe(...)` whose `Unsubscribe` is discarded.
+- `bus.on(...)` whose returned `Unsubscribe` is discarded.
 - A `try`/`catch` around `publish` — nothing it does throws.
 - An event type known to one side as a string literal and to the other as a
   constant that has drifted.
@@ -161,3 +161,4 @@ token lives and who binds the one instance is [TD-0022](./TD-0022-one-event-bus-
 - [TD-0013](./TD-0013-aggregate-is-the-unit-of-change.md) — who records the facts and when they are published
 - [TD-0010](./TD-0010-commands-return-no-data.md) — why a request is a facade call, not a message
 - [TD-0015](./TD-0015-announcing-is-not-part-of-the-write.md) — what these guarantees mean for the command that called `publishAll`
+- [TD-0022](./TD-0022-one-event-bus-per-composition-root.md) — the token, the one instance, and who owns a long-lived subscription

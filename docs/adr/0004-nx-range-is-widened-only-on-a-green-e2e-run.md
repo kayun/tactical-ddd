@@ -1,14 +1,14 @@
 # ADR-0004 — `@tactical-ddd/nx` supports Nx 22, 23 and 24, and a major enters the range only on a green e2e run
 
-- **Status:** proposed
+- **Status:** accepted
 - **Date:** 2026-11-30
 - **Scope:** the Nx versions `@tactical-ddd/nx` declares it works with — the range in the manifests, the legs of the generator e2e suite, how a generator deals with a difference between majors, and the Nx version this repository itself is built with. A repository record: it describes how the plugin is built and verified and is not shipped to scaffolded workspaces
 
 ## Context
 
-The plugin declared `^22.0.0 || ^23.0.0` and the e2e suite ran once per major,
-but no record said what the range promises or what has to be true before it
-grows. Nx 24 forced the question. None of the devkit APIs the generators call
+The plugin declares a range of Nx majors and the e2e suite runs once per
+major; the range has to say what it promises and what has to be true before
+it grows. Nx 24 showed why. None of the devkit APIs the generators call
 was removed, and the unit tests — which run on `createTreeWithEmptyWorkspace()`
 against the Nx this repository is built with — stayed green. The generators
 still produced broken workspaces:
@@ -26,8 +26,8 @@ still produced broken workspaces:
 The older legs fail on their own terms as well: the `lit` preset's `features`
 library did not build on Nx 22 only, because an integrated workspace of that
 major inherits the classic `node` resolution and
-[TD-0017](../../packages/nx/adr/TD-0017-inversify-is-the-container.md) then
-puts a CommonJS library on `nodenext`.
+[ADR-0011](./0011-generated-libraries-get-decorator-settings-and-the-container-jest-transform.md)
+then puts a CommonJS library on `nodenext`.
 
 So "the API is still there" and "the unit tests pass" say little about a major.
 Only a workspace created by that major's `create-nx-workspace`, with the
@@ -43,7 +43,7 @@ for `@nx/devkit`; the prerequisites of the documentation site
 majors that were verified, never an open one (`>=22`).
 
 **A major enters the range only in a change whose e2e run on that major is
-green.** The run is the whole generator suite (`packages/nx-e2e`) on both
+green.** The run is the whole generator suite (`apps/nx-e2e`) on both
 workspace types, started with `E2E_NX_VERSION=<major>`. Whatever the
 generators need in order to pass it lands before, or together with, the
 manifest change — never after.
@@ -52,7 +52,7 @@ manifest change — never after.
 `E2E_NX_VERSION` matrix of `.github/workflows/e2e.yml` lists each of them,
 and the root `package.json` has a `generators:e2e:nx<major>` script per major,
 all chained by `generators:e2e:all`. The default of `E2E_NX_VERSION`
-(`packages/nx-e2e/src/test-utils.ts`) is the newest major in the range. A
+(`apps/nx-e2e/src/test-utils.ts`) is the newest major in the range. A
 major leaves the range in the same change that removes its leg.
 
 **A generator installs Nx packages at the version the workspace runs.**
@@ -110,7 +110,7 @@ install stays on the npm its lock file was written by.
 - A change that adds or removes a major edits, together: those manifests and
   `package-lock.json`, the `E2E_NX_VERSION` matrix in
   `.github/workflows/e2e.yml`, the `generators:e2e:nx<major>` scripts and
-  `generators:e2e:all`, the default in `packages/nx-e2e/src/test-utils.ts`,
+  `generators:e2e:all`, the default in `apps/nx-e2e/src/test-utils.ts`,
   the prerequisite line of both `getting-started.mdx` pages, and
   `.claude/skills/td-conventions/SKILL.md`.
 - That change reports the e2e result per major; a leg that was not run is
@@ -121,7 +121,7 @@ install stays on the npm its lock file was written by.
 - A fix for one major is written so that it is a no-op on the others and has
   a unit test for both paths (`jest-config-types.spec.ts`, the two
   `reactLintDependencies` cases in `domain.spec.ts`).
-- `packages/nx-e2e/src/test-utils.ts` pins the workspace's `@nx/*` packages
+- `apps/nx-e2e/src/test-utils.ts` pins the workspace's `@nx/*` packages
   back to `E2E_NX_VERSION` after installing the plugin, and runs targets with
   `--output-style=static` so that assertions read the task's own output.
 - The e2e workflow installs npm 11 before the suite and after `npm ci`.
@@ -152,5 +152,5 @@ install stays on the npm its lock file was written by.
 ## Related
 
 - [TD-0007](../../packages/nx/adr/TD-0007-generators-own-scaffolding.md) — generators own the structure; what they install into a workspace is theirs to keep working on every supported major
-- [TD-0017](../../packages/nx/adr/TD-0017-inversify-is-the-container.md) — the resolution a library gets depends on the base config a major scaffolds, which is why the legs fail independently
+- [ADR-0011](./0011-generated-libraries-get-decorator-settings-and-the-container-jest-transform.md) — the resolution a library gets depends on the base config a major scaffolds, which is why the legs fail independently
 - [ADR-0003](./0003-lit-preset-generates-with-nx-js.md) — the `lit` preset delegates to `@nx/js` so that it follows every Nx major without a generator of its own

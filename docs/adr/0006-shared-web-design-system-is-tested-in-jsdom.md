@@ -1,37 +1,31 @@
 # ADR-0006 — The shared web design system is tested in jsdom; every other shared library, including the native one, is tested in node
 
-- **Status:** proposed
+- **Status:** accepted
 - **Date:** 2026-12-17
 - **Scope:** the `testEnvironment` the `shared-kernel` generator passes to `@nx/js`'s `libraryGenerator` for each library it creates under `libs/shared` — `utils`, `infrastructure`, `infrastructure-<platform>` and `ui-<platform>` — and the test-environment package that choice makes Nx install in the user's workspace. Which shared libraries exist, and their names and tags, is [TD-0020](../../packages/nx/adr/TD-0020-platform-specific-layers-are-separate-libraries.md)'s decision and is not restated here. A repository record: it describes how the generator is built and is not shipped to scaffolded workspaces
 
 ## Context
 
 [TD-0020](../../packages/nx/adr/TD-0020-platform-specific-layers-are-separate-libraries.md)
-gave `shared-kernel` a `--platforms` option that writes
+gives `shared-kernel` a `--platforms` option that writes
 `libs/shared/infrastructure-<platform>` for each platform and
 `libs/shared/ui-<platform>` — "a design system with no business language" —
 for `web` and `native`. The record says nothing about how those libraries are
 tested.
 
-Every library `shared-kernel` created before M2/t5 names `testEnvironment:
-'node'` explicitly (`shared-kernel.ts`, `utils` and `infrastructure`), as
+The platform-free shared libraries name `testEnvironment: 'node'`
+explicitly (`shared-kernel.ts`, `utils` and `infrastructure`), as
 `domain` does for `core` and `infrastructure`: a programmatic call of
 `libraryGenerator` gets no schema default, and the Vitest configuration it
 delegates to then falls back to `jsdom`. The kernel needs no DOM, and the spec
 "tests utils and infrastructure with Vitest in node" holds that line. The one
-existing exception is the Lit preset's layers, which [ADR-0003](./0003-lit-preset-generates-with-nx-js.md)
+other exception is the Lit preset's layers, which [ADR-0003](./0003-lit-preset-generates-with-nx-js.md)
 tests in jsdom because a spec creates elements.
 
-M2/t5 added `generateUiPlatform` with
-`testEnvironment: platform === 'web' ? 'jsdom' : 'node'` and
-`infrastructure-<platform>` with `node`
-(`packages/nx/src/generators/shared-kernel/shared-kernel.ts`). The choice is
-visible in the user's workspace: `@nx/vitest` adds `jsdom` (`^27.1.0` under
+The platform libraries need a choice of their own, and it is visible in the user's workspace: `@nx/vitest` adds `jsdom` (`^27.1.0` under
 Nx 23) to `devDependencies` when the environment is `jsdom`, and `@nx/jest`
 adds `jest-environment-${testEnvironment}` at the jest version — so
 `jest-environment-jsdom` for `ui-web`, `jest-environment-node` for the rest.
-The architecture review of M2/t5 (`tmp/td-milestone/M2/t5/04-arch-review.md`)
-reported the implicit choice as a DECISION.
 
 ## Decision
 

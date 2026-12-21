@@ -62,7 +62,8 @@ procedure.
    When a `repo` decision changes what users have to do, the record still
    goes to `docs/adr`; the user-facing rule goes into the generated
    `AGENTS.md` and, where it extends a rule a TD record already states, into
-   that record as a dated amendment. Neither cites the `ADR-NNNN` record: it
+   that record (in place while no release has shipped it, as a dated
+   amendment after). Neither cites the `ADR-NNNN` record: it
    does not reach a workspace. State the choice and the answer to the
    question in the report.
 
@@ -130,7 +131,10 @@ diff-visible patterns. Default status `proposed` (the user accepts it);
 - Never renumber or delete a record; superseding means a new record whose
   Decision says what changed, and the old record's status becomes
   `superseded by TD-NNNN`.
-- Never amend a record to say something else; an amendment that keeps the
-  decision (as TD-0010 did) is noted in the Status line with its date.
+- A record no release has shipped yet is edited in place: no dated
+  amendments, no "the text read" history, no mention of a rule it replaced.
+  After a release ships it, never amend it to say something else; an
+  amendment that keeps the decision is noted in the Status line with its
+  date, and a reversal is a new record that supersedes it.
 - Write in the voice of the existing records: present tense, concrete, no
   marketing.

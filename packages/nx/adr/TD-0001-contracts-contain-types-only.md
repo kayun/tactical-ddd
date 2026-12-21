@@ -1,6 +1,6 @@
 # TD-0001 — Contracts contain types only
 
-- **Status:** accepted; amended 2026-11-05 (the token is typed with a type-only import of `inversify`, see [TD-0017](./TD-0017-inversify-is-the-container.md)), 2026-12-18 (the token example is the shared `HttpTransport` port, see [TD-0016](./TD-0016-one-resolver-per-endpoint.md))
+- **Status:** accepted
 - **Date:** 2026-08-09
 - **Scope:** every `type:contracts` library — `shared/contracts` and `<domain>/contracts`
 
@@ -34,7 +34,7 @@ runtime shape.
 
 Tokens use declaration merging so that one name serves as both the type and the
 token. The example is the transport port of `shared/contracts`
-([TD-0016](./TD-0016-one-resolver-per-endpoint.md)) _(amended 2026-12-18)_:
+([TD-0016](./TD-0016-one-resolver-per-endpoint.md)):
 
 ```ts
 // libs/shared/contracts/src/lib/interfaces/http-transport.interface.ts
@@ -100,14 +100,17 @@ export enum VerifyStatus {
   `@nx/dependency-checks`).
 - Contracts libraries have no `*.spec.ts`: there is no behaviour to test. Type
   expectations, if needed, are asserted with `@ts-expect-error`.
-- Errors thrown across a boundary are declared as types here, but the classes
-  that construct them live in `core` (domain errors) or `infrastructure`
-  (transport errors).
+- Errors thrown across a boundary are declared or re-exported here as types;
+  the classes that construct them live in `core` (domain errors) or in the
+  kernel. `shared/contracts` re-exports the kernel's `HttpError` type-only, and
+  code that tests `instanceof HttpError` imports the class from
+  `@tactical-ddd/core`
+  ([TD-0027](./TD-0027-the-http-boundary-interceptors-by-multi-binding-and-one-http-error.md)).
 
 ## Signals you are violating it
 
-- A contracts library imports anything other than `shared/contracts`, other
-  than type-only imports of `@tactical-ddd/core` (the facade types) and of
+- A contracts library imports anything but another `type:contracts` library
+  and type-only imports of `@tactical-ddd/core` (kernel types) and of
   `inversify` (`ServiceIdentifier`).
 - `import { … } from 'inversify'` without `type` in a contracts library.
 - The `class` or `function` keyword appears in one.
@@ -123,3 +126,4 @@ export enum VerifyStatus {
 - [TD-0016](./TD-0016-one-resolver-per-endpoint.md) — the `HttpTransport` port the token example shows
 - [TD-0017](./TD-0017-inversify-is-the-container.md) — the container the token is typed for
 - [TD-0022](./TD-0022-one-event-bus-per-composition-root.md) — the other shared token of the same shape, and why the type is an alias
+- [TD-0027](./TD-0027-the-http-boundary-interceptors-by-multi-binding-and-one-http-error.md) — the kernel `HttpError` re-exported type-only

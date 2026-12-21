@@ -1,6 +1,6 @@
 # ADR-0002 — The Lit bindings are reactive controllers, and the container reaches them through `@lit/context`
 
-- **Status:** proposed
+- **Status:** accepted
 - **Date:** 2026-11-13
 - **Scope:** the run-time package `@tactical-ddd/lit` — its public surface, its dependencies, how an element subscribes to a domain stream and how it reaches the application's container; builds the third framework bridge on [TD-0017](../../packages/nx/adr/TD-0017-inversify-is-the-container.md). It does not cover the generators: the `lit` preset is [ADR-0003](./0003-lit-preset-generates-with-nx-js.md). A repository record: it describes how this package is built and is not shipped to scaffolded workspaces
 
@@ -115,7 +115,8 @@ ships no Lit plugin to delegate a `ui` or `features` library to, so what
   under a misleading name.
 - **Decorators (`@observed()`, `@inject(Token.$)`).** Lit supports two
   decorator dialects selected by compiler options, and the generated libraries
-  already fix `experimentalDecorators` for inversify (TD-0017); a decorator
+  already fix `experimentalDecorators` for inversify
+  ([ADR-0011](./0011-generated-libraries-get-decorator-settings-and-the-container-jest-transform.md)); a decorator
   here would tie an element's build to that choice. `@inject` would also
   collide by name with inversify's.
 - **Passing the stream itself, as the React hook does.** The facade it comes
@@ -173,7 +174,7 @@ ships no Lit plugin to delegate a `ui` or `features` library to, so what
 - The conventions' rule that a binding depends on its framework and nothing
   else names `@lit/context` as the exception.
 - What a Lit workspace has to follow reaches it through TD-0017, which names
-  the Lit bridge next to the React and Vue ones (amended 2026-11-13), and
+  the Lit bridge next to the React and Vue ones, and
   through the generated `AGENTS.md`. Neither cites this record.
 
 ## Signals you are violating it

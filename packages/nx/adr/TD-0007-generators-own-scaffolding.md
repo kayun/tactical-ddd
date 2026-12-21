@@ -21,9 +21,13 @@ a mobile or browser build.
 Structure is created by generators only:
 
 ```bash
-nx g @tactical-ddd/nx:domain <name> --directory=libs/<name>
 nx g @tactical-ddd/nx:shared-kernel
+nx g @tactical-ddd/nx:domain <name> --directory=libs/<name>
+nx g @tactical-ddd/nx:composition-root --project=<app>
 ```
+
+Where they put each library is
+[TD-0019](./TD-0019-libraries-are-organised-by-bounded-context.md).
 
 `@tactical-ddd/nx` stays a **devDependency** and is never imported by application
 code. Runtime primitives (`Entity`, `ValueObject`, `UseCase`, `DomainError`) ship
@@ -50,9 +54,20 @@ Files _inside_ generated layers are written by hand, following
   library reintroduces the defect.
 - Anything the generator emits for agents (architecture guide, ADR copies) must
   carry the version it came from and have a re-sync path, otherwise a bad
-  instruction can never be corrected across existing projects.
+  instruction can never be corrected across existing projects. Each record
+  copy in `docs/adr/td/` and the guide's generated section, between its
+  `<!-- tactical-ddd:guide:start … -->` and `<!-- tactical-ddd:guide:end -->`
+  markers, carries the plugin version and a digest;
+  `nx g @tactical-ddd/nx:agents-context-sync` (and `nx migrate` to a release)
+  rewrites both, `--check` fails on a stale one in CI, and the guide's text
+  outside the markers is the team's and is never rewritten.
 - Generators use the Nx `Tree` for all file operations and call `formatFiles`
   last, so a generator run is reviewable as a single diff.
+- A generator writes what its output imports: a `domain` run that writes
+  `core` or a framework `features` library in a context without `contracts`
+  creates `contracts` too, since both import `<Name>Facade` from it; a run
+  that writes `infrastructure-<platform>` creates the context's `ports`
+  ([TD-0024](./TD-0024-a-contexts-ports-live-in-its-ports-library.md)).
 
 ## Signals you are violating it
 
@@ -62,8 +77,14 @@ Files _inside_ generated layers are written by hand, following
 - A domain has a `core` facade implementation but no interface in its
   `contracts`, or vice versa.
 - The same manual fix appears in several projects' generated files.
+- A team rule written between the `tactical-ddd:guide` markers of `AGENTS.md`,
+  or an edit to a stamped copy under `docs/adr/td/` — the next sync replaces
+  both.
 
 ## Related
 
-- [TD-0006](./TD-0006-boundaries-enforced-by-tags.md) — what the generator wires up
 - [TD-0001](./TD-0001-contracts-contain-types-only.md) — the shape it scaffolds
+- [TD-0004](./TD-0004-inward-dependencies-inside-core.md) — how files inside a generated layer are arranged
+- [TD-0006](./TD-0006-boundaries-enforced-by-tags.md) — what the generator wires up
+- [TD-0019](./TD-0019-libraries-are-organised-by-bounded-context.md) — where the generated libraries go
+- [TD-0024](./TD-0024-a-contexts-ports-live-in-its-ports-library.md) — the `ports` library an infrastructure run brings along

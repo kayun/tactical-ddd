@@ -2,43 +2,26 @@
 
 - **Status:** accepted
 - **Date:** 2026-12-18
-- **Scope:** every port of a scaffolded workspace — who declares it, in which file, who implements it, where the implementation lives and who binds it — across a context's `core`, `ports` and `infrastructure-<platform>` libraries, the shared kernel's `contracts` and `infrastructure` libraries, and the application; gathers the placement rules of [TD-0004](./TD-0004-inward-dependencies-inside-core.md), [TD-0005](./TD-0005-shared-kernel-stays-business-agnostic.md), [TD-0016](./TD-0016-one-resolver-per-endpoint.md), [TD-0017](./TD-0017-inversify-is-the-container.md), [TD-0020](./TD-0020-platform-specific-layers-are-separate-libraries.md) and [TD-0024](./TD-0024-a-contexts-ports-live-in-its-ports-library.md), and replaces "platform" as the test for an adapter; amends TD-0004, TD-0020 and [TD-0023](./TD-0023-a-files-role-is-in-its-name.md)
+- **Scope:** every port of a scaffolded workspace — who declares it, in which file, who implements it, where the implementation lives and who binds it — across a context's `core`, `ports` and `infrastructure-<platform>` libraries, the shared kernel's `contracts` and `infrastructure` libraries, and the application; and the test that decides which library an adapter compiles in
 
 ## Context
 
-Where a port goes is answered by six records, each for the case it was
-written about. [TD-0004](./TD-0004-inward-dependencies-inside-core.md)
-declares a port in `core/src/lib/application/ports/` and its adapter in
-`core/src/lib/infrastructure/`.
-[TD-0005](./TD-0005-shared-kernel-stays-business-agnostic.md) puts a shared
-port in `shared/contracts` and an adapter's config port beside the adapter.
-[TD-0016](./TD-0016-one-resolver-per-endpoint.md) types the port of a remote
-call as a `Resolver`. [TD-0017](./TD-0017-inversify-is-the-container.md) says
-which module binds what.
-[TD-0020](./TD-0020-platform-specific-layers-are-separate-libraries.md) moves
-an adapter that imports a platform SDK into `infrastructure-<platform>`, and
-[TD-0024](./TD-0024-a-contexts-ports-live-in-its-ports-library.md) gives the
-port of such an adapter, and a context's config port, a `ports` library.
-Someone adding one port reads all six and still has to combine them.
+Adding one port raises five questions at once: which library declares it, in
+which file, who implements it, where that implementation compiles, and which
+module or file binds the two. The answers depend on who consumes the port, who
+implements it, and what the implementation imports — a context's own adapter,
+a platform SDK, the application's configuration, a transport that wants to
+call into a domain. Answered case by case, each team derives its own table,
+and two people adding a storage port in the same week put it in different
+libraries.
 
-They also answer two different questions with one word. TD-0004 tests whether
-a class is an adapter by asking whether it holds a "platform detail", and adds
-that a file belongs in `infrastructure/` only if something in it would change
-on another platform. TD-0020 then moved exactly those files out of `core`.
-Read together, the two leave `core/src/lib/infrastructure/` with nothing in
-it: a resolver that knows a url and a status code (TD-0016) and a repository
-that maps a stored record to an aggregate
-([TD-0012](./TD-0012-what-a-repository-is.md)) are the same on a phone, in a
-browser and in a Node process, so by TD-0004's test they are not adapters at
-all — and yet they are the two adapters every context has.
-[TD-0023](./TD-0023-a-files-role-is-in-its-name.md) carries the same blur the
-other way: it lets a `.resolver.ts` or a `.repository.ts` live in "an
-`infrastructure` library", which TD-0020 rejects because such a class needs
-`core`'s domain objects.
-
-"Is this class an adapter?" and "which library does it compile in?" are two
-questions. The first is about what the class knows, the second about what it
-imports. This record states each once and puts every case in one table.
+Two questions hide in "where does this adapter go". Whether a class _is_ an
+adapter depends on what it knows (a url, a storage layout);
+[TD-0004](./TD-0004-inward-dependencies-inside-core.md) answers it. Which
+library it compiles in depends on what it _imports_: a resolver and a
+repository import nothing platform-specific and stay in `core`, a keychain
+storage imports a native module and cannot. Mixing the two questions sends a
+platform-free resolver out of `core`, or keeps a native import inside it.
 
 ## Decision
 
@@ -62,51 +45,46 @@ import. A port consumed and implemented inside `core` stays in `core` (rows
 1, 3, 8). A port implemented by a library that cannot import `core` — an
 `infrastructure-<platform>` library or the application — goes to the
 context's `ports`, which only that context and the application see (rows 2,
-4; TD-0024). A port every context may consume goes to `shared/contracts`
-(rows 5, 7; TD-0005). A config port's only consumer is the adapter it
-configures and its only implementer is the application, which may import an
-infrastructure library
+4; [TD-0024](./TD-0024-a-contexts-ports-live-in-its-ports-library.md)). A port
+every context may consume goes to `shared/contracts` (rows 5, 7;
+[TD-0005](./TD-0005-shared-kernel-stays-business-agnostic.md)). A config
+port's only consumer is the adapter it configures and its only implementer is
+the application, which may import an infrastructure library
 ([TD-0018](./TD-0018-only-the-composition-root-depends-on-core-and-infrastructure.md)),
 so it stays beside that adapter (row 6).
 
 Three notes on the last column. A class that `<name>CoreModule` binds is never
 exported from the `core` barrel, so the composition root could not bind it
-and does not need to (TD-0017); that is why the implementation of a driving
-port is bound by the context that owns it, on the token the transport
-declared in `shared/contracts`. A library that exports a module —
-`<name>CoreModule`, `<name><Platform>InfrastructureModule`,
-`shared<Platform>InfrastructureModule` — binds its own adapters there, and the
-application only loads it. And a config port is bound by nobody but the
-application: no library knows the values.
+and does not need to ([TD-0017](./TD-0017-inversify-is-the-container.md));
+that is why the implementation of a driving port is bound by the context that
+owns it, on the token the transport declared in `shared/contracts`. A library
+that exports a module — `<name>CoreModule`,
+`<name><Platform>InfrastructureModule`, `shared<Platform>InfrastructureModule`
+— binds its own adapters there, and the application only loads it. And a
+config port is bound by nobody but the application: no library knows the
+values.
 
 `HttpTransport` is the usual row 5 port: declared once in `shared/contracts`,
-implemented once in `shared/infrastructure`, injected by every resolver of
-row 8 (TD-0016). `EventBus` is the row 5 port with no adapter file in the
-workspace: its token is in `shared/contracts`, its implementation is the
-kernel's `DomainEventBus`, and the composition root creates and binds the one
-instance ([TD-0022](./TD-0022-one-event-bus-per-composition-root.md)).
+implemented once in `shared/infrastructure`
+([TD-0026](./TD-0026-the-shared-kernel-scaffolds-a-fetch-http-transport.md)),
+injected by every resolver of row 8
+([TD-0016](./TD-0016-one-resolver-per-endpoint.md)). `EventBus` is the row 5
+port with no adapter file in the workspace: its token is in `shared/contracts`,
+its implementation is the kernel's `DomainEventBus`, and the composition root
+creates and binds the one instance
+([TD-0022](./TD-0022-one-event-bus-per-composition-root.md)).
 
-**A class is an adapter when it holds a detail of the outside world** — a
-wire format, a storage layout, a protocol, an SDK call. "It would differ on
-another platform" is not the test. A resolver knows a url, a verb and the
-shape of a response; a serializer knows how a snapshot is laid out in JSON; a
-repository knows under which key and in which shape an aggregate is stored.
-None of them changes between a phone and a browser, and all three are
-adapters: they go to `infrastructure/`. A class that holds no such detail and
-only turns one call into a use case is not an adapter, whatever port it
-implements: it is a way into the domain and lives in `application/` (row 7,
-TD-0004).
-
-**The imports decide the library.** An adapter that imports a platform SDK —
-`node:*` or a Node-only package, `react-native` or a native module, a DOM-only
-package — goes to an `infrastructure-<platform>` library: the context's own
-when it serves one context, the shared kernel's when it is business-agnostic
-(TD-0020). An adapter that imports only ports, the kernel and pure-JavaScript
-packages stays in `core/src/lib/infrastructure/` when it serves one context,
-or in `shared/infrastructure` when it is business-agnostic. The first test
-says whether the file is an adapter; this one says where it compiles. A
-platform-free adapter is still an adapter, and an SDK import never turns an
-entry point into one.
+**Whether a class is an adapter is TD-0004's test**: it holds a detail of the
+outside world. **Which library it compiles in is decided by its imports.** An
+adapter that imports a platform SDK — `node:*` or a Node-only package,
+`react-native` or a native module, a DOM-only package — goes to an
+`infrastructure-<platform>` library: the context's own when it serves one
+context, the shared kernel's when it is business-agnostic
+([TD-0020](./TD-0020-platform-specific-layers-are-separate-libraries.md)). An
+adapter that imports only ports, the kernel and pure-JavaScript packages stays
+in `core/src/lib/infrastructure/` when it serves one context, or in
+`shared/infrastructure` when it is business-agnostic. A platform-free adapter
+is still an adapter, and an SDK import never turns an entry point into one.
 
 Row 3 is the case where both tests apply to one feature. The repository holds
 an outside-world detail — the key layout and the stored shape of a draft —
@@ -116,6 +94,8 @@ a port from `ports`:
 
 ```ts
 // libs/orders/ports/src/lib/draft-storage.port.ts — row 2
+import type { ServiceIdentifier } from 'inversify';
+
 export interface DraftStoragePort {
   read(key: string): Promise<string | null>;
   write(key: string, value: string): Promise<void>;
@@ -163,31 +143,28 @@ export class KeychainDraftStorage implements DraftStoragePort {
 `ordersNativeInfrastructureModule` binds `DraftStoragePort.$` to
 `KeychainDraftStorage`; the application of that platform loads both. The
 repository port speaks `Draft` and therefore cannot leave `core`; the storage
-port speaks strings and therefore can (TD-0012, TD-0024).
+port speaks strings and therefore can
+([TD-0012](./TD-0012-what-a-repository-is.md), TD-0024).
 
 ## Rejected alternatives
 
-- **Keep the placement rules in the six records that grew them.** Each is
-  right about its own case, and together they disagree: TD-0004's test empties
-  `core/src/lib/infrastructure/` once TD-0020 is applied, and TD-0023 allows
-  a repository where TD-0020 forbids it. A reader has no way to tell which
-  sentence wins.
-- **"Platform" as the test for an adapter.** It is TD-0004's wording, and it
-  conflates the two questions. A resolver and a serializer hold no platform
-  and would land in `application/`, next to the use cases that must not know
-  a url; a pure forwarder that happens to import an SDK type would count as an
-  adapter.
+- **Placement rules spread over the records that need them.** Each is right
+  about its own case, and a reader who adds one port has to combine several of
+  them and cannot tell which sentence wins when they disagree.
+- **"Platform" as the test for an adapter.** It conflates the two questions:
+  a resolver and a serializer hold no platform and would land in
+  `application/`, next to the use cases that must not know a url; a pure
+  forwarder that happens to import an SDK type would count as an adapter.
 - **Every port in the `ports` library.** One place to look, but the library
   is importable by the application and by every `infrastructure-<platform>`
   library of the context. A port only `core` implements needs none of that
   visibility, a repository port speaks domain objects `ports` cannot import,
-  and TD-0004's "declared where it is needed" would stop being true for the
-  most common case.
+  and "declared where it is needed" would stop being true for the most common
+  case.
 - **A repository or a resolver in an `infrastructure` library.** Both map a
   wire or stored shape to domain objects, which live in `core`, and
-  `type:infrastructure` does not list `type:core` (TD-0018, TD-0020). The
-  part of them that needs a platform is a storage or transport port, which is
-  rows 2 and 5.
+  `type:infrastructure` does not list `type:core` (TD-0018). The part of them
+  that needs a platform is a storage or transport port, which is rows 2 and 5.
 - **Config ports in a `contracts` library.** The shape belongs to what is
   configured, and a `contracts` library is what every context may import
   (TD-0005, TD-0024).
@@ -225,27 +202,9 @@ port speaks strings and therefore can (TD-0012, TD-0024).
   `core/src/lib/application/ports/<x>.port.ts`; its adapter is
   `libs/<context>/core/src/lib/infrastructure/resolvers/<x>.resolver.ts`, one
   per endpoint, bound in `<name>CoreModule`.
-- A file goes under `infrastructure/` or into an infrastructure library only
-  if it holds a wire format, a storage layout, a protocol or an SDK call.
 - A file under `libs/*/core/**` or `libs/shared/infrastructure/**` imports no
   platform SDK; the file that needs one is in an `infrastructure-<platform>`
   library.
-- TD-0004, TD-0020 and TD-0023 are amended, not superseded: the Status line
-  of each gains `amended <date> (…, see TD-0025)`, and the text this record
-  replaces is rewritten in place.
-  - TD-0004: a class is an adapter when it holds a detail of the outside
-    world, not "a platform detail"; the check "if nothing in it would change
-    on another platform, it does not belong" and the signal built on it are
-    dropped; the port of a platform adapter is declared in the context's
-    `ports`, not in its `contracts` (row 2).
-  - TD-0020: a platform adapter implements a port from its context's `ports`,
-    not from its `contracts` (row 2).
-  - TD-0023: a `.repository.ts` and a `.resolver.ts` live in
-    `core/src/lib/infrastructure/` only, not in an `infrastructure` library
-    (rows 3, 8); a `.port.ts` is in `core/src/lib/application/ports/`, in the
-    context's `ports` library, or beside the shared adapter it configures
-    (rows 1–4, 6, 8), and a port a platform adapter or the application
-    implements is no longer a `contracts` `.interface.ts`.
 
 ## Signals you are violating it
 
@@ -257,9 +216,6 @@ port speaks strings and therefore can (TD-0012, TD-0024).
   port of a remote call declared outside `core`.
 - An import of `node:`, `react-native`, `react-dom` or a driver package in a
   file under `libs/*/core/**` or `libs/shared/infrastructure/**`.
-- A file under `libs/*/core/src/lib/infrastructure/` that imports from
-  `../application/use-cases/` — the implementation of a driving port filed as
-  an adapter.
 - A port under `libs/<context>/ports/src/lib/` whose only `implements` is in
   `libs/<context>/core/**`.
 - `ConfigPort.$` in a `bind(` call of a `*.module.ts` under `libs/**` — a
@@ -269,12 +225,13 @@ port speaks strings and therefore can (TD-0012, TD-0024).
 
 ## Related
 
-- [TD-0004](./TD-0004-inward-dependencies-inside-core.md) — driven and driving ports inside `core`; its "platform detail" test is replaced by "a detail of the outside world"
-- [TD-0005](./TD-0005-shared-kernel-stays-business-agnostic.md) — the shared port in `shared/contracts` and the config port beside its adapter
+- [TD-0004](./TD-0004-inward-dependencies-inside-core.md) — the test for whether a class is an adapter, and the folders inside `core`
+- [TD-0005](./TD-0005-shared-kernel-stays-business-agnostic.md) — the shared kernel and the config-port principle
 - [TD-0012](./TD-0012-what-a-repository-is.md) — why a repository port speaks domain objects and stays in `core`
-- [TD-0016](./TD-0016-one-resolver-per-endpoint.md) — the `Resolver` port and the one-endpoint adapter of the remote-call row
-- [TD-0017](./TD-0017-inversify-is-the-container.md) — which module binds what, and what the composition root binds itself
-- [TD-0020](./TD-0020-platform-specific-layers-are-separate-libraries.md) — the platform libraries the "which library" test sends an adapter to
-- [TD-0022](./TD-0022-one-event-bus-per-composition-root.md) — `EventBus.$`, the shared port the composition root binds itself
-- [TD-0023](./TD-0023-a-files-role-is-in-its-name.md) — the suffixes the table's file names use; a `.resolver.ts` and a `.repository.ts` live in `core` only
-- [TD-0024](./TD-0024-a-contexts-ports-live-in-its-ports-library.md) — the `ports` library of the platform-port and config-port rows
+- [TD-0016](./TD-0016-one-resolver-per-endpoint.md) — the resolver of row 8
+- [TD-0017](./TD-0017-inversify-is-the-container.md) — the modules, the barrel, and what the composition root binds itself
+- [TD-0018](./TD-0018-only-the-composition-root-depends-on-core-and-infrastructure.md) — why only the application imports an infrastructure library
+- [TD-0020](./TD-0020-platform-specific-layers-are-separate-libraries.md) — the platform libraries an SDK import sends an adapter to
+- [TD-0022](./TD-0022-one-event-bus-per-composition-root.md) — `EventBus.$`, the row 5 port the composition root binds itself
+- [TD-0024](./TD-0024-a-contexts-ports-live-in-its-ports-library.md) — the `ports` library of rows 2 and 4
+- [TD-0026](./TD-0026-the-shared-kernel-scaffolds-a-fetch-http-transport.md) — the `HttpTransport` adapter of row 5

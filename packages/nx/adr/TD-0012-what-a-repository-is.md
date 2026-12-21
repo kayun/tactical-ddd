@@ -1,6 +1,6 @@
 # TD-0012 — A repository is identity, not storage
 
-- **Status:** accepted; amended 2026-12-18 (`Loadable` is built by the adapter of a state or query port, not by a repository or its port, see [TD-0008](./TD-0008-value-and-freshness-are-one-state.md))
+- **Status:** accepted
 - **Date:** 2026-08-12
 - **Scope:** repository ports declared in `<domain>/core` and their adapters
 
@@ -25,17 +25,49 @@ id, saves whole, removes, and declares only the queries its domain asks for. It
 is the illusion of an in-memory collection — the caller acts as if the objects
 are simply there, and where they physically live is the adapter's business.
 
+The kernel declares the role, so the choice is checked rather than remembered:
+
 ```ts
-export interface PinCredentialRepositoryPort {
-  findByAccount(sub: string): Promise<PinCredential | null>;
-  save(credential: PinCredential): Promise<void>;
-  remove(sub: string): Promise<void>;
+// @tactical-ddd/core
+export interface FindsById<
+  TEntity extends Entity<TId>,
+  TId extends EntityId = string,
+> {
+  findById(id: TId): Promise<TEntity | null>;
+}
+export interface Saves<TEntity extends Entity<EntityId>> {
+  save(entity: TEntity): Promise<void>;
+}
+export interface Removes<TId extends EntityId = string> {
+  remove(id: TId): Promise<void>;
+}
+export interface Repository<
+  TEntity extends Entity<TId>,
+  TId extends EntityId = string,
+>
+  extends FindsById<TEntity, TId>, Saves<TEntity>, Removes<TId> {}
+
+export interface KeyValueStore<TValue, TKey extends string = string> {
+  get(key: TKey): Promise<TValue | null>;
+  set(key: TKey, value: TValue): Promise<void>;
+  remove(key: TKey): Promise<void>;
+}
+```
+
+A repository port extends `Repository` — or the parts it needs — and adds the
+queries its domain asks for, in the domain's words:
+
+```ts
+// <domain>/core/src/lib/application/ports/pin-credential-repository.port.ts
+export interface PinCredentialRepositoryPort extends Repository<PinCredential> {
+  findLockedSince(since: Date): Promise<PinCredential[]>;
 }
 ```
 
 Methods a repository may have:
 
-- `findById` (however the domain words it) — the one that defines it.
+- `findById` — the one that defines it; the lookup by identity is the kernel's
+  name, so every repository is read the same way.
 - `save`, taking the object whole. Never a partial `update`: "which columns
   changed" is a storage term, not a domain one.
 - `remove`.
@@ -55,28 +87,12 @@ Methods a repository may have:
 Not methods of a repository: `begin`/`commit` (that is a unit of work), UI
 pagination, and anything that cannot be said in the domain's own words.
 
-The two roles are declared, so the choice is checked rather than remembered:
-
-```ts
-export interface Repository<
-  TEntity extends Entity<TId>,
-  TId extends EntityId = string,
->
-  extends FindsById<TEntity, TId>, Saves<TEntity>, Removes<TId> {}
-
-export interface KeyValueStore<TValue, TKey extends string = string> {
-  get(key: TKey): Promise<TValue | null>;
-  set(key: TKey, value: TValue): Promise<void>;
-  remove(key: TKey): Promise<void>;
-}
-```
-
 The bound does the teaching. A repository's object **carries its identity**, so
 `save` takes one argument; a store's value does not, so the key comes alongside.
 `Repository<TokenSetDto>` therefore does not compile, and the only shape that
-does is the store — the distinction is enforced by the compiler instead of by
-review. A port that must not offer every operation composes the parts
-(`FindsById` + `Saves` for an append-only log) rather than inheriting all three.
+does is the store. A port that must not offer every operation composes the
+parts (`FindsById` + `Saves` for an append-only log) rather than extending
+`Repository`.
 
 **Not a repository:**
 
@@ -97,23 +113,19 @@ without changing the port and all its callers.
 
 ## Rejected alternatives
 
-- **A monolithic `Repository<TAggregate, TId>` base interface.** Pushing all
-  three operations onto every port forces `remove` on a log that must never lose
-  a record. Composed parts (`FindsById`, `Saves`, `Removes`) avoid that while
-  keeping the bound that matters — which is what
-  [`@tactical-ddd/core`](https://www.npmjs.com/package/@tactical-ddd/core) now
-  ships.
-- **A generic `Store<TValue>` keyed by string.** Tried and removed in a real
-  workspace: four stores differing only in their type parameter, while the thing
-  that actually distinguished them — the storage policy, e.g. requiring the
-  device passcode for one entry — could not be expressed through the port at all.
-- **Leaving both roles undeclared, described only in prose.** The original
-  decision here, on the grounds that a shared type could only ever cover the
-  CRUD tail — the methods that give a repository its value are named in the
-  domain's language (`findOverdue`), and no base type can describe those.
-  Reversed, because the value of the base types turned out not to be reuse but
-  _refusal_: with `TEntity extends Entity`, writing a repository over a DTO stops
-  compiling, and the developer is left with the store as the only thing that
+- **Every port forced to offer all three operations.** A single base type that
+  every repository must extend whole forces `remove` on a log that must never
+  lose a record. `Repository` is the common case, and the parts it is made of
+  (`FindsById`, `Saves`, `Removes`) are exported for the ports that need fewer.
+- **A generic `Store<TValue>` keyed by string.** Tried in a real workspace: four
+  stores differing only in their type parameter, while the thing that actually
+  distinguished them — the storage policy, e.g. requiring the device passcode
+  for one entry — could not be expressed through the port at all.
+- **Both roles undeclared, described only in prose.** A shared type cannot
+  describe the methods that give a repository its value — they are named in the
+  domain's language (`findOverdue`). But the value of the base types is not
+  reuse, it is _refusal_: with `TEntity extends Entity`, writing a repository
+  over a DTO stops compiling, and the store is left as the only thing that
   builds. Prose cannot do that.
 - **Renaming every non-repository port for canonical purity.** Only worth doing
   where the name actively misleads — a port with neither identity nor a
@@ -122,9 +134,12 @@ without changing the port and all its callers.
 ## Consequences for code
 
 - A new port is named for its role before it is written: repository, state port,
-  query port, or gateway. Its _direction_ then decides which layer implements it —
-  outbound in `infrastructure`, inbound in `application`
-  ([TD-0004](./TD-0004-inward-dependencies-inside-core.md)).
+  query port, or gateway. Its _direction_ then decides which layer implements it
+  ([TD-0004](./TD-0004-inward-dependencies-inside-core.md)), and
+  [TD-0025](./TD-0025-a-port-and-its-adapter-have-one-placement-table.md)
+  places the port and its adapter.
+- A repository port extends `Repository<TEntity, TId>` or the parts it needs;
+  a keyed value with no identity of its own is a `KeyValueStore`.
 - Repository methods speak the domain's language; the key format, the table, the
   serialisation and the access policy stay inside the adapter.
 - Ports are asynchronous even when the current adapter is not.
@@ -133,15 +148,15 @@ without changing the port and all its callers.
 - A repository is injected into use cases, never into another domain's code —
   cross-domain access goes through the facade
   ([TD-0003](./TD-0003-cross-domain-through-contracts.md)).
-- A repository that starts emitting changes returns `Subscribable<T>` of domain
-  values. `Loadable` is built by the adapter of the state or query port that
-  reads the repository, never by the repository or its port
+- A repository that emits changes returns `Subscribable<T>` of domain values.
+  `Loadable` is built by the adapter of the state or query port that reads the
+  repository, never by the repository or its port
   ([TD-0008](./TD-0008-value-and-freshness-are-one-state.md)).
-  _(Amended 2026-12-18.)_
 
 ## Signals you are violating it
 
-- A port called `*Repository` with no id in any signature.
+- A port called `*Repository` with no id in any signature, or one that extends
+  none of `Repository`, `FindsById`, `Saves`, `Removes`.
 - `find(where)`, `query(sql)`, or a filter object crossing the port.
 - A synchronous method on a port whose data could live behind async storage.
 - A DTO or a persistence snapshot returned to a use case.
@@ -154,4 +169,6 @@ without changing the port and all its callers.
 
 - [TD-0011](./TD-0011-one-primitive-per-concept.md) — which primitives a repository deals in
 - [TD-0004](./TD-0004-inward-dependencies-inside-core.md) — why the port is declared inward and the adapter outward
-- [TD-0008](./TD-0008-value-and-freshness-are-one-state.md) — the adapter of a state or query port builds `Loadable`, if a repository starts streaming
+- [TD-0025](./TD-0025-a-port-and-its-adapter-have-one-placement-table.md) — the file and library of a repository port and its adapter
+- [TD-0003](./TD-0003-cross-domain-through-contracts.md) — why another domain reaches the data through the facade
+- [TD-0008](./TD-0008-value-and-freshness-are-one-state.md) — the adapter of a state or query port builds `Loadable`, if a repository streams
