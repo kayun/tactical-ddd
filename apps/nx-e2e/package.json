@@ -19,7 +19,11 @@
           {
             "env": "E2E_NX_VERSION"
           }
-        ]
+        ],
+        "options": {
+          "cwd": "{workspaceRoot}",
+          "config": "apps/nx-e2e/jest.config.js"
+        }
       }
     }
   }

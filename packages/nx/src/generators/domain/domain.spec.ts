@@ -1785,6 +1785,25 @@ describe('domain generator', () => {
       expect(dependencies).toHaveProperty('@tactical-ddd/react');
     });
 
+    it('declares jest-environment-jsdom at the workspace jest range', async () => {
+      const packageJson = readJson(tree, 'package.json');
+      tree.write(
+        'package.json',
+        JSON.stringify({
+          ...packageJson,
+          devDependencies: { ...packageJson.devDependencies, jest: '^30.0.2' },
+        }),
+      );
+
+      await domainGenerator(tree, { ...reactOptions, unitTestRunner: 'jest' });
+
+      expect(
+        readJson(tree, 'package.json').devDependencies[
+          'jest-environment-jsdom'
+        ],
+      ).toBe('^30.0.2');
+    });
+
     it('declares the babel preset the container transform names in the workspace', async () => {
       // The stubbed framework generator writes no jest config; have it write
       // the babel-jest one `@nx/react` produces. The transform entry the

@@ -68,7 +68,6 @@
           "outputPath": "dist/packages/nx",
           "main": "packages/nx/src/index.ts",
           "tsConfig": "packages/nx/tsconfig.lib.json",
-          "skipTypeCheck": true,
           "stripLeadingPaths": true,
           "assets": [
             {

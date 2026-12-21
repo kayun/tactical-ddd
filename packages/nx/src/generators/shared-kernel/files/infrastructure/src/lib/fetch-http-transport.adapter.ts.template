@@ -77,7 +77,10 @@ export class FetchHttpTransport implements HttpTransport {
     if (hasBody) {
       headers.set('content-type', 'application/json');
     }
-    for (const [name, value] of Object.entries(request.headers ?? {})) {
+    // Typed, so every TypeScript reads the values as strings.
+    const requestHeaders: Readonly<Record<string, string>> =
+      request.headers ?? {};
+    for (const [name, value] of Object.entries(requestHeaders)) {
       headers.set(name, value);
     }
 

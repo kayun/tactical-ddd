@@ -41,6 +41,7 @@ import {
   reactNativeRuntimeDependencies,
   reactRuntimeDependencies,
 } from '../../utils/react-runtime';
+import { jestEnvironmentDependencies } from '../../utils/jest-environment';
 import {
   CORE_PACKAGE,
   coreRuntimeDependencies,
@@ -581,6 +582,16 @@ export async function domainGenerator(
 
     if (Object.keys(runtime).length > 0) {
       tasks.push(addDependenciesToPackageJson(tree, runtime, {}));
+    }
+
+    // The React library's jest config runs in jsdom, and `skipPackageJson`
+    // keeps `@nx/jest` from declaring the environment.
+    if (options.preset === 'react' && options.unitTestRunner === 'jest') {
+      const environment = jestEnvironmentDependencies(tree, 'jsdom');
+
+      if (Object.keys(environment).length > 0) {
+        tasks.push(addDependenciesToPackageJson(tree, {}, environment));
+      }
     }
 
     const lintPlugins = reactLintDependencies(tree, options);
