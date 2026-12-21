@@ -1,6 +1,6 @@
 # ADR-0008 — The composition-root generator writes a transform entry for the container and the kernel into the application's jest config for the root's spec
 
-- **Status:** proposed
+- **Status:** proposed; amended 2026-12-21 (a second caller: `shared-kernel` for the `shared/infrastructure` library it creates, whose `FetchHttpTransport` value-imports the kernel's `HttpError` and `interceptTransport`, see TD-0027)
 - **Date:** 2026-12-18
 - **Scope:** what `applyContainerJestTransform` (`packages/nx/src/utils/jest-container-transform.ts`) writes when the `composition-root` generator calls it with `{ kernel: true }`: the `transformIgnorePatterns` entry and the `babel-jest` transform entry it puts into `apps/<app>/jest.config.*`, when it writes them, and what it reports instead. When the root spec is written at all, which facades it resolves and what the application's manifest declares for it are not decided here. The workspace preset's entry and the per-library entry stay as [TD-0017](../../packages/nx/adr/TD-0017-inversify-is-the-container.md) states them. A repository record: it describes how the generator is built and is not shipped to scaffolded workspaces
 
@@ -30,6 +30,13 @@ ESM only, like the container. No library imports the kernel as a value, so
 the preset's list names the container only, and a jest run of the root spec
 fails on the kernel's first `import`.
 
+_(Amended 2026-12-21.)_ Since
+[TD-0027](../../packages/nx/adr/TD-0027-the-http-boundary-interceptors-by-multi-binding-and-one-http-error.md)
+one library does: the `FetchHttpTransport` that `shared-kernel` writes into a
+new `shared/infrastructure` rejects with the kernel's `HttpError` and runs
+`interceptTransport`, both values, and its generated spec runs under the
+library's runner.
+
 The plan of M8/t4 (`tmp/td-milestone/M8/t4/01-plan.md`, Step 4) added
 `ContainerJestTransformOptions.kernel` to the helper and the call
 `applyContainerJestTransform(tree, app.root, { kernel: root.kernel })` to
@@ -57,7 +64,10 @@ manages no version of it, as for a library.
 
 **The generator writes the entry only where the kernel is needed.**
 `writeRootSpec` passes `kernel: true` only when it writes the spec for a jest
-application and the root's bus is live. Without the bus the call carries no
+application and the root's bus is live. `shared-kernel` passes it only for
+the `shared/infrastructure` library it creates in the same run, when that
+library's runner is jest (amended 2026-12-21); an existing library is not
+touched, as TD-0026 says for its files. Without the bus the call carries no
 option and follows the library rules of TD-0017: on the workspace preset,
 nothing is written. A vitest application gets no entry, because vitest loads
 ESM as it is.
@@ -70,9 +80,9 @@ workspace preset has a list of its own without the container. Or the config
 has no object the generator recognises. A config that already names
 `@tactical-ddd/core` is left alone, so a second run writes nothing.
 
-**The workspace preset keeps naming the container only.** No library imports
-the kernel as a value, so `init`, `domain` and `shared-kernel` write the
-same bytes as before. The default call of `applyContainerJestTransform`, with
+**The workspace preset keeps naming the container only.** The one library
+that imports the kernel as a value gets its own entry, so `init`, `domain`
+and the preset step of `shared-kernel` write the same bytes as before. The default call of `applyContainerJestTransform`, with
 no option, writes exactly what it wrote before this record.
 
 ## Rejected alternatives
@@ -109,9 +119,13 @@ no option, writes exactly what it wrote before this record.
 - `ensureContainerJestPreset` and the default call of
   `applyContainerJestTransform` never write `@tactical-ddd/core`. Only a call
   with `{ kernel: true }` does.
-- `{ kernel: true }` is passed from one place: `writeRootSpec` in
+- `{ kernel: true }` is passed from two places: `writeRootSpec` in
   `packages/nx/src/generators/composition-root/composition-root.ts`, when the
-  application's runner is jest and the root's bus is live. The returned
+  application's runner is jest and the root's bus is live; and the step of
+  `packages/nx/src/generators/shared-kernel/shared-kernel.ts` that creates
+  `shared/infrastructure`, when its runner is jest (amended 2026-12-21).
+  `shared-kernel.spec.ts` asserts the library's `jest.config.*` names
+  `@tactical-ddd/core` and that an existing library's config is unchanged. The returned
   install callback goes into the generator's `tasks`.
 - `packages/nx/src/utils/jest-container-transform.spec.ts` keeps a
   `describe` for the kernel case that covers these behaviours: the superset
@@ -137,9 +151,9 @@ no option, writes exactly what it wrote before this record.
   `CONTAINER_TRANSFORM_IGNORE_PATTERN`, `IGNORE_COMMENT` or the string
   `ensureContainerJestPreset` writes into `jest.preset.*`.
 - `applyContainerJestTransform(` with `kernel: true` in
-  `packages/nx/src/generators/domain/**`,
-  `packages/nx/src/generators/shared-kernel/**` or
-  `packages/nx/src/generators/init/**`.
+  `packages/nx/src/generators/domain/**` or
+  `packages/nx/src/generators/init/**`, or in `shared-kernel/**` for any
+  library other than the `shared/infrastructure` it creates.
 - A literal `inversify|@inversifyjs|@tactical-ddd/core` (or
   `@tactical-ddd[\\/]core`) in a generator outside `jest-container-transform.ts`.
 - A `tree.write` of a `jest.config.*` that replaces an existing

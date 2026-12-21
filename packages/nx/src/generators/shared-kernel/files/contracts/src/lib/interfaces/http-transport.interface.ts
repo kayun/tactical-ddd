@@ -1,4 +1,9 @@
-import type { HttpTransport as KernelHttpTransport } from '@tactical-ddd/core';
+import type {
+  HttpError,
+  HttpInterceptor as KernelHttpInterceptor,
+  HttpNext,
+  HttpTransport as KernelHttpTransport,
+} from '@tactical-ddd/core';
 import type { ServiceIdentifier } from 'inversify';
 
 /**
@@ -21,4 +26,25 @@ export type HttpTransport = KernelHttpTransport;
  */
 export const HttpTransport = {
   $: Symbol.for('HttpTransport') as ServiceIdentifier<HttpTransport>,
+};
+
+/**
+ * The continuation an interceptor calls, and the one error the transport
+ * rejects with (TD-0027). Types only (TD-0001): code that needs
+ * `instanceof HttpError` imports the value from `@tactical-ddd/core`.
+ */
+export type { HttpError, HttpNext };
+
+/**
+ * One policy applied to every request of the transport (TD-0027), bound on
+ * the token below by a domain's core module or by the composition root.
+ */
+export type HttpInterceptor = KernelHttpInterceptor;
+
+/**
+ * DI token of the interceptors (TD-0001, TD-0027): multi-bound, every
+ * binding runs, in binding order.
+ */
+export const HttpInterceptor = {
+  $: Symbol.for('HttpInterceptor') as ServiceIdentifier<HttpInterceptor>,
 };
