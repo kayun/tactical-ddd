@@ -1,6 +1,6 @@
 # ADR-0001 — The documentation site is an Astro Starlight application in packages/docs deployed to GitHub Pages
 
-- **Status:** proposed
+- **Status:** proposed; amended 2026-12-21 by [ADR-0010](./0010-landing-and-docs-ship-as-one-image-built-outside-github.md) (deployment: one nginx image built outside GitHub; the GitHub Pages workflow is removed)
 - **Date:** 2026-11-05
 - **Scope:** `packages/docs/**`, `.github/workflows/docs.yml`, `nx.json` (`release.projects`), root `package.json` (`devDependencies`)
 
@@ -18,7 +18,9 @@ Because this repository is an Nx monorepo configured to publish npm packages ([T
 
 **Every documentation page is maintained in 1:1 bilingual parity between English (`root`, `/`) and Russian (`/ru/`).** `packages/docs/astro.config.mjs` configures Starlight with `defaultLocale: 'root'` (`lang: 'en'`) and `ru` (`lang: 'ru'`). Every MDX file under `packages/docs/src/content/docs/` outside `ru/` has a counterpart at the identical relative path under `packages/docs/src/content/docs/ru/`, and the ADR reference pages in both locales cite every `TD-NNNN` record in `packages/nx/adr/`. A Vitest suite (`packages/docs/src/docs.spec.ts`) enforces package privacy, release exclusion, runtime dependency isolation, locale parity, and ADR coverage on `nx test @tactical-ddd/docs`.
 
-**GitHub Pages deployment runs in `.github/workflows/docs.yml` with least-privilege job permissions.** On pushes to `main` (and `workflow_dispatch`), the `build` job runs with `contents: read` only, builds `@tactical-ddd/docs` into `dist/packages/docs` with `GITHUB_PAGES_SITE` and `GITHUB_PAGES_BASE` derived from the repository metadata, and uploads the static artifact; the separate `deploy` job grants `pages: write` and `id-token: write` only to `actions/deploy-pages`.
+**Superseded by ADR-0010 (2026-12-21):** the docs ship in the site image on their own host. The paragraph below records the original decision.
+
+~~**GitHub Pages deployment runs in `.github/workflows/docs.yml` with least-privilege job permissions.** On pushes to `main` (and `workflow_dispatch`), the `build` job runs with `contents: read` only, builds `@tactical-ddd/docs` into `dist/packages/docs` with `GITHUB_PAGES_SITE` and `GITHUB_PAGES_BASE` derived from the repository metadata, and uploads the static artifact; the separate `deploy` job grants `pages: write` and `id-token: write` only to `actions/deploy-pages`.~~
 
 ## Rejected alternatives
 
@@ -33,7 +35,7 @@ Because this repository is an Nx monorepo configured to publish npm packages ([T
 - `packages/core`, `packages/react`, `packages/vue`, and `packages/nx` must never list `astro`, `@astrojs/starlight`, or `sharp` in `dependencies` or `peerDependencies`.
 - Adding, renaming, or removing a page under `packages/docs/src/content/docs/<path>.mdx` requires the matching change under `packages/docs/src/content/docs/ru/<path>.mdx` in the same diff.
 - Adding a new `TD-NNNN` record under `packages/nx/adr/` requires citing it in both `packages/docs/src/content/docs/adr/index.mdx` and `packages/docs/src/content/docs/ru/adr/index.mdx`.
-- `.github/workflows/docs.yml` must keep `permissions: { contents: read }` at workflow/build scope and restrict `pages: write` and `id-token: write` to the `deploy` job.
+- Deployment follows [ADR-0010](./0010-landing-and-docs-ship-as-one-image-built-outside-github.md).
 
 ## Signals you are violating it
 
@@ -42,7 +44,7 @@ Because this repository is an Nx monorepo configured to publish npm packages ([T
 - Version mismatch between `packages/docs/package.json` and root `package.json` for `astro` or `@astrojs/starlight`.
 - An `.md` or `.mdx` file under `packages/docs/src/content/docs/` (excluding `ru/`) has no counterpart at `packages/docs/src/content/docs/ru/<same-path>`, or vice versa.
 - A `TD-NNNN` file exists in `packages/nx/adr/` whose ID does not appear in both `packages/docs/src/content/docs/adr/index.mdx` and `packages/docs/src/content/docs/ru/adr/index.mdx`.
-- `.github/workflows/docs.yml` grants `pages: write`, `id-token: write`, or `contents: write` at top-level or on the `build` job.
+- `.github/workflows/docs.yml` reappears (ADR-0010).
 
 ## Related
 

@@ -1,0 +1,19 @@
+# Context of deploy/site/Dockerfile (BuildKit reads <Dockerfile>.dockerignore):
+# sources and manifests only, never local builds, caches or secrets.
+**/node_modules
+**/.astro
+**/.nx
+**/dist
+**/out-tsc
+**/test-output
+**/coverage
+.git
+.idea
+.vscode
+.claude
+graphify-out
+tmp
+**/.env
+**/.env.*
+**/*.pem
+**/*.key

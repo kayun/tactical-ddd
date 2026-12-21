@@ -1,0 +1,46 @@
+# Starts the pipeline that builds and releases the landing page and the docs
+# (ADR-0010). The image is built and deployed outside GitHub, from a private
+# deploy repository; this workflow only tells it which commit to build. It
+# needs no token of this repository and checks nothing out.
+#
+# Secrets:
+#   SITE_TRIGGER_URL   — the pipeline trigger endpoint of the deploy repository
+#                        (…/api/v4/projects/<id>/trigger/pipeline)
+#   SITE_TRIGGER_TOKEN — its pipeline trigger token (starts pipelines only)
+name: Site
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'packages/docs/**'
+      - 'packages/landing/**'
+      - 'packages/site-theme/**'
+      - 'packages/nx/adr/**'
+      - 'deploy/site/**'
+      - 'package-lock.json'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: site
+  cancel-in-progress: true
+
+jobs:
+  trigger:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Start the build of ${{ github.sha }}
+        env:
+          URL: ${{ secrets.SITE_TRIGGER_URL }}
+          TOKEN: ${{ secrets.SITE_TRIGGER_TOKEN }}
+          SHA: ${{ github.sha }}
+        run: |
+          curl --fail-with-body --silent --show-error --max-time 30 \
+            --request POST "$URL" \
+            --form "token=$TOKEN" \
+            --form "ref=main" \
+            --form "variables[SOURCE_SHA]=$SHA" \
+            --output /dev/null
