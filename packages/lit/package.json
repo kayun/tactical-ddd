@@ -62,15 +62,6 @@
           "command": "node tools/scripts/sync-publish-package-json.mjs packages/lit dist/packages/lit"
         }
       },
-      "compile": {
-        "executor": "@nx/vite:build",
-        "outputs": [
-          "{workspaceRoot}/dist/packages/lit"
-        ],
-        "options": {
-          "outputPath": "dist/packages/lit"
-        }
-      },
       "nx-release-publish": {
         "options": {
           "packageRoot": "dist/packages/lit"

@@ -31,7 +31,7 @@
     {
       "plugin": "@nx/vite/plugin",
       "options": {
-        "buildTargetName": "build",
+        "buildTargetName": "compile",
         "serveTargetName": "serve",
         "devTargetName": "dev",
         "previewTargetName": "preview",
@@ -51,6 +51,14 @@
       "plugin": "@nx/jest/plugin",
       "options": {
         "targetName": "test"
+      },
+      "exclude": ["apps/nx-e2e/**"]
+    },
+    {
+      "plugin": "@nx/jest/plugin",
+      "include": ["apps/nx-e2e/**"],
+      "options": {
+        "targetName": "e2e"
       }
     },
     {

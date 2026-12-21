@@ -70,9 +70,12 @@ minor (24.1), which no comparison of majors would have caught.
 
 **This repository is built with one Nx major, chosen independently of the
 range.** It is Nx 23 today (`nx` and the `@nx/*` devDependencies in the root
-`package.json`). Moving it is a toolchain change of its own: under Nx 24
-`@nx/vite` ships no executors, and the `compile` targets of
-`packages/react`, `packages/vue` and `packages/lit` use `@nx/vite:build`.
+`package.json`). Moving it is a toolchain change of its own. The repository
+uses no executor that Nx 24 removes: the `compile` targets of
+`packages/react`, `packages/vue` and `packages/lit` are inferred by
+`@nx/vite/plugin` (`buildTargetName: "compile"`), and the `e2e` target of
+`apps/nx-e2e` by a second `@nx/jest/plugin` entry scoped to it
+(`targetName: "e2e"`), which the general entry excludes.
 
 **The e2e suite runs on npm 11.** The npm 10 bundled with Node 22 crashes
 while resolving the Vitest that Nx installs into a scaffolded workspace

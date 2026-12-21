@@ -61,15 +61,6 @@
           "command": "node tools/scripts/sync-publish-package-json.mjs packages/vue dist/packages/vue"
         }
       },
-      "compile": {
-        "executor": "@nx/vite:build",
-        "outputs": [
-          "{workspaceRoot}/dist/packages/vue"
-        ],
-        "options": {
-          "outputPath": "dist/packages/vue"
-        }
-      },
       "nx-release-publish": {
         "options": {
           "packageRoot": "dist/packages/vue"

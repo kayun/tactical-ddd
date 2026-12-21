@@ -62,15 +62,6 @@
           "command": "node tools/scripts/sync-publish-package-json.mjs packages/react dist/packages/react"
         }
       },
-      "compile": {
-        "executor": "@nx/vite:build",
-        "outputs": [
-          "{workspaceRoot}/dist/packages/react"
-        ],
-        "options": {
-          "outputPath": "dist/packages/react"
-        }
-      },
       "nx-release-publish": {
         "options": {
           "packageRoot": "dist/packages/react"

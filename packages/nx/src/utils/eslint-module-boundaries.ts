@@ -51,6 +51,8 @@ export interface DepConstraint {
   sourceTag: string;
   onlyDependOnLibsWithTags?: string[];
   notDependOnLibsWithTags?: string[];
+  /** The rule's other keys, kept as a workspace wrote them (see above). */
+  [key: string]: unknown;
 }
 
 /** A single `no-restricted-imports` pattern group with its violation message. */

@@ -2,8 +2,10 @@
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
     "outDir": "../../dist/out-tsc/apps/docs",
-    "types": ["node"]
+    "types": ["node"],
+    "module": "preserve",
+    "moduleResolution": "bundler"
   },
-  "include": ["src/**/*.spec.ts"],
+  "include": ["src/**/*.spec.ts", "src/landing-url.ts"],
   "exclude": ["dist", "node_modules", ".astro"]
 }

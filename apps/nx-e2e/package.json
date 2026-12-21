@@ -10,10 +10,6 @@
     ],
     "targets": {
       "e2e": {
-        "executor": "@nx/jest:jest",
-        "outputs": [
-          "{projectRoot}/test-output/jest/coverage"
-        ],
         "dependsOn": [
           "^build"
         ],
@@ -23,11 +19,7 @@
           {
             "env": "E2E_NX_VERSION"
           }
-        ],
-        "options": {
-          "jestConfig": "apps/nx-e2e/jest.config.js",
-          "runInBand": true
-        }
+        ]
       }
     }
   }

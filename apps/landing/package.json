@@ -57,6 +57,25 @@
           "command": "astro preview",
           "cwd": "apps/landing"
         }
+      },
+      "sync": {
+        "executor": "nx:run-commands",
+        "cache": true,
+        "inputs": [
+          "default"
+        ],
+        "outputs": [
+          "{projectRoot}/.astro"
+        ],
+        "options": {
+          "command": "astro sync",
+          "cwd": "apps/landing"
+        }
+      },
+      "typecheck": {
+        "dependsOn": [
+          "sync"
+        ]
       }
     }
   }

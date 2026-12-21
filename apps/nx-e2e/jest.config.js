@@ -17,6 +17,9 @@ module.exports = {
   },
   moduleFileExtensions: ['ts', 'js', 'html'],
   coverageDirectory: 'test-output/jest/coverage',
+  // One worker runs the suites in band: they share one local registry and the
+  // e2e workspaces under the OS temp dir.
+  maxWorkers: 1,
   globalSetup: '../../tools/scripts/start-local-registry.ts',
   globalTeardown: '../../tools/scripts/stop-local-registry.ts',
 };

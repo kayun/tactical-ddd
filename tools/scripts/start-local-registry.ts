@@ -6,6 +6,7 @@
 // eslint-disable-next-line @typescript-eslint/triple-slash-reference
 /// <reference path="registry.d.ts" />
 
+import { workspaceRoot } from '@nx/devkit';
 import { startLocalRegistry } from '@nx/js/plugins/jest/local-registry';
 import { releasePublish, releaseVersion } from 'nx/release';
 import { execSync } from 'child_process';
@@ -29,7 +30,7 @@ const REGISTRY_PORT = readRegistryPort();
 
 function readRegistryPort(): number {
   const rootPackageJson = JSON.parse(
-    readFileSync(join(process.cwd(), 'package.json'), 'utf-8'),
+    readFileSync(join(workspaceRoot, 'package.json'), 'utf-8'),
   ) as { nx?: { targets?: Record<string, { options?: { port?: number } }> } };
   return rootPackageJson.nx?.targets?.['local-registry']?.options?.port ?? 4873;
 }
@@ -77,7 +78,7 @@ function freeRegistryPort(): void {
  * artifacts under dist should carry the e2e version.
  */
 function snapshotPackageManifests(): Map<string, string> {
-  const packagesDir = join(process.cwd(), 'packages');
+  const packagesDir = join(workspaceRoot, 'packages');
   const snapshots = new Map<string, string>();
   for (const name of readdirSync(packagesDir)) {
     const manifestPath = join(packagesDir, name, 'package.json');
@@ -106,7 +107,7 @@ function restorePackageManifests(snapshots: Map<string, string>): void {
  */
 const E2E_VERSION = '0.0.0-e2e';
 
-const NPMRC_PATH = join(process.cwd(), '.npmrc');
+const NPMRC_PATH = join(workspaceRoot, '.npmrc');
 
 /**
  * Pins the `@tactical-ddd` scope to the local registry for the duration of the
@@ -168,7 +169,7 @@ export default async () => {
   // local registry target to run
   const localRegistryTarget = '@tactical-ddd/source:local-registry';
   // storage folder for the local registry
-  const registryDir = './tmp/local-registry';
+  const registryDir = join(workspaceRoot, 'tmp/local-registry');
 
   global.stopLocalRegistry = await (async () => {
     const destroy = await startLocalRegistry({
