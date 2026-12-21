@@ -141,7 +141,7 @@ export async function sharedKernelGenerator(
     const httpTransportInterface = `${contractsRoot}/${HTTP_TRANSPORT_INTERFACE}`;
     if (!tree.exists(httpTransportInterface)) {
       info(
-        `Add ${httpTransportInterface} by hand (HttpTransport alias over the kernel port, HttpRequest/HttpMethod/HttpQuery re-export, HttpTransport.$ token) and export it from the barrel; an existing http-client.interface.ts or store.interface.ts may stay (TD-0016).`,
+        `Add ${httpTransportInterface} by hand (HttpTransport and HttpInterceptor aliases over the kernel ports, HttpRequest/HttpMethod/HttpQuery/HttpNext and HttpError type re-exports, HttpTransport.$ and HttpInterceptor.$ tokens) and export it from the barrel; an existing http-client.interface.ts or store.interface.ts may stay (TD-0016, TD-0027).`,
       );
     }
   }
@@ -213,8 +213,10 @@ export async function sharedKernelGenerator(
     tree.delete(`${infrastructureRoot}/src/lib/shared-infrastructure.spec.ts`);
     // The transport adapter, its config port, its spec and the barrel that
     // exports the first two (TD-0005, TD-0016, TD-0025). The adapter
-    // implements the port the contracts library declares, so it names that
-    // package and not the kernel the port aliases.
+    // implements the port the contracts library declares, so it takes the
+    // port's types and the `HttpInterceptor.$` token from that package; from
+    // the kernel it takes the values `HttpError` and `interceptTransport`
+    // (TD-0026, TD-0027).
     generateFiles(
       tree,
       resolve(__dirname, 'files/infrastructure'),
@@ -236,31 +238,37 @@ export async function sharedKernelGenerator(
     }
 
     // Exactly what the generated files import (TD-0024): the adapter names
-    // `HttpTransport` and `HttpRequest` of the contracts library — type-only
-    // imports, which `@nx/dependency-checks` counts all the same — and the
-    // container's decorators; the config port types its token with
+    // the port's types and the `HttpInterceptor.$` token of the contracts
+    // library, the container's decorators, and `HttpError` and
+    // `interceptTransport` of the kernel — values, so the kernel is declared
+    // (TD-0026, TD-0027); the config port types its token with
     // `ServiceIdentifier`. The sibling library goes in through the workspace
-    // protocol (TD-0017). The kernel is not declared: no generated file
-    // imports it.
+    // protocol (TD-0017).
     declareDependencies(tree, infrastructureRoot, {
       [contractsPackage]: workspacePackageRange(tree),
       [INVERSIFY_PACKAGE]: inversifyVersion(tree),
+      [CORE_PACKAGE]: coreVersion(tree),
     });
     // A contracts library of an earlier release is not rewritten, so it may
     // lack the port the adapter was just written against.
     const httpTransportInterface = `${contractsRoot}/${HTTP_TRANSPORT_INTERFACE}`;
     if (!tree.exists(httpTransportInterface)) {
       warning(
-        `${infrastructureRoot}/${FETCH_HTTP_TRANSPORT_ADAPTER} imports HttpTransport from ${contractsPackage}, which does not declare it: the library will not compile until ${httpTransportInterface} is added and exported from the barrel (TD-0016).`,
+        `${infrastructureRoot}/${FETCH_HTTP_TRANSPORT_ADAPTER} imports HttpTransport from ${contractsPackage}, which does not declare it: the library will not compile until ${httpTransportInterface} is added with the HttpTransport.$ and HttpInterceptor.$ tokens and exported from the barrel (TD-0016, TD-0027).`,
       );
     }
     // The same sequence a domain's `core` gets: `@injectable()`/`@inject()`
     // compile, the container's `exports`-only manifest resolves, and jest
-    // compiles the container for the adapter's spec (TD-0017).
+    // compiles the container for the adapter's spec (TD-0017). The adapter
+    // also loads the kernel as a value, so a jest library's own config lets
+    // `@tactical-ddd/core` through as well (ADR-0008, amended 2026-12-21;
+    // TD-0027) — only this library, created in this run; the workspace
+    // preset keeps naming the container only.
     applyDecoratorCompilerOptions(tree, infrastructureRoot);
     const installTransform = applyContainerJestTransform(
       tree,
       infrastructureRoot,
+      { kernel: options.unitTestRunner === 'jest' },
     );
     if (installTransform) {
       tasks.push(installTransform);
@@ -273,7 +281,7 @@ export async function sharedKernelGenerator(
     const adapter = `${infrastructureRoot}/${FETCH_HTTP_TRANSPORT_ADAPTER}`;
     if (!tree.exists(adapter)) {
       info(
-        `Optional: add ${adapter} by hand (FetchHttpTransport, the HttpTransport of ${contractsPackage} over the global fetch) with ${infrastructureRoot}/${FETCH_HTTP_TRANSPORT_CONFIG_PORT} beside it, export both from the barrel and declare ${contractsPackage} and ${INVERSIFY_PACKAGE} in its package.json (TD-0005, TD-0016, TD-0025).`,
+        `Optional: add ${adapter} by hand (FetchHttpTransport, the HttpTransport of ${contractsPackage} over the global fetch) with ${infrastructureRoot}/${FETCH_HTTP_TRANSPORT_CONFIG_PORT} beside it, export both from the barrel and declare ${contractsPackage}, ${INVERSIFY_PACKAGE} and ${CORE_PACKAGE} in its package.json (TD-0005, TD-0016, TD-0025, TD-0027).`,
       );
     }
   }

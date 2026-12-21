@@ -1,10 +1,13 @@
-import type { HttpMethod, HttpRequest } from '<%= contractsPackage %>';
+import type { HttpNext, HttpRequest } from '<%= contractsPackage %>';
+import { HttpInterceptor } from '<%= contractsPackage %>';
+import { HttpError, HttpMethod } from '@tactical-ddd/core';
+import { Container } from 'inversify';
 
+import { FetchHttpTransport } from './fetch-http-transport.adapter<% if (esm) { %>.js<% } %>';
 import {
-  FetchHttpTransport,
-  FetchHttpTransportError,
-} from './fetch-http-transport.adapter<% if (esm) { %>.js<% } %>';
-import type { FetchHttpTransportConfig } from './fetch-http-transport-config.port<% if (esm) { %>.js<% } %>';
+  FetchHttpTransportConfigPort,
+  type FetchHttpTransportConfig,
+} from './fetch-http-transport-config.port<% if (esm) { %>.js<% } %>';
 
 /** What the double of `fetch` was called with. */
 type FetchCall = Readonly<{
@@ -12,11 +15,8 @@ type FetchCall = Readonly<{
   init: Parameters<typeof fetch>[1];
 }>;
 
-// The verbs as the wire has them. `HttpMethod` is a run-time enum of the
-// kernel, which the contracts library re-exports as a type; the adapter needs
-// its type only, and so does this spec.
-const GET = 'GET' as HttpMethod;
-const POST = 'POST' as HttpMethod;
+const GET = HttpMethod.Get;
+const POST = HttpMethod.Post;
 
 describe('FetchHttpTransport', () => {
   const realFetch = globalThis.fetch;
@@ -25,8 +25,28 @@ describe('FetchHttpTransport', () => {
 
   const transport = (
     config: FetchHttpTransportConfig = { baseUrl: 'https://api.example.test' },
+    interceptors: readonly HttpInterceptor[] = [],
   ): FetchHttpTransport =>
-    new FetchHttpTransport({ getFetchHttpTransportConfig: () => config });
+    new FetchHttpTransport(
+      { getFetchHttpTransportConfig: () => config },
+      interceptors,
+    );
+
+  /** The transport as the composition root gets it: from the container. */
+  const resolved = (...interceptors: HttpInterceptor[]): FetchHttpTransport => {
+    const container = new Container();
+    container.bind(FetchHttpTransportConfigPort.$).toConstantValue({
+      getFetchHttpTransportConfig: () => ({
+        baseUrl: 'https://api.example.test',
+      }),
+    });
+    for (const interceptor of interceptors) {
+      container.bind(HttpInterceptor.$).toConstantValue(interceptor);
+    }
+    container.bind(FetchHttpTransport).toSelf();
+
+    return container.get(FetchHttpTransport);
+  };
 
   const request = (overrides: Partial<HttpRequest> = {}): HttpRequest => ({
     method: GET,
@@ -172,32 +192,38 @@ describe('FetchHttpTransport', () => {
   });
 
   describe('failure', () => {
-    it('rejects on a status outside 2xx with the status and the parsed body', async () => {
+    it('rejects on a status outside 2xx with the kernel HttpError', async () => {
       respond = () => json({ code: 'name-taken' }, 422);
 
       const failure: unknown = await transport()
         .send(request({ method: POST, body: { name: 'Ada' } }))
         .catch((error: unknown) => error);
 
-      expect(failure).toBeInstanceOf(FetchHttpTransportError);
+      expect(failure).toBeInstanceOf(HttpError);
       expect(failure).toMatchObject({
-        name: 'FetchHttpTransportError',
+        name: 'HttpError',
         status: 422,
         body: { code: 'name-taken' },
+        method: 'POST',
+        url: 'https://api.example.test/accounts',
       });
+      expect(failure).not.toHaveProperty('cause');
+      expect(failure).not.toHaveProperty('headers');
     });
 
-    it('keeps the query out of the message', async () => {
+    it('keeps the query out of the url and the message', async () => {
       respond = () => new Response('gone', { status: 404 });
 
       const failure: unknown = await transport()
         .send(request({ query: { token: 'secret' } }))
         .catch((error: unknown) => error);
 
+      expect(failure).toBeInstanceOf(HttpError);
       expect(failure).toMatchObject({
-        message: 'GET https://api.example.test/accounts failed with 404',
         status: 404,
         body: 'gone',
+        url: 'https://api.example.test/accounts',
+        message: expect.not.stringContaining('secret'),
       });
     });
 
@@ -212,13 +238,14 @@ describe('FetchHttpTransport', () => {
         .send(request())
         .catch((error: unknown) => error);
 
+      expect(failure).toBeInstanceOf(HttpError);
       expect(failure).toMatchObject({
         status: 502,
         body: '<html>Bad Gateway</html>',
       });
     });
 
-    it('rejects with the status and the text when a 2xx response is not the JSON it claims to be', async () => {
+    it('rejects with an HttpError caused by the parse error when a 2xx response is not the JSON it claims to be', async () => {
       respond = () =>
         new Response('<html>Sign in</html>', {
           status: 200,
@@ -229,32 +256,130 @@ describe('FetchHttpTransport', () => {
         .send(request({ query: { token: 'secret' } }))
         .catch((error: unknown) => error);
 
-      expect(failure).toBeInstanceOf(FetchHttpTransportError);
+      expect(failure).toBeInstanceOf(HttpError);
       expect(failure).toMatchObject({
-        name: 'FetchHttpTransportError',
-        message: 'GET https://api.example.test/accounts returned invalid JSON',
         status: 200,
         body: '<html>Sign in</html>',
+        url: 'https://api.example.test/accounts',
         cause: expect.any(SyntaxError),
       });
-    });
-
-    it('carries no cause when the server answered outside 2xx', async () => {
-      respond = () => json({ code: 'name-taken' }, 422);
-
-      const failure: unknown = await transport()
-        .send(request())
-        .catch((error: unknown) => error);
-
-      expect(failure).toBeInstanceOf(FetchHttpTransportError);
-      expect(failure).not.toHaveProperty('cause');
     });
 
     it('rejects with the error fetch itself threw', async () => {
       const offline = new TypeError('fetch failed');
       globalThis.fetch = () => Promise.reject(offline);
 
-      await expect(transport().send(request())).rejects.toBe(offline);
+      const failure: unknown = await transport()
+        .send(request())
+        .catch((error: unknown) => error);
+
+      expect(failure).toBe(offline);
+      expect(failure).not.toBeInstanceOf(HttpError);
+    });
+  });
+
+  describe('interceptors', () => {
+    it('resolves from the container with no interceptor bound and sends once', async () => {
+      await resolved().send(request());
+
+      expect(calls).toHaveLength(1);
+      expect(lastCall().url).toBe('https://api.example.test/accounts');
+    });
+
+    it('runs every interceptor bound on HttpInterceptor.$, the first binding outermost', async () => {
+      const log: string[] = [];
+      const logging = (name: string): HttpInterceptor => ({
+        async intercept<TResponse>(
+          intercepted: HttpRequest,
+          next: HttpNext,
+        ): Promise<TResponse> {
+          log.push(`${name}>`);
+          const response = await next<TResponse>(intercepted);
+          log.push(`<${name}`);
+
+          return response;
+        },
+      });
+      respond = () => {
+        log.push('fetch');
+
+        return new Response(null, { status: 204 });
+      };
+
+      await resolved(logging('a'), logging('b')).send(request());
+
+      expect(log).toEqual(['a>', 'b>', 'fetch', '<b', '<a']);
+    });
+
+    it('sends the request an interceptor passed on', async () => {
+      const language: HttpInterceptor = {
+        intercept: (intercepted, next) =>
+          next({
+            ...intercepted,
+            headers: { ...intercepted.headers, 'accept-language': 'de' },
+          }),
+      };
+
+      await resolved(language).send(request({ headers: { 'x-id': '1' } }));
+
+      expect(sentHeader('accept-language')).toBe('de');
+      expect(sentHeader('x-id')).toBe('1');
+    });
+
+    it('lets an interceptor retry once on an HttpError with status 401', async () => {
+      const retry: HttpInterceptor = {
+        intercept: <TResponse>(intercepted: HttpRequest, next: HttpNext) =>
+          next<TResponse>(intercepted).catch((error: unknown) => {
+            if (error instanceof HttpError && error.status === 401) {
+              return next<TResponse>(intercepted);
+            }
+            throw error;
+          }),
+      };
+      const answers = [
+        () => new Response(null, { status: 401 }),
+        () => json({ id: '42' }),
+      ];
+      respond = () => {
+        const answer = answers.shift();
+        if (answer === undefined) {
+          throw new Error('fetch was called too often');
+        }
+
+        return answer();
+      };
+
+      await expect(resolved(retry).send(request())).resolves.toEqual({
+        id: '42',
+      });
+      expect(calls).toHaveLength(2);
+    });
+
+    it('hands meta to the interceptors and never sends it', async () => {
+      const seen: unknown[] = [];
+      const reader: HttpInterceptor = {
+        intercept: (intercepted, next) => {
+          seen.push(intercepted.meta);
+
+          return next(intercepted);
+        },
+      };
+
+      await resolved(reader).send(
+        request({
+          method: POST,
+          body: { name: 'Ada' },
+          meta: { secret: 'meta-value' },
+        }),
+      );
+
+      expect(seen).toEqual([{ secret: 'meta-value' }]);
+      expect(lastCall().url).not.toContain('meta-value');
+      expect(String(lastCall().init?.body)).not.toContain('meta-value');
+      new Headers(lastCall().init?.headers).forEach((value, name) => {
+        expect(`${name}: ${value}`).not.toContain('meta-value');
+        expect(name).not.toBe('secret');
+      });
     });
   });
 });

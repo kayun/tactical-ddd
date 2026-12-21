@@ -1,41 +1,9 @@
 import type { HttpQuery, HttpRequest, HttpTransport } from '<%= contractsPackage %>';
-import { inject, injectable } from 'inversify';
+import { HttpInterceptor } from '<%= contractsPackage %>';
+import { HttpError, interceptTransport } from '@tactical-ddd/core';
+import { inject, injectable, multiInject, optional } from 'inversify';
 
 import { FetchHttpTransportConfigPort } from './fetch-http-transport-config.port<% if (esm) { %>.js<% } %>';
-
-/**
- * What `FetchHttpTransport` rejects with when the server answers outside 2xx,
- * or inside it with a body that is not the JSON it claims to be. `status` is
- * the status of the response and `body` is what came with it: parsed the way
- * a successful response is, or the text as it arrived when it could not be
- * parsed — the parse error is then the `cause`.
- *
- * Only a resolver, in a domain's `core/src/lib/infrastructure/`, interprets a
- * status. The use case that called it sees a rejection and turns it into an
- * outcome without naming a status code (TD-0016).
- */
-export class FetchHttpTransportError extends Error {
-  constructor(
-    message: string,
-    readonly status: number,
-    readonly body: unknown,
-    cause?: unknown,
-  ) {
-    super(message);
-    this.name = 'FetchHttpTransportError';
-
-    // Defined the way the `Error` constructor defines it. Its `{ cause }`
-    // argument and the `cause` member are ES2022, which a workspace compiling
-    // against an older `lib` does not have.
-    if (cause !== undefined) {
-      Object.defineProperty(this, 'cause', {
-        value: cause,
-        writable: true,
-        configurable: true,
-      });
-    }
-  }
-}
 
 /**
  * The workspace's one `HttpTransport` (TD-0005, TD-0016, TD-0025): the port
@@ -48,18 +16,46 @@ export class FetchHttpTransportError extends Error {
  *   container.bind(HttpTransport.$).to(FetchHttpTransport).inSingletonScope();
  *   container.bind(FetchHttpTransportConfigPort.$).toConstantValue(config);
  *
- * A request's `meta` is not sent and is not read here. A failure of `fetch`
- * itself — no network, an aborted request — rejects with the error `fetch`
- * threw.
+ * Every interceptor bound on `HttpInterceptor.$` — by a domain's core module
+ * or by the composition root — runs around each request, in binding order:
+ * the first binding is the outermost (TD-0027).
+ *
+ *   container.bind(HttpInterceptor.$).to(SessionInterceptor).inSingletonScope();
+ *
+ * A request's `meta` reaches the interceptors and is never sent. A response
+ * outside 2xx, or a 2xx body that is not the JSON it claims to be, rejects
+ * with the kernel's `HttpError`; only a resolver reads its status (TD-0016).
+ * A failure of `fetch` itself — no network, an aborted request — rejects with
+ * the error `fetch` threw.
  */
 @injectable()
 export class FetchHttpTransport implements HttpTransport {
+  private readonly chain: HttpTransport;
+
   constructor(
     @inject(FetchHttpTransportConfigPort.$)
     private readonly config: FetchHttpTransportConfigPort,
-  ) {}
+    // Optional: a workspace that binds no interceptor still resolves the
+    // transport, with an empty chain.
+    @multiInject(HttpInterceptor.$)
+    @optional()
+    interceptors: readonly HttpInterceptor[] = [],
+  ) {
+    this.chain = interceptTransport(
+      {
+        send: <TResponse>(request: HttpRequest) =>
+          this.fetchOnce<TResponse>(request),
+      },
+      interceptors,
+    );
+  }
 
-  async send<TResponse>(request: HttpRequest): Promise<TResponse> {
+  send<TResponse>(request: HttpRequest): Promise<TResponse> {
+    return this.chain.send<TResponse>(request);
+  }
+
+  /** One request over `fetch`, after every interceptor; `meta` is not read. */
+  private async fetchOnce<TResponse>(request: HttpRequest): Promise<TResponse> {
     const config = this.config.getFetchHttpTransportConfig();
     const endpoint = joinUrl(config.baseUrl, request.url);
     const hasBody = request.body !== undefined;
@@ -83,12 +79,13 @@ export class FetchHttpTransport implements HttpTransport {
     const contentType = response.headers.get('content-type') ?? '';
 
     if (!response.ok) {
-      // The query is left out of the message: it may carry what a log must not.
-      throw new FetchHttpTransportError(
-        `${request.method} ${endpoint} failed with ${response.status}`,
-        response.status,
-        parseErrorBody(text, contentType),
-      );
+      // The url without the query: it may carry what a log must not.
+      throw new HttpError({
+        status: response.status,
+        body: parseErrorBody(text, contentType),
+        method: request.method,
+        url: endpoint,
+      });
     }
 
     try {
@@ -97,11 +94,14 @@ export class FetchHttpTransport implements HttpTransport {
       // A 2xx response that claims to be JSON and is not — a proxy's HTML
       // page, a truncated body. The bare syntax error would name neither the
       // request nor the status.
-      throw new FetchHttpTransportError(
-        `${request.method} ${endpoint} returned invalid JSON`,
-        response.status,
-        text,
-        error,
+      throw new HttpError(
+        {
+          status: response.status,
+          body: text,
+          method: request.method,
+          url: endpoint,
+        },
+        { cause: error },
       );
     }
   }

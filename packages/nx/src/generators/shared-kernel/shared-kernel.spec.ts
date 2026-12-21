@@ -377,6 +377,7 @@ describe('shared-kernel generator', () => {
   describe('port tokens (TD-0001, TD-0017)', () => {
     const INTERFACES = [
       ['http-transport.interface.ts', 'HttpTransport'],
+      ['http-transport.interface.ts', 'HttpInterceptor'],
       ['event-bus.interface.ts', 'EventBus'],
     ] as const;
 
@@ -556,15 +557,38 @@ describe('shared-kernel generator', () => {
     });
 
     it('aliases the kernel HttpTransport and declares its token', () => {
-      expect(source()).toContain(
-        "import type { HttpTransport as KernelHttpTransport } from '@tactical-ddd/core'",
+      const kernelImport =
+        /import type \{([^}]*)\} from '@tactical-ddd\/core'/.exec(
+          source(),
+        )?.[1] ?? '';
+
+      expect(kernelImport).toMatch(/\bHttpTransport as KernelHttpTransport\b/);
+      expect(kernelImport).toMatch(
+        /\bHttpInterceptor as KernelHttpInterceptor\b/,
       );
+      expect(kernelImport).toMatch(/\bHttpError\b/);
+      expect(kernelImport).toMatch(/\bHttpNext\b/);
       expect(source()).toContain(
         'export type HttpTransport = KernelHttpTransport;',
       );
       expect(source()).toContain(
         "$: Symbol.for('HttpTransport') as ServiceIdentifier<HttpTransport>",
       );
+    });
+
+    it('aliases the kernel HttpInterceptor and declares its multi-bound token (TD-0027)', () => {
+      expect(source()).toContain(
+        'export type HttpInterceptor = KernelHttpInterceptor;',
+      );
+      expect(source()).toContain(
+        "$: Symbol.for('HttpInterceptor') as ServiceIdentifier<HttpInterceptor>",
+      );
+    });
+
+    it('re-exports HttpNext and HttpError as types only (TD-0001, TD-0027)', () => {
+      expect(source()).toContain('export type { HttpError, HttpNext };');
+      expect(source()).not.toMatch(/export (?!type)[^\n]*\bHttpError\b/);
+      expect(source()).not.toMatch(/export (?!type)[^\n]*\bHttpNext\b/);
     });
 
     it('re-exports the kernel request types, as types', () => {
@@ -742,7 +766,7 @@ describe('shared-kernel generator', () => {
     );
   });
 
-  describe('fetch transport adapter (TD-0005, TD-0016, TD-0025)', () => {
+  describe('fetch transport adapter (TD-0005, TD-0016, TD-0025, TD-0027)', () => {
     const ROOT = 'libs/shared/infrastructure';
     const BARREL = `${ROOT}/src/index.ts`;
     const ADAPTER = `${ROOT}/src/lib/fetch-http-transport.adapter.ts`;
@@ -823,7 +847,6 @@ describe('shared-kernel generator', () => {
       expect(adapter).toMatch(
         /import type \{[^}]*\bHttpTransport\b[^}]*\} from 'shared-contracts'/,
       );
-      expect(adapter).not.toContain('@tactical-ddd/core');
       expect(adapter).toMatch(
         /@injectable\(\)\s+export class FetchHttpTransport implements HttpTransport \{/,
       );
@@ -832,16 +855,50 @@ describe('shared-kernel generator', () => {
       );
       // The signature of the kernel port, word for word.
       expect(adapter).toContain(
-        'async send<TResponse>(request: HttpRequest): Promise<TResponse> {',
+        'send<TResponse>(request: HttpRequest): Promise<TResponse> {',
       );
       expect(adapter).toMatch(/\bawait fetch\(/);
-      expect(adapter).toMatch(
-        /export class FetchHttpTransportError extends Error \{[^}]*readonly status: number,/,
-      );
-      // No interceptor API, and no token declared beside the implementation
-      // (TD-0023).
-      expect(adapter).not.toMatch(/interceptor/i);
+      // The kernel's one error; the adapter declares none of its own, and no
+      // token beside the implementation (TD-0023, TD-0027).
+      expect(adapter).not.toMatch(/FetchHttp\w*Error/);
+      expect(adapter).not.toMatch(/\bclass \w+ extends Error\b/);
       expect(adapter).not.toContain('Symbol.for(');
+    });
+
+    it('takes HttpError and interceptTransport from the kernel as values (TD-0026, TD-0027)', async () => {
+      await sharedKernelGenerator(tree, baseOptions);
+
+      const adapter = read(ADAPTER);
+
+      expect(adapter).toContain(
+        "import { HttpError, interceptTransport } from '@tactical-ddd/core';",
+      );
+      // The token and its type, from the workspace's contracts library.
+      expect(adapter).toContain(
+        "import { HttpInterceptor } from 'shared-contracts';",
+      );
+      expect(adapter).toContain(
+        "import { inject, injectable, multiInject, optional } from 'inversify';",
+      );
+    });
+
+    it('takes every HttpInterceptor.$ binding by optional multi-injection and sends through interceptTransport (TD-0027)', async () => {
+      await sharedKernelGenerator(tree, baseOptions);
+
+      const adapter = read(ADAPTER);
+
+      // Optional, so a workspace without an interceptor still resolves it.
+      expect(adapter).toMatch(
+        /@multiInject\(HttpInterceptor\.\$\)\s+@optional\(\)\s+interceptors: readonly HttpInterceptor\[\] = \[\],/,
+      );
+      expect(adapter).toMatch(
+        /this\.chain = interceptTransport\(\s*\{[^}]*this\.fetchOnce<TResponse>\(request\),?\s*\},\s*interceptors,?\s*\);/,
+      );
+      expect(adapter).toMatch(
+        /send<TResponse>\(request: HttpRequest\): Promise<TResponse> \{\s+return this\.chain\.send<TResponse>\(request\);\s+\}/,
+      );
+      // `meta` reaches the interceptors and is never read for the wire.
+      expect(adapter).not.toMatch(/request\.meta|\bmeta\s*[:,}]/);
     });
 
     it('takes the port from the prefixed contracts package', async () => {
@@ -853,20 +910,26 @@ describe('shared-kernel generator', () => {
       expect(read(SPEC)).toContain("from '@my-org/shared-contracts'");
     });
 
-    it('rejects a 2xx body that is not the JSON it claims to be with its own error, the parse error as the cause', async () => {
+    it('rejects a status outside 2xx with the kernel HttpError (TD-0027)', async () => {
       await sharedKernelGenerator(tree, baseOptions);
 
-      const adapter = read(ADAPTER);
+      expect(read(ADAPTER)).toMatch(
+        /if \(!response\.ok\) \{[^}]*throw new HttpError\(\{\s+status: response\.status,\s+body: parseErrorBody\(text, contentType\),\s+method: request\.method,\s+url: endpoint,\s+\}\);/,
+      );
+      expect(read(SPEC)).toContain(
+        "it('rejects on a status outside 2xx with the kernel HttpError'",
+      );
+    });
+
+    it('rejects a 2xx body that is not the JSON it claims to be with an HttpError, the parse error as the cause', async () => {
+      await sharedKernelGenerator(tree, baseOptions);
 
       // The success path does not let the bare `SyntaxError` out.
-      expect(adapter).toMatch(
-        /try \{\s+return parseBody\(text, contentType\) as TResponse;\s+\} catch \(error\) \{[^}]*throw new FetchHttpTransportError\(\s+`\$\{request\.method\} \$\{endpoint\} returned invalid JSON`,\s+response\.status,\s+text,\s+error,\s+\);/,
+      expect(read(ADAPTER)).toMatch(
+        /try \{\s+return parseBody\(text, contentType\) as TResponse;\s+\} catch \(error\) \{[^]*?throw new HttpError\(\s+\{\s+status: response\.status,\s+body: text,\s+method: request\.method,\s+url: endpoint,\s+\},\s+\{ cause: error \},\s+\);/,
       );
-      // `cause` is ES2022; the integrated workspace compiles against es2020.
-      expect(adapter).not.toMatch(/super\(message, /);
-      expect(adapter).toContain("Object.defineProperty(this, 'cause', {");
       expect(read(SPEC)).toContain(
-        "it('rejects with the status and the text when a 2xx response is not the JSON it claims to be'",
+        "it('rejects with an HttpError caused by the parse error when a 2xx response is not the JSON it claims to be'",
       );
     });
 
@@ -875,9 +938,7 @@ describe('shared-kernel generator', () => {
 
       const adapter = read(ADAPTER);
 
-      expect(adapter).toMatch(
-        /Only a resolver, in a domain's `core\/src\/lib\/infrastructure\/`, interprets a\s+\* status\./,
-      );
+      expect(adapter).toMatch(/only a resolver reads its status \(TD-0016\)/);
       expect(adapter).not.toMatch(/or the use case/);
     });
 
@@ -903,7 +964,7 @@ describe('shared-kernel generator', () => {
       expect(port).not.toMatch(/\bfunction\b/);
     });
 
-    it('declares exactly the contracts library and the container in the manifest (TD-0024)', async () => {
+    it('declares exactly the contracts library, the container and the kernel in the manifest (TD-0024, TD-0026)', async () => {
       tree.write('pnpm-lock.yaml', '');
 
       await sharedKernelGenerator(tree, { ...baseOptions, bundler: 'tsc' });
@@ -919,8 +980,14 @@ describe('shared-kernel generator', () => {
         Object.keys(dependencies)
           .filter((name) => !(name in declaredByNx))
           .sort(),
-      ).toEqual(['inversify', 'shared-contracts']);
+      ).toEqual(['@tactical-ddd/core', 'inversify', 'shared-contracts']);
       expect(dependencies.inversify).toBe('^8.0.0');
+      // The kernel at the range the contracts library declares.
+      expect(dependencies['@tactical-ddd/core']).toBe(
+        readJson(tree, 'libs/shared/contracts/package.json').dependencies[
+          '@tactical-ddd/core'
+        ],
+      );
       // The sibling library through the workspace protocol (TD-0017).
       expect(dependencies['shared-contracts']).toBe('workspace:*');
     });
@@ -942,7 +1009,7 @@ describe('shared-kernel generator', () => {
     });
 
     it.each(['jest', 'vitest'] as const)(
-      'imports nothing but the contracts library, the container and its own files (%s)',
+      'imports nothing but the contracts library, the container, the kernel and its own files (%s)',
       async (unitTestRunner) => {
         await sharedKernelGenerator(tree, { ...baseOptions, unitTestRunner });
 
@@ -950,9 +1017,10 @@ describe('shared-kernel generator', () => {
           (specifier) => !specifier.startsWith('.'),
         );
 
-        // Both declared packages are imported, and nothing else is: no
+        // The declared packages are imported, and nothing else is: no
         // `node:` built-in, no platform SDK, no test runner (TD-0021, TD-0025).
         expect([...new Set(packages)].sort()).toEqual([
+          '@tactical-ddd/core',
           'inversify',
           'shared-contracts',
         ]);
@@ -963,17 +1031,20 @@ describe('shared-kernel generator', () => {
       },
     );
 
-    it('loads no kernel value in the spec: the kernel is not compiled for jest', async () => {
+    it('imports HttpError from the kernel and the HttpInterceptor token from contracts in the spec', async () => {
       await sharedKernelGenerator(tree, baseOptions);
 
-      // `HttpMethod` and `HttpRequest` as the contracts library re-exports
-      // them: types only.
       expect(read(SPEC)).toContain(
-        "import type { HttpMethod, HttpRequest } from 'shared-contracts'",
+        "import { HttpError, HttpMethod } from '@tactical-ddd/core';",
       );
-      expect(read(SPEC)).not.toContain('@tactical-ddd/core');
-      expect(read(SPEC)).not.toMatch(
-        /import \{[^}]*\} from 'shared-contracts'/,
+      expect(read(SPEC)).toContain(
+        "import { HttpInterceptor } from 'shared-contracts';",
+      );
+      expect(read(SPEC)).not.toMatch(/FetchHttp\w*Error/);
+      // Resolved from a real container, with no and with several interceptors.
+      expect(read(SPEC)).toContain("import { Container } from 'inversify';");
+      expect(read(SPEC)).toContain(
+        'container.bind(HttpInterceptor.$).toConstantValue(interceptor);',
       );
       // Hand-written doubles only, so the same file runs under both runners
       // (TD-0017).
@@ -992,13 +1063,39 @@ describe('shared-kernel generator', () => {
       }
     });
 
-    it('lets jest compile the container for the adapter spec', async () => {
+    it('lets jest compile the container and the kernel for the adapter spec (ADR-0008)', async () => {
       await sharedKernelGenerator(tree, baseOptions);
 
-      expect(read(`${ROOT}/jest.config.cts`)).toContain('jest.preset.js');
+      const config = read(`${ROOT}/jest.config.cts`);
+      expect(config).toContain('jest.preset.js');
+      expect(config).toContain(
+        "transformIgnorePatterns: ['node_modules/(?!(inversify|@inversifyjs|@tactical-ddd/core)/)']",
+      );
+      // The workspace preset keeps naming the container only.
       expect(read('jest.preset.js')).toContain(
         "transformIgnorePatterns: ['node_modules/(?!(inversify|@inversifyjs)/)']",
       );
+      expect(read('jest.preset.js')).not.toContain('@tactical-ddd/core');
+      // Only the library that loads the kernel as a value gets the entry.
+      expect(read('libs/shared/contracts/jest.config.cts')).not.toContain(
+        '@tactical-ddd/core',
+      );
+    });
+
+    it('writes no kernel entry into the config of a vitest library, which loads ESM as it is', async () => {
+      await sharedKernelGenerator(tree, {
+        ...baseOptions,
+        unitTestRunner: 'vitest',
+      });
+
+      expect(
+        tree.children(ROOT).filter((file) => file.startsWith('jest.config')),
+      ).toEqual([]);
+      for (const file of tree.children(ROOT)) {
+        if (/^vite(?:st)?\.config\./.test(file)) {
+          expect(read(`${ROOT}/${file}`)).not.toContain('@tactical-ddd/core');
+        }
+      }
     });
 
     it('writes the same spec for vitest, which runs it on its globals', async () => {
@@ -1036,6 +1133,10 @@ describe('shared-kernel generator', () => {
       expect([...filesUnder(`${ROOT}/src`).keys()].sort()).toEqual(
         [ADAPTER, BARREL, CONFIG_PORT].sort(),
       );
+      // Nor a jest config to carry the kernel entry.
+      expect(
+        tree.children(ROOT).filter((file) => file.startsWith('jest.config')),
+      ).toEqual([]);
     });
 
     describe('beside a contracts library the run did not write', () => {
@@ -1074,6 +1175,7 @@ describe('shared-kernel generator', () => {
           'imports HttpTransport from shared-contracts',
         );
         expect(adapterWarnings()[0]).toContain(HTTP_TRANSPORT);
+        expect(adapterWarnings()[0]).toContain('HttpInterceptor.$');
       });
 
       it('says nothing when the same run wrote the port', async () => {
@@ -1125,6 +1227,11 @@ describe('shared-kernel generator', () => {
           delete pkg.dependencies.inversify;
           return pkg;
         });
+        // A jest config as that release wrote it, without the kernel.
+        tree.write(
+          `${ROOT}/jest.config.cts`,
+          "module.exports = { displayName: 'shared-infrastructure', preset: '../../../jest.preset.js' };\n",
+        );
         const before = filesUnder(ROOT);
         log.mockClear();
 
@@ -1137,9 +1244,9 @@ describe('shared-kernel generator', () => {
         expect(adapterLines()[0]).toContain(CONFIG_PORT);
         expect(adapterLines()[0]).toContain('by hand');
         expect(adapterLines()[0]).toContain(
-          'declare shared-contracts and inversify',
+          'declare shared-contracts, inversify and @tactical-ddd/core',
         );
-        expect(adapterLines()[0]).not.toContain('@tactical-ddd/core');
+        expect(adapterLines()[0]).toContain('TD-0027');
       });
     });
   });
@@ -1197,8 +1304,13 @@ describe('shared-kernel generator', () => {
         expect(readme).toContain('`FetchHttpTransport`');
         expect(readme).toContain('`HttpTransport`');
         expect(readme).toContain('`FetchHttpTransportConfigPort`');
-        expect(readme).toContain('`shared-contracts` and `inversify`');
-        expect(readme).not.toContain('@tactical-ddd/core');
+        expect(readme).toContain(
+          '`shared-contracts`, `inversify` and `@tactical-ddd/core`',
+        );
+        // The kernel's error and the interceptor token (TD-0027).
+        expect(readme).toContain('`HttpError`');
+        expect(readme).toContain('`HttpInterceptor.$`');
+        expect(readme).not.toMatch(/FetchHttp\w*Error/);
         // A status is a resolver's to read, never a use case's (TD-0016).
         expect(readme).toMatch(/Only a\s+resolver/);
         expect(readme).toMatch(/not the JSON it claims to be/);
@@ -1408,6 +1520,7 @@ describe('shared-kernel generator', () => {
         expect(transportLines()[0]).toContain('by hand');
         expect(transportLines()[0]).toContain('barrel');
         expect(transportLines()[0]).toContain('HttpTransport.$');
+        expect(transportLines()[0]).toContain('HttpInterceptor.$');
       });
 
       it('says nothing once the file is there', async () => {

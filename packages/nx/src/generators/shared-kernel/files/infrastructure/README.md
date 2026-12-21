@@ -6,8 +6,9 @@ the ports declared in `shared-contracts`, the same on every platform.
 - **Tags:** `scope:shared`, `type:infrastructure`
 - **May import:** `shared-contracts` and `shared-utils` — what lint allows a
   `scope:shared`, `type:infrastructure` library.
-- **Depends on:** `shared-contracts` and `inversify` — the two packages its
-  generated files import, and the only ones its `package.json` declares.
+- **Depends on:** `shared-contracts`, `inversify` and `@tactical-ddd/core` —
+  the three packages its generated files import, and the only ones its
+  `package.json` declares.
 - **Contains:** runtime implementations of cross-cutting technical concerns.
 
 ## What goes here
@@ -16,23 +17,29 @@ the ports declared in `shared-contracts`, the same on every platform.
   workspace's one implementation of `HttpTransport`, the port `shared-contracts`
   declares and every resolver speaks to, over the global `fetch` (TD-0005,
   TD-0016). It joins the base url with the request's url, serialises the query
-  and a JSON body, parses the response and rejects with
-  `FetchHttpTransportError`, which carries the status, when the server answers
-  outside 2xx or with a body that is not the JSON it claims to be. Only a
-  resolver, in a domain's `core/src/lib/infrastructure/`, interprets that
-  status; a use case sees a rejection and never names a status code.
+  and a JSON body and parses the response. It sends every request through the
+  interceptors bound on `HttpInterceptor.$`, in binding order — the first
+  binding is the outermost — and hands them the request's `meta`, which is
+  never sent (TD-0027). When the server answers outside 2xx, or with a body
+  that is not the JSON it claims to be, it rejects with the kernel's
+  `HttpError`, which carries the status, the body, the method and the url
+  without its query. Only a resolver, in a domain's
+  `core/src/lib/infrastructure/`, interprets that status; a use case sees a
+  rejection and never names a status code.
 - `FetchHttpTransportConfigPort` (`src/lib/fetch-http-transport-config.port.ts`)
   — the config port beside the adapter that reads it (TD-0005, TD-0025). The
   application implements it over its own config service.
 - Business-agnostic interceptors and other adapters that need no platform SDK.
 
-The composition root binds both tokens; nothing here binds itself:
+The composition root binds both tokens, and any interceptor on
+`HttpInterceptor.$`; nothing here binds itself:
 
 ```ts
 container.bind(HttpTransport.$).to(FetchHttpTransport).inSingletonScope();
 container.bind(FetchHttpTransportConfigPort.$).toConstantValue({
   getFetchHttpTransportConfig: () => ({ baseUrl: 'https://api.example.com' }),
 });
+container.bind(HttpInterceptor.$).to(SessionInterceptor).inSingletonScope();
 ```
 
 Application and domain code depends on the port and its token from

@@ -229,7 +229,7 @@ describe.each(WORKSPACE_TYPES)(
         );
       });
 
-      it('implements the shared contracts port without the kernel', () => {
+      it('implements the shared contracts port and rejects with the kernel HttpError', () => {
         const adapter = readFileSync(
           infrastructureSrc('lib', 'fetch-http-transport.adapter.ts'),
           'utf-8',
@@ -237,19 +237,22 @@ describe.each(WORKSPACE_TYPES)(
 
         expect(adapter).toContain('implements HttpTransport');
         expect(adapter).toContain(`'${PREFIX}/shared-contracts'`);
-        expect(adapter).not.toContain('@tactical-ddd/core');
+        // `HttpError` and `interceptTransport` are kernel values (TD-0027).
+        expect(adapter).toContain("from '@tactical-ddd/core'");
+        expect(adapter).toContain('@multiInject(HttpInterceptor.$)');
+        expect(adapter).not.toMatch(/FetchHttp\w*Error/);
         expect(adapter).not.toContain("from 'node:");
       });
     });
 
-    it('declares the shared contracts and inversify in the infrastructure manifest', () => {
+    it('declares the shared contracts, inversify and the kernel in the infrastructure manifest', () => {
       // `toContain` rather than equality: Nx may add `tslib`. The lint below
       // is the equality proof (TD-0024, TD-0026).
       const declared = ws.declaredPackages(layerDir('infrastructure'));
 
       expect(declared).toContain(`${PREFIX}/shared-contracts`);
       expect(declared).toContain('inversify');
-      expect(declared).not.toContain('@tactical-ddd/core');
+      expect(declared).toContain('@tactical-ddd/core');
     });
 
     // `@nx/dependency-checks` fails the lint on a package a library imports
@@ -263,6 +266,7 @@ describe.each(WORKSPACE_TYPES)(
       },
     );
 
+    // The library's jest config lets the kernel through (ADR-0008).
     it('runs the generated adapter spec green', () => {
       expect(ws.testOutput(`${PREFIX}/shared-infrastructure`)).toBe('');
     });

@@ -211,10 +211,11 @@ ${content.slice(closing)}`,
  * a config that already names the container is left alone.
  *
  * With `kernel` the config also lets `@tactical-ddd/core` through, for the
- * spec of an application's composition root. The workspace preset keeps naming
- * the container only, so the entry — container and kernel, a superset of the
- * preset's — is written into the application's own config whatever the preset
- * says. The cases reported without `kernel` are reported with it, and a config
+ * spec of an application's composition root or of the `FetchHttpTransport`
+ * that `shared-kernel` writes into a new `shared/infrastructure` (ADR-0008).
+ * The workspace preset keeps naming the container only, so the entry —
+ * container and kernel, a superset of the preset's — is written into that
+ * project's own config whatever the preset says. The cases reported without `kernel` are reported with it, and a config
  * that already names the kernel is left alone.
  */
 export function applyContainerJestTransform(
