@@ -195,22 +195,29 @@ This is the lowest and most abstract layer of the application. It establishes th
 
 #### Default Contracts
 
-The `contracts` library is not generated empty — it is seeded with two foundational contracts that the rest of the architecture (notably `libs/shared/infrastructure` and the composition root) is expected to implement or bind. Each is an alias of a kernel port from `@tactical-ddd/core`, paired with a DI token (`Symbol.for(...)` cast to `ServiceIdentifier`), so it can be bound and resolved through the application's inversify container without leaking the concrete implementation. Both are re-exported from the library barrel (`index.ts`):
+The `contracts` library is not generated empty — it is seeded with two foundational contracts that the rest of the architecture (notably `libs/shared/infrastructure` and the composition root) is expected to implement or bind; the HTTP one also carries the `HttpInterceptor` type and its token (TD-0027). Each is an alias of a kernel type from `@tactical-ddd/core`, paired with a DI token (`Symbol.for(...)` cast to `ServiceIdentifier`), so it can be bound and resolved through the application's inversify container without leaking the concrete implementation. All are re-exported from the library barrel (`index.ts`):
 
 ```ts
-import { EventBus, HttpTransport } from '@my-org/shared-contracts';
+import {
+  EventBus,
+  HttpInterceptor,
+  HttpTransport,
+} from '@my-org/shared-contracts';
 import type {
   EventHandler,
+  HttpError,
   HttpMethod,
+  HttpNext,
   HttpQuery,
   HttpRequest,
 } from '@my-org/shared-contracts';
 ```
 
-| Interface       | DI Token          | Purpose                                                                                                                                                                                  |
-| --------------- | ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `HttpTransport` | `HttpTransport.$` | The workspace's one transport port (TD-0016): the kernel port every `HttpResolver` speaks to, implemented once by [`FetchHttpTransport`](#3--infrastructure) in `shared/infrastructure`. |
-| `EventBus`      | `EventBus.$`      | The application's one event bus (TD-0022): the kernel port, bound once by the [composition root](#composition-root-generator).                                                           |
+| Interface         | DI Token            | Purpose                                                                                                                                                                                  |
+| ----------------- | ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `HttpTransport`   | `HttpTransport.$`   | The workspace's one transport port (TD-0016): the kernel port every `HttpResolver` speaks to, implemented once by [`FetchHttpTransport`](#3--infrastructure) in `shared/infrastructure`. |
+| `HttpInterceptor` | `HttpInterceptor.$` | One policy on every request of the transport (TD-0027): multi-bound by a domain's core module or by the composition root; binding order, the first bound is the outermost.               |
+| `EventBus`        | `EventBus.$`        | The application's one event bus (TD-0022): the kernel port, bound once by the [composition root](#composition-root-generator).                                                           |
 
 No generic store is generated: a repository over platform storage is declared in a context's `core` and its storage port in the context's `ports` library, implemented by an `infrastructure-<platform>` adapter (TD-0025 row 3; TD-0012 rejects a generic `Store<TValue>` keyed by string).
 
@@ -218,10 +225,15 @@ An existing contracts library is never rewritten: when it lacks `http-transport.
 
 ##### `HttpTransport`
 
-`src/lib/interfaces/http-transport.interface.ts` holds the `HttpTransport` alias of the kernel port, the type-only re-export of the request types a resolver hands to it and the `HttpTransport.$` token (TD-0016). Contracts hold types only (TD-0001): code that needs a value of `HttpMethod` imports the enum from `@tactical-ddd/core`.
+`src/lib/interfaces/http-transport.interface.ts` holds the `HttpTransport` alias of the kernel port, the type-only re-export of the request types a resolver hands to it and the `HttpTransport.$` token (TD-0016). It also holds the `HttpInterceptor` alias of the kernel interceptor, its multi-bound `HttpInterceptor.$` token and the type-only re-exports of `HttpError` — the one error every transport rejects with — and `HttpNext`, the continuation an interceptor calls (TD-0027). Contracts hold types only (TD-0001): code that needs a value of `HttpMethod` imports the enum, and code that tests `instanceof HttpError` imports the class, from `@tactical-ddd/core`.
 
 ```ts
-import type { HttpTransport as KernelHttpTransport } from '@tactical-ddd/core';
+import type {
+  HttpError,
+  HttpInterceptor as KernelHttpInterceptor,
+  HttpNext,
+  HttpTransport as KernelHttpTransport,
+} from '@tactical-ddd/core';
 import type { ServiceIdentifier } from 'inversify';
 
 /** What a resolver hands to the transport (TD-0016). Types only. */
@@ -233,6 +245,17 @@ export type HttpTransport = KernelHttpTransport;
 /** DI token of the port (TD-0001, TD-0017). */
 export const HttpTransport = {
   $: Symbol.for('HttpTransport') as ServiceIdentifier<HttpTransport>,
+};
+
+/** The continuation and the one error of the transport (TD-0027). Types only. */
+export type { HttpError, HttpNext };
+
+/** One policy applied to every request of the transport (TD-0027). */
+export type HttpInterceptor = KernelHttpInterceptor;
+
+/** DI token of the interceptors: multi-bound, every binding runs, in binding order. */
+export const HttpInterceptor = {
+  $: Symbol.for('HttpInterceptor') as ServiceIdentifier<HttpInterceptor>,
 };
 ```
 
@@ -275,7 +298,8 @@ A layer of general-purpose utilities designed to solve purely technical computat
 The platform-free I/O implementation layer: adapters for ports declared in `libs/shared/contracts`, written with pure-JS packages that run on every platform (TD-0020). It carries no `platform:*` tag and re-exports nothing from a platform variant.
 
 - **What's inside:**
-  - `FetchHttpTransport` (`src/lib/fetch-http-transport.adapter.ts`) — the workspace's one implementation of [`HttpTransport`](#httptransport), over the global `fetch` (TD-0016). It joins the configured base url with the request's url, serialises the query and a JSON body, parses the response, and rejects with `FetchHttpTransportError`, which carries the status, when the server answers outside 2xx or with a body that is not the JSON it claims to be. The resolver passes the rejection on unchanged; the use case that called it turns it into an outcome (TD-0016). A failure shape that `core` can name needs its own record (TD-0026).
+  - `FetchHttpTransport` (`src/lib/fetch-http-transport.adapter.ts`) — the workspace's one implementation of [`HttpTransport`](#httptransport), over the global `fetch` (TD-0016). It joins the configured base url with the request's url, serialises the query and a JSON body, parses the response, and rejects with the kernel `HttpError` — status, body, method and the url without its query, never headers — when the server answers outside 2xx, or with an `HttpError` whose `cause` is the parse error when the body is not the JSON it claims to be. A network failure passes through as `fetch` threw it. The constructor receives every `HttpInterceptor.$` binding by optional multi-injection and `send` runs through `interceptTransport` in binding order, the first bound being the outermost; `meta` reaches the interceptors and is never sent. A resolver that must tell failures apart overrides its `failure` hook and translates the `HttpError` into a failure declared in its port file; the use case turns that into an outcome and names no status code (TD-0016, TD-0027; TD-0026, proposed).
+  - A business-agnostic interceptor (`src/lib/<x>.interceptor.ts`, `@injectable()`, stateless) may be added here by hand and is bound by the composition root; no generator writes one (TD-0027).
   - `FetchHttpTransportConfigPort` (`src/lib/fetch-http-transport-config.port.ts`) — the adapter's config port, `getFetchHttpTransportConfig(): { baseUrl: string; headers?: Record<string, string> }`, declared beside the adapter and implemented by the application over its own config service. It is read on every request.
   - Further platform-free configurations, e.g. `@tanstack/query-core` / base cache providers.
 - **Bindings:** nothing here binds itself; the composition root binds both tokens:
@@ -285,9 +309,11 @@ The platform-free I/O implementation layer: adapters for ports declared in `libs
   container.bind(FetchHttpTransportConfigPort.$).toConstantValue({
     getFetchHttpTransportConfig: () => ({ baseUrl: 'https://api.example.com' }),
   });
+  // a shared interceptor, bound before the domain modules load (outermost):
+  // container.bind(HttpInterceptor.$).to(<X>Interceptor).inSingletonScope();
   ```
 
-- **Dependencies:** its `package.json` declares the shared contracts library and `inversify` only — what the generated files import. The adapter's spec is deleted when `unitTestRunner` is `none`.
+- **Dependencies:** its `package.json` declares the shared contracts library, `inversify` and `@tactical-ddd/core` — what the generated files import. The adapter's spec is deleted when `unitTestRunner` is `none`.
 - **Existing library:** the two files are written only into a library this run creates. An existing `libs/shared/infrastructure` is not written to; the generator prints an `info` hint naming the files to add by hand, or the library keeps the transport it has (TD-0026, proposed).
 - **Import Rule:** Can freely import contracts from `libs/shared/contracts`, pure helpers from `libs/shared/utils` and other shared infrastructure.
 
@@ -416,7 +442,7 @@ Dependency injection is [inversify](https://inversify.io/) (v8), per TD-0017:
 
 - `contracts/src/lib/interfaces/<name>-facade.interface.ts` — the `<Name>Facade` type and its token `{ $: Symbol.for('<Name>Facade') as ServiceIdentifier<<Name>Facade> }` (a type-only import of `inversify`).
 - `core/src/lib/application/<name>.facade.ts` — `@injectable() class Core<Name>Facade implements <Name>Facade`.
-- `core/src/lib/<name>-core.module.ts` — `<name>CoreModule`, a `ContainerModule` binding `<Name>Facade.$` to `Core<Name>Facade` in singleton scope (ports → adapters and use cases go in the same callback), and `start<Name>(container)`, which starts the domain's long-lived actors and returns the function that stops them. `start<Name>` and its disposer are the domain's lifecycle, called only by the composition root; the `<Name>Facade` interface declares no `initialize`/`start`/`stop`/`shutdown`/`dispose` method (TD-0017).
+- `core/src/lib/<name>-core.module.ts` — `<name>CoreModule`, a `ContainerModule` binding `<Name>Facade.$` to `Core<Name>Facade` in singleton scope (ports → adapters and use cases go in the same callback), and `start<Name>(container)`, which starts the domain's long-lived actors and returns the function that stops them. `start<Name>` and its disposer are the domain's lifecycle, called only by the composition root; the `<Name>Facade` interface declares no `initialize`/`start`/`stop`/`shutdown`/`dispose` method (TD-0017). An HTTP interceptor that needs the domain's state is bound in the same callback on `HttpInterceptor.$` and lives in `core/src/lib/infrastructure/interceptors/<x>.interceptor.ts`, outside the barrel; no generator writes it, and `start<Name>` attaches no interceptor (TD-0027, TD-0017).
 - `core/src/index.ts` — exports the module and the hook, **nothing else**: the facade class, use cases, ports and adapters stay inside the library.
 - `infrastructure-<platform>/src/lib/<name>-infrastructure-<platform>.module.ts` — `<name><Platform>InfrastructureModule` (e.g. `paymentsNodeInfrastructureModule`), the one `ContainerModule` binding the context's platform adapters (`*.adapter.ts`) to the ports its `ports` library declares. It never imports `core`, and only the composition root of an application on that platform loads it.
 - `ports/src/index.ts` — an empty barrel; the library's `package.json` declares nothing until the first port is written by hand in `ports/src/lib/<x>.port.ts`, and its tsconfig gets the exports-aware `moduleResolution` of `contracts` (ADR-0007, proposed).
@@ -509,9 +535,9 @@ The `composition-root` generator writes `apps/<app>/src/composition-root.ts` for
 
 1. creates the **one** inversify `Container` of the application;
 2. constructs the one event bus, `new DomainEventBus<AppEvent>({ onError })`, and binds it with `container.bind(EventBus.$).toConstantValue(bus)` before any `container.load` (TD-0022) — `EventBus.$` is the token from [`shared/contracts`](#eventbus);
-3. leaves a commented block for the other shared infrastructure bindings and config ports — `container.bind(HttpTransport.$).to(FetchHttpTransport).inSingletonScope()` and `container.bind(FetchHttpTransportConfigPort.$).toConstantValue(...)` (TD-0026, proposed), and a domain's config port from its `ports` library. Infrastructure modules — `shared<Platform>InfrastructureModule`, `<name><Platform>InfrastructureModule` — are loaded here by hand, and only in an application on that platform;
+3. leaves a commented block for the other shared infrastructure bindings and config ports — `container.bind(HttpTransport.$).to(FetchHttpTransport).inSingletonScope()` and `container.bind(FetchHttpTransportConfigPort.$).toConstantValue(...)` (TD-0026, proposed), and a domain's config port from its `ports` library — then the shared interceptors, `container.bind(HttpInterceptor.$).to(<X>Interceptor).inSingletonScope()`, before the domain modules load, so the first bound is the outermost (TD-0027). Infrastructure modules — `shared<Platform>InfrastructureModule`, `<name><Platform>InfrastructureModule` — are loaded here by hand, and only in an application on that platform;
 4. loads the `core` module of every domain in the workspace and, of each domain's `features` libraries, the one for the application's platform;
-5. calls each domain's `start<Name>(container)` — the domain's lifecycle; a facade has none — and returns `{ container, dispose }`, where `dispose` runs the disposers in reverse and is safe to call twice.
+5. calls each domain's `start<Name>(container)` — the domain's lifecycle, which starts long-lived actors only and attaches no interceptor; a facade has none — and returns `{ container, dispose }`, where `dispose` runs the disposers in reverse and is safe to call twice.
 
 When `libs/shared/contracts` is missing, the bus lines and their imports are written commented out (with a warning), so the root still compiles; uncomment them after running [`shared-kernel`](#shared-kernel-generator). `new DomainEventBus` appears nowhere else in the workspace but specs and `type:testing` libraries.
 
