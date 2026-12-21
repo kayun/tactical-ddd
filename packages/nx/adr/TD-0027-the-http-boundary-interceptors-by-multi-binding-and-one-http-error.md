@@ -1,6 +1,6 @@
 # TD-0027 — The HTTP boundary: interceptors are bound on `HttpInterceptor.$`, every transport rejects with the kernel `HttpError`, and a resolver translates it in `failure`
 
-- **Status:** accepted
+- **Status:** accepted; amended 2026-12-21 (its adapter rules apply to any `HttpTransport` adapter if TD-0026 is rejected)
 - **Date:** 2026-12-21
 - **Scope:** the kernel's HTTP boundary in `@tactical-ddd/core` (`HttpError`, `HttpNext`, `HttpInterceptor`, `interceptTransport`, `HttpResolver.failure`); the `HttpInterceptor` type and token in `libs/shared/contracts/src/lib/interfaces/http-transport.interface.ts`; the interceptor chain and the rejection of the `HttpTransport` adapter in `libs/shared/infrastructure`; where an interceptor lives, who binds it and in which order; what a use case may read of an HTTP failure
 
@@ -173,7 +173,10 @@ a workspace that binds none still resolves the adapter, and `send` runs
 through `interceptTransport(…, interceptors)` in binding order. `meta` reaches
 every interceptor and is never sent: not in the url, not in a header, not in
 the body. `@tactical-ddd/core` is now a value import of the adapter, so
-`libs/shared/infrastructure/package.json` declares it.
+`libs/shared/infrastructure/package.json` declares it. These rules for the
+generated adapter hold while `FetchHttpTransport` is the adapter TD-0026
+scaffolds; if TD-0026 is rejected, they apply to whatever adapter implements
+`HttpTransport`. _(Amended 2026-12-21.)_
 
 **A domain interceptor is a class in its domain's `core`, bound by
 `<name>CoreModule`.** An interceptor that needs the domain's state — a session

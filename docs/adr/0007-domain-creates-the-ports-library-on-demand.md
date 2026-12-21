@@ -26,14 +26,14 @@ already edits the same constraint lists for
 [TD-0018](../../packages/nx/adr/TD-0018-only-the-composition-root-depends-on-core-and-infrastructure.md)
 and [TD-0021](../../packages/nx/adr/TD-0021-platform-boundaries-are-tag-rules.md);
 0.6.0 is not published, so it is extended rather than followed by a second
-migration (`tmp/plans/release-0.6.0-platform-layers.md`, Part 2, M7).
+migration.
 
-The architecture review of M6/t1 (`tmp/td-milestone/M6/t1/04-arch-review.md`)
-reported the generator side as a DECISION: a new `layers` value, when the
+The architecture review of the ports record reported the generator side as a
+DECISION: a new `layers` value, when the
 library is created, idempotence, and what the migration does with ports
 already declared in `contracts`. The review's proposed title said the
-migration moves those ports; the M7 scope the user decided says it moves no
-code, and this record follows the scope.
+migration moves those ports; the scope the user set for the migration says it
+moves no code, and this record follows the scope.
 
 ## Decision
 

@@ -1,6 +1,6 @@
 # TD-0002 — A domain's only public surface is its facade
 
-- **Status:** accepted; amended 2026-11-05 (the `core` barrel exports the container module and the start hook, not the facade class, see [TD-0017](./TD-0017-inversify-is-the-container.md)), 2026-12-18 (`contracts` publishes the facade, events, DTOs and enums; ports a platform adapter or the application implements are in the context's `ports` library, see [TD-0024](./TD-0024-a-contexts-ports-live-in-its-ports-library.md); two facades that inject each other form no project cycle, the container fails to resolve them, see [TD-0003](./TD-0003-cross-domain-through-contracts.md))
+- **Status:** accepted; amended 2026-11-05 (the `core` barrel exports the container module and the start hook, not the facade class, see [TD-0017](./TD-0017-inversify-is-the-container.md)), 2026-12-18 (`contracts` publishes the facade, events, DTOs and enums; ports a platform adapter or the application implements are in the context's `ports` library, see [TD-0024](./TD-0024-a-contexts-ports-live-in-its-ports-library.md); two facades that inject each other form no project cycle, the container fails to resolve them, see [TD-0003](./TD-0003-cross-domain-through-contracts.md)), 2026-12-21 (the application may also import a shared adapter's config port from a `shared/infrastructure*` barrel, see [TD-0025](./TD-0025-a-port-and-its-adapter-have-one-placement-table.md))
 - **Date:** 2026-08-09
 - **Scope:** `<domain>/contracts` (interface), `<domain>/core` (implementation and barrel); the context's `ports` library is not public surface
 
@@ -75,7 +75,8 @@ of the fact that a determined consumer could deep-import them.
 - A consumer imports a symbol whose file name ends in `.use-case`, `.entity`
   or `.repository`, or a consumer outside the context imports one ending in
   `.port` — the application excepted, for a config port it implements and
-  binds from the context's `ports` library. _(Amended 2026-12-18.)_
+  binds from the context's `ports` library or from a `shared/infrastructure*`
+  barrel (TD-0025 rows 4, 6). _(Amended 2026-12-18; 2026-12-21.)_
 - A `*ConfigPort` or a `*StoragePort` exported from a `contracts` barrel.
   _(Amended 2026-12-18.)_
 - `from '<prefix>/<other>-ports'` in a file of a context — an import of

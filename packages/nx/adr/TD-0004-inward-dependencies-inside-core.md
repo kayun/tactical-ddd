@@ -1,6 +1,6 @@
 # TD-0004 — Inside `core`, dependencies point inward
 
-- **Status:** accepted; amended 2026-11-13 (what `domain/` may import from outside the library is spelled out: the kernel's building blocks, types from `contracts`, pure helpers from the shared `utils`; the lint rules match a layer at any depth), 2026-12-17 (a port a platform adapter implements is declared outside `core`, see TD-0020), 2026-12-18 (a class is an adapter when it holds a detail of the outside world, not when it depends on a platform; a platform adapter's port is in the context's `ports` library, see TD-0024; placement of every port by TD-0025)
+- **Status:** accepted; amended 2026-11-13 (what `domain/` may import from outside the library is spelled out: the kernel's building blocks, types from `contracts`, pure helpers from the shared `utils`; the lint rules match a layer at any depth), 2026-12-17 (a port a platform adapter implements is declared outside `core`, see TD-0020), 2026-12-18 (a class is an adapter when it holds a detail of the outside world, not when it depends on a platform; a platform adapter's port is in the context's `ports` library, see TD-0024; placement of every port by TD-0025), 2026-12-21 (the layering blocks also carry TD-0021's `node:*` pattern; the application's config service implements a config port, see TD-0021, TD-0025)
 - **Date:** 2026-08-09
 - **Scope:** `<domain>/core/src/lib/{domain,application,infrastructure}`
 
@@ -36,13 +36,13 @@ an import.
 fact that it is a port.** The two directions look alike in a type and belong in
 different folders:
 
-| Direction             | Who calls whom   | Declared in                                                                                                                                   | Implemented in                                                                                                 | Examples                                                      |
-| --------------------- | ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------- |
-| **driven** (outbound) | domain → outside | `core/src/lib/application/ports/`; the context's `ports` library when an `infrastructure-<platform>` library or the application implements it | `core/src/lib/infrastructure/`; an `infrastructure-<platform>` library when the adapter imports a platform SDK | repository, resolver, serializer; keychain storage (platform) |
-| **driving** (inbound) | outside → domain | the context's `contracts`, for the facade; `shared/contracts`, for an entry a transport declares                                              | `core/src/lib/application/`                                                                                    | the facade; a narrow entry handed to a transport              |
+| Direction             | Who calls whom   | Declared in                                                                                                                                   | Implemented in                                                                                                                                                                      | Examples                                                      |
+| --------------------- | ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------- |
+| **driven** (outbound) | domain → outside | `core/src/lib/application/ports/`; the context's `ports` library when an `infrastructure-<platform>` library or the application implements it | `core/src/lib/infrastructure/`; an `infrastructure-<platform>` library when the adapter imports a platform SDK; the application's config service, for a config port (TD-0025 row 4) | repository, resolver, serializer; keychain storage (platform) |
+| **driving** (inbound) | outside → domain | the context's `contracts`, for the facade; `shared/contracts`, for an entry a transport declares                                              | `core/src/lib/application/`                                                                                                                                                         | the facade; a narrow entry handed to a transport              |
 
 _(Amended 2026-12-18: the "Declared in" column, and the platform library in
-"Implemented in".)_
+"Implemented in"; 2026-12-21: the application in "Implemented in".)_
 
 A driven port exists because the domain needs something done to the world, and
 its implementation is where a detail of the outside world lives. A driving port
@@ -107,8 +107,10 @@ context's `contracts`.)_
   see is the next item: treat them as a floor, not a ceiling.
 - What `domain/` may import from outside the library — `@tactical-ddd/core`,
   types from `contracts`, the shared `utils` — is **not** enforced: the
-  overrides above only block `application/` and `infrastructure/`, and the tag
-  rules of TD-0006 see the `core` library as a whole, not its folders. Using
+  overrides above block `application/` and `infrastructure/`, and in a `core`
+  library they also carry TD-0021's `node:*` pattern beside their own, neither
+  set replacing the other; the tag rules of TD-0006 see the `core` library as
+  a whole, not its folders. _(Amended 2026-12-21, see TD-0021.)_ Using
   the kernel's building blocks and a pure shared helper in an entity is the
   intended shape, not a violation; an import that brings I/O into `domain/` is
   a review item.

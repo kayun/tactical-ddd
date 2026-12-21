@@ -163,9 +163,11 @@ no option, writes exactly what it wrote before this record.
   `writeRootSpec` for a vitest application.
 - `jest.mock('@tactical-ddd/core'` in
   `packages/nx/src/generators/composition-root/files/spec/**`.
-- A domain, shared-kernel or init spec expectation that a library's
-  `jest.config.*` or the workspace's `jest.preset.js` contains
-  `@tactical-ddd/core`.
+- A domain or init spec expectation that a library's `jest.config.*` or the
+  workspace's `jest.preset.js` contains `@tactical-ddd/core`, or a
+  shared-kernel spec expectation that the workspace preset or a library other
+  than the `shared/infrastructure` it creates contains it. _(Amended
+  2026-12-21.)_
 
 ## Related
 

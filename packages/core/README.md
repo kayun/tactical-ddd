@@ -337,7 +337,7 @@ Worth knowing:
 
 #### Constructors
 
-`loading()`, `ready(value, stale?)` and `failed(reason, value?)` build the three cases, so nobody writes the `{ status: LoadStatus.… }` literal by hand. They are called in one place: the adapter of a state or query port, in the domain's `core/src/lib/infrastructure/`, which is the code that knows whether a read is running, answered or broke. The facade returns that state unchanged, and a use case never sees a `Loadable` at all (TD-0008).
+`loading()`, `ready(value, stale?)` and `failed(reason, value?)` build the three cases, so nobody writes the `{ status: LoadStatus.… }` literal by hand. They are called in one place: the adapter of a state or query port, in the domain's `core/src/lib/infrastructure/`, which is the code that knows whether a read is running, answered or broke. The facade returns that state unchanged, except when it combines another domain's watch into a projection of its own, and a use case never sees a `Loadable` at all (TD-0008).
 
 ```ts
 // core/src/lib/infrastructure/beneficiaries-state.adapter.ts
