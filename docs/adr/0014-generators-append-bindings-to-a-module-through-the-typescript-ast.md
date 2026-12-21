@@ -1,0 +1,159 @@
+# ADR-0014 — Generators append bindings to a module through the TypeScript AST and never rewrite it
+
+- **Status:** proposed
+- **Date:** 2026-12-22
+- **Scope:** how this repository's generators add a binding to a `*.module.ts` that already exists in a workspace: the helper `packages/nx/src/utils/module-bindings.ts`, every generator that calls it (the element generators — `use-case`, `port`, `adapter` and the ones after them) and their specs. The modules it edits are the ones the generators scaffold (`domain/files/core/src/lib/__name__-core.module.ts`, `domain/files/infrastructure/src/lib/__name__-infrastructure-__platform__.module.ts`, `domain/files/features/{react,vue,lit}/src/lib/__name__-features.module.ts`, `shared-kernel/files/infrastructure-platform/src/lib/shared-infrastructure-__platform__.module.ts`) after the team has edited them. Which module a binding belongs in and what it says is [TD-0017](../../packages/nx/adr/TD-0017-inversify-is-the-container.md) and [TD-0025](../../packages/nx/adr/TD-0025-a-port-and-its-adapter-have-one-placement-table.md), and is not restated here. A repository record: it describes how the generators are built and is not shipped to scaffolded workspaces
+
+## Context
+
+The element generators write one file inside a layer of an existing library —
+a use case, a port, an adapter — and the class they write is useless until it
+is bound in that library's `ContainerModule`, the one place its bindings live
+([TD-0017](../../packages/nx/adr/TD-0017-inversify-is-the-container.md)). The
+module is not the generator's file any more: `domain` and `shared-kernel`
+wrote it once, and the team has since added bindings, comments, conditional
+blocks and its own imports, reordered lines, or split the callback into
+helpers. Every element generator has to answer the same questions — how it
+finds where bindings go, what it does when the binding is already there, what
+it does to a module it does not recognise — and private answers drift.
+
+[ADR-0012](./0012-generators-edit-the-boundary-rule-through-the-eslint-ast.md)
+settled the same question for the root ESLint config: one helper, edits
+through an AST, generators only add, a rerun writes nothing. No helper edits
+TypeScript source today; `ensureTypescript` from `@nx/js` is used only in
+`domain.spec.ts` and `shared-kernel.spec.ts` to parse what the generators
+wrote.
+
+## Decision
+
+**One helper edits a module.** `packages/nx/src/utils/module-bindings.ts`
+exports
+
+```ts
+type BindingResult = 'added' | 'present' | 'unrecognised';
+
+function addBinding(
+  tree: Tree,
+  modulePath: string,
+  binding: {
+    imports: ReadonlyArray<{ name: string; from: string }>;
+    call: string; // e.g. 'bind(OrderRepository.$).to(HttpOrderRepository).inSingletonScope();'
+    token: string; // e.g. 'PlaceOrderUseCase', 'OrderRepository.$'
+  },
+): BindingResult;
+```
+
+`imports` lists every identifier `call` names — a use case binds itself and
+needs one, a port-to-adapter binding needs the port and the adapter from two
+specifiers (where each lives is TD-0025). `call` starts at `bind`;
+the helper puts the callback's parameter in front of it.
+
+It parses the module with `ensureTypescript().createSourceFile`, computes its
+edits as `ChangeType.Insert` entries only, applies them with
+`applyChangesToString` and writes the result with `tree.write`. It never
+imports `typescript` directly and never calls `formatFiles`: the generator
+does, last.
+
+**A module has one recognised shape.** The file holds exactly one
+`new ContainerModule(<callback>)`, and the callback is an arrow function or a
+function expression with a block body whose parameter list is empty or starts
+with a plain identifier. Zero or several `ContainerModule` expressions, an
+expression-bodied callback, a callback passed by reference, a destructured
+first parameter, or a missing module file → `unrecognised`.
+
+**The statement is built on the callback's parameter.** With a first
+parameter `<p>`, the inserted statement is `<p>.<call>`. With no parameter —
+the shape `domain` and `shared-kernel` scaffold for the infrastructure and
+features modules, `new ContainerModule(() => {` — the helper inserts
+`options: ContainerModuleLoadOptions` between the empty parentheses, adds the
+type import `import type { ContainerModuleLoadOptions } from 'inversify';`
+unless `ContainerModuleLoadOptions` is already imported from `inversify`, and
+builds `options.<call>`. Both are `ChangeType.Insert` entries of the same
+all-or-nothing edit.
+
+**A binding that exists is `present`.** When the callback body contains a call
+whose callee is `bind` or `<x>.bind` and whose first argument's text equals
+`token` (`Foo.$`, `FooUseCase`), the helper returns `present` and writes
+nothing; a rerun of an element generator leaves the module byte-identical.
+
+**A missing binding is `added`, imports and statement together.** The
+statement is inserted after the last statement of the callback body, on its
+own line, with that statement's indentation (the body's first-level
+indentation when the body is empty). Each entry of `imports` is a new
+declaration `import { <name> } from '<from>';` inserted after the last import
+declaration, and skipped when `<name>` is already imported from `<from>`. Any
+`<name>` already imported from another specifier → `unrecognised`, nothing
+written. The imports, the parameter and its type import, and the statement
+are all written, or none.
+
+**Nothing is rewritten.** No statement, import or comment is removed,
+replaced or reordered; the commented examples the templates carry
+(`//   options.bind(SomePort.$).to(SomeAdapter).inSingletonScope();`) stay where
+they are and are not matched, since comments are not calls.
+
+**An unrecognised module never fails the run.** The helper never throws. On
+`unrecognised` the generator still writes the element's files and
+`logger.warn`s the module path, the import lines and the `bind` line to paste
+by hand; on `added` and `present` it logs one info line with the result.
+
+## Rejected alternatives
+
+- **Regex or string edits on the module source.** They break on the team's
+  formatting and comments, and match the template's commented
+  `options.bind(...)` examples as if they were bindings, so a binding is
+  reported `present` that is not there or appended inside a comment.
+- **Regenerating the module from a template.** It drops every binding,
+  comment and import the team added — the reason ADR-0012 rejected replacing
+  the boundary rule's rows.
+- **Failing the run on an unrecognised module.** A team that restructured
+  its module could no longer use any element generator, although the files
+  the generator writes are the valuable part and the binding is one line to
+  paste.
+
+## Consequences for code
+
+- Only `module-bindings.ts` parses or edits a `*.module.ts`; a generator
+  binds an element by calling `addBinding` and never calls `tree.write` or
+  `generateFiles` on a module that already exists.
+- The helper loads TypeScript through `ensureTypescript()`; nothing in
+  `packages/nx/src` outside specs imports `typescript`
+  ([TD-0007](../../packages/nx/adr/TD-0007-generators-own-scaffolding.md)).
+- The helper only inserts: it uses `ChangeType.Insert`, returns a
+  `BindingResult` for every input and contains no `throw`.
+- A generator that calls `addBinding` writes the element's files whatever it
+  returns, logs the result with `logger`, and calls `formatFiles(tree)` last.
+- `module-bindings.spec.ts` and each element generator's spec cover, on
+  `createTreeWithEmptyWorkspace()`: the imports and one `bind` added to the
+  callback (asserted on the parsed module), a port-to-adapter binding adding
+  two imports from two specifiers, a parameterless callback (the
+  infrastructure and features templates) receiving
+  `options: ContainerModuleLoadOptions` and its type import with the module
+  type-checking afterwards, a callback whose parameter has another name
+  getting the statement on that name, every earlier statement and the
+  template's comments kept in order, a second run returning `present` with
+  the file byte-identical, an import already present not duplicated, and an
+  unrecognised module leaving the files written, the module unchanged and a
+  warn line with the `bind` statement.
+
+## Signals you are violating it
+
+- A `.replace(`, `.split(`, `new RegExp(` or a regex literal applied to the
+  text of a `*.module.ts` in `packages/nx/src`.
+- `tree.write` of a whole `*.module.ts` that already exists, or
+  `generateFiles` run over a directory that holds one, outside `domain` and
+  `shared-kernel` creating a new library.
+- A spec's expected module with a statement removed, replaced or reordered
+  against the module the test started from.
+- A `throw` in `module-bindings.ts`, or a generator that returns before
+  writing the element's files on `unrecognised`.
+- `import * as ts from 'typescript'` (or any `from 'typescript'`) in
+  `packages/nx/src` outside a spec.
+- `ChangeType.Delete` in `module-bindings.ts`.
+
+## Related
+
+- [ADR-0012](./0012-generators-edit-the-boundary-rule-through-the-eslint-ast.md) — the same append-only stance for the ESLint config
+- [TD-0017](../../packages/nx/adr/TD-0017-inversify-is-the-container.md) — the `ContainerModule` is where a library's bindings live, and each ends in `.inSingletonScope()`
+- [TD-0025](../../packages/nx/adr/TD-0025-a-port-and-its-adapter-have-one-placement-table.md) — which module a port's adapter is bound in
+- [TD-0007](../../packages/nx/adr/TD-0007-generators-own-scaffolding.md) — the helper is dev-time code in `packages/nx`
+- [ADR-0004](./0004-nx-range-is-widened-only-on-a-green-e2e-run.md) — the Nx range the `ensureTypescript` import has to cover
