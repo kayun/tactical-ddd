@@ -1,6 +1,6 @@
 # TD-0017 — inversify is the container, and the application is its composition root
 
-- **Status:** accepted; amended 2026-11-13 (the Lit bridge: `provideContainer` and `InjectionController` from `@tactical-ddd/lit`, wrapped by `<Name>FacadeController`), 2026-12-01 (the framework-agnostic preset scaffolds nothing in `features`, so that library gets no module, no hook and none of the compiler settings), 2026-12-10 (`useContainer` in `@tactical-ddd/react`: the container, or what a selector makes of it once per mount; the bridges type their tokens with `ServiceToken<T>` from `@tactical-ddd/core`, the shape of `ServiceIdentifier<T>`), 2026-12-17 (a facade carries no lifecycle: no `initialize`/`start`/`stop`/`shutdown`/`dispose` on a facade interface; that is `start<Name>` and its disposer), 2026-12-18 (a domain config port is declared in the context's `ports` library, not `contracts`; a workspace that declared one in `contracts` moves it; `ports` takes the type-only `inversify` import and the workspace-protocol declaration, see TD-0024); amendment proposed 2026-12-18 (an application whose generated `composition-root.spec.ts` runs under jest and whose root imports the kernel carries its own `transformIgnorePatterns` for the container and `@tactical-ddd/core`; the application declares, the same way as `core` and `features`, each domain `contracts` package its generated `composition-root.spec.ts` imports a facade token from)
+- **Status:** accepted; amended 2026-11-13 (the Lit bridge: `provideContainer` and `InjectionController` from `@tactical-ddd/lit`, wrapped by `<Name>FacadeController`), 2026-12-01 (the framework-agnostic preset scaffolds nothing in `features`, so that library gets no module, no hook and none of the compiler settings), 2026-12-10 (`useContainer` in `@tactical-ddd/react`: the container, or what a selector makes of it once per mount; the bridges type their tokens with `ServiceToken<T>` from `@tactical-ddd/core`, the shape of `ServiceIdentifier<T>`), 2026-12-17 (a facade carries no lifecycle: no `initialize`/`start`/`stop`/`shutdown`/`dispose` on a facade interface; that is `start<Name>` and its disposer), 2026-12-18 (a domain config port is declared in the context's `ports` library, not `contracts`; a workspace that declared one in `contracts` moves it; `ports` takes the type-only `inversify` import and the workspace-protocol declaration, see TD-0024), 2026-12-21 (by [TD-0027](./TD-0027-the-http-boundary-interceptors-by-multi-binding-and-one-http-error.md): `start<Name>` starts long-lived actors only; a domain interceptor is bound on `HttpInterceptor.$` by `<name>CoreModule`, a shared one by the composition root before it loads the domain modules); amendment proposed 2026-12-18 (an application whose generated `composition-root.spec.ts` runs under jest and whose root imports the kernel carries its own `transformIgnorePatterns` for the container and `@tactical-ddd/core`; the application declares, the same way as `core` and `features`, each domain `contracts` package its generated `composition-root.spec.ts` imports a facade token from)
 - **Date:** 2026-11-05
 - **Scope:** how a domain's classes are registered for dependency injection, what the `core` and `features` barrels export, where the one `Container` lives, and how React, Vue and Lit reach it
 
@@ -86,7 +86,16 @@ export const startOrders = (container: Container): (() => void) => {
 ```
 
 The hook attaches transport policies and starts long-lived actors; it returns
-the function that undoes exactly that, in reverse order. This narrows TD-0002,
+the function that undoes exactly that, in reverse order.
+
+_(Amended 2026-12-21 by TD-0027.)_ The hook starts long-lived actors only, and
+its disposer stops them. It attaches no transport policy: an interceptor that
+needs the domain's state is bound by `<name>CoreModule` with
+`options.bind(HttpInterceptor.$).to(X).inSingletonScope()`, and the
+`HttpTransport` adapter receives every such binding by multi-injection. The
+`core` barrel still exports the module and the hook only.
+
+This narrows TD-0002,
 which let the barrel export `Core<Name>Facade`: with the class bound to the
 token inside the module, no consumer needs it. The article's
 `<name>ContainerModule` was not kept because a domain may have two modules
@@ -131,6 +140,10 @@ idempotent. The composition root is the only file in the workspace that imports
 a `core` module or an infrastructure adapter; a `features` library or a screen
 reaches a domain through the facade token. The `composition-root` generator
 writes this file; it never overwrites one that exists.
+_(Amended 2026-12-21 by TD-0027.)_ The root also binds the business-agnostic
+interceptors of `shared/infrastructure` on `HttpInterceptor.$` before it loads
+the domain modules, so they are the outermost; the order in which it loads
+the domain modules is the order of their interceptors.
 
 **The framework bridges are thin and live in the runtime packages.**
 `@tactical-ddd/react` exports `DIProvider` (the container in an immutable
@@ -300,3 +313,4 @@ parameter carries `@inject`. Nothing imports `reflect-metadata`.
 - [TD-0008](./TD-0008-value-and-freshness-are-one-state.md) — what a screen does with the facade `use<Name>Facade` returns
 - [TD-0024](./TD-0024-a-contexts-ports-live-in-its-ports-library.md) — the `ports` library that declares a domain's config port and takes the type-only `inversify` import
 - [TD-0025](./TD-0025-a-port-and-its-adapter-have-one-placement-table.md) — the placement table: which module, or the composition root, binds each port
+- [TD-0027](./TD-0027-the-http-boundary-interceptors-by-multi-binding-and-one-http-error.md) — interceptors bound on `HttpInterceptor.$` by the core module or the root, not attached by the hook; amends the lifecycle text

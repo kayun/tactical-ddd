@@ -27,9 +27,10 @@ export const <%= propertyName %>CoreModule = new ContainerModule(
 );
 
 /**
- * Starts the <%= name %> domain: attaches transport policies and starts the
- * long-lived actors the facade publishes. Called once by the composition root
- * after the module is loaded; the returned function undoes it, in reverse order.
+ * Starts the long-lived actors the facade publishes. It attaches no transport
+ * policy: an HTTP interceptor of this domain is bound on `HttpInterceptor.$` by
+ * the module above (TD-0027). Called once by the composition root after the
+ * module is loaded; the returned function undoes it, in reverse order.
  */
 export const start<%= className %> = (container: Container): (() => void) => {
   // Resolving the facade here makes a missing binding fail at start-up rather

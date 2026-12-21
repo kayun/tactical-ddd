@@ -1,6 +1,6 @@
 # TD-0016 — One resolver per endpoint, and no cache inside it
 
-- **Status:** accepted; amended 2026-12-17 (an interceptor that needs its domain's state lives in that domain's `core`, see TD-0023), 2026-12-18 (a domain interceptor is attached to the transport by the domain's `start<Name>` hook only; the composition root does not bind it; the transport is injected by `HttpTransport.$` from `shared/contracts`; the resolver example is complete under [TD-0017](./TD-0017-inversify-is-the-container.md); a caching decorator is bound in `<name>CoreModule`; the adapter of the state or query port builds `Loadable`, see [TD-0008](./TD-0008-value-and-freshness-are-one-state.md))
+- **Status:** accepted; amended 2026-12-17 (an interceptor that needs its domain's state lives in that domain's `core`, see TD-0023), 2026-12-18 (a domain interceptor is attached to the transport by the domain's `start<Name>` hook only; the composition root does not bind it; the transport is injected by `HttpTransport.$` from `shared/contracts`; the resolver example is complete under [TD-0017](./TD-0017-inversify-is-the-container.md); a caching decorator is bound in `<name>CoreModule`; the adapter of the state or query port builds `Loadable`, see [TD-0008](./TD-0008-value-and-freshness-are-one-state.md)), 2026-12-21 (by [TD-0027](./TD-0027-the-http-boundary-interceptors-by-multi-binding-and-one-http-error.md): a domain interceptor is bound on `HttpInterceptor.$` by `<name>CoreModule`, not attached by `start<Name>`; every transport rejects with the kernel `HttpError`; a resolver translates it in `failure` into a failure its port declares, and the use case turns that into an outcome)
 - **Date:** 2026-09-23
 - **Scope:** remote calls made from `<domain>/core` — their ports in `application`, their adapters in `infrastructure` — and the `HttpTransport` port in `shared/contracts` they are sent through
 
@@ -84,7 +84,8 @@ resolver never names the class in `shared/infrastructure` that implements it
 row 8).
 
 A resolver holds no state and keeps no cache. It returns what the server said,
-every time, and lets a transport failure through untouched. Three things follow:
+every time, and lets a transport failure through untouched unless its
+`failure` translates it. _(Amended 2026-12-21 by TD-0027.)_ Three things follow:
 
 - **Freshness lives in the port that reads.** A value that is rendered or
   reacted to is owned by a state port or a query port, which is the source of
@@ -107,10 +108,15 @@ every time, and lets a transport failure through untouched. Three things follow:
   such as `Idempotency-Key` — and opts out of a transport policy through
   `meta` flags the interceptors read, never by reimplementing the policy.
 
-The use case that called `resolve` is the one that reads the failure. Which
-status means "wrong password" and which means "try later" is a domain decision,
-and it is made once, in `application`, where it becomes an outcome
-([TD-0010](./TD-0010-commands-return-no-data.md)).
+The use case that called `resolve` is the one that turns the failure into an
+outcome ([TD-0010](./TD-0010-commands-return-no-data.md)). Which status means
+"wrong password" and which means "try later" is decided once, in the
+resolver's `failure`, which turns the kernel's `HttpError` into a failure the
+port declares; the use case reads that failure and names no status code.
+_(Amended 2026-12-21 by TD-0027. The text read: "The use case that called
+`resolve` is the one that reads the failure. Which status means 'wrong
+password' and which means 'try later' is a domain decision, and it is made
+once, in `application`, where it becomes an outcome.")_
 
 **Amended 2026-12-17.** An interceptor that needs its own domain's state (a
 session token, a refresh) cannot live in `shared/infrastructure`, which knows no
@@ -124,6 +130,18 @@ transport by the domain's `start<Name>` hook
 a domain interceptor. The 2026-12-17 text also allowed the composition root to
 bind it; it cannot, because the interceptor stays out of the `core` barrel and
 that barrel exports the module and the hook only (TD-0017).
+
+**Amended 2026-12-21 by TD-0027.** The two paragraphs above are kept as
+history; where they say a domain interceptor is attached to the transport by
+`start<Name>`, they no longer apply. A domain interceptor still lives in
+`core/src/lib/infrastructure/interceptors/<x>.interceptor.ts` and stays out of
+the barrel; it is `@injectable()`, holds no session state, and is bound by
+`<name>CoreModule` with `bind(HttpInterceptor.$).to(X).inSingletonScope()`.
+The adapter of `HttpTransport` receives every `HttpInterceptor.$` binding and
+runs them through the kernel's `interceptTransport`; `start<Name>` attaches
+nothing. A business-agnostic interceptor goes to `shared/infrastructure` and
+is bound by the composition root
+([TD-0027](./TD-0027-the-http-boundary-interceptors-by-multi-binding-and-one-http-error.md)).
 
 ## Rejected alternatives
 
@@ -157,8 +175,11 @@ that barrel exports the module and the hook only (TD-0017).
   binds the port to it (TD-0017, TD-0025). _(Amended 2026-12-18.)_
 - A use case depends on the resolvers it calls, by port. Nothing outside
   `infrastructure` names an HTTP client, a url, or a status code.
-- The use case turns a rejection into an outcome; the resolver does not
-  classify failures.
+- The resolver translates an `HttpError` into a failure its port declares,
+  in `failure`; the use case turns that failure into an outcome and names no
+  status code. _(Amended 2026-12-21 by TD-0027; the text read: "The use case
+  turns a rejection into an outcome; the resolver does not classify
+  failures.")_
 - A value that must stay fresh is owned by a state or query port that fills
   itself from a resolver and publishes a watch. `Loadable` is built by that
   port's adapter in `core/src/lib/infrastructure/`, in one function, with
@@ -172,9 +193,12 @@ that barrel exports the module and the hook only (TD-0017).
   `libs/shared/contracts/src/lib/interfaces/http-transport.interface.ts`, and
   implemented once, in `shared/infrastructure`, over the client the workspace
   already has; the composition root binds the token to that adapter (TD-0025,
-  row 5). Business-agnostic interceptors go there. An interceptor that needs
-  a domain's state stays in that domain's `core` and is attached by
-  `start<Name>` only. _(Amended 2026-12-18.)_
+  row 5). Business-agnostic interceptors go there and are bound on
+  `HttpInterceptor.$` by the composition root. An interceptor that needs a
+  domain's state stays in that domain's `core` and is bound on
+  `HttpInterceptor.$` by `<name>CoreModule`; `start<Name>` attaches nothing.
+  _(Amended 2026-12-21 by TD-0027; the 2026-12-18 text said the domain
+  interceptor was attached by the hook only.)_
 
 ## Signals you are violating it
 
@@ -203,3 +227,4 @@ that barrel exports the module and the hook only (TD-0017).
 - [TD-0017](./TD-0017-inversify-is-the-container.md) — `@injectable()`, `@inject(Token.$)` and the token cast the example follows; why the barrel exports no resolver
 - [TD-0018](./TD-0018-only-the-composition-root-depends-on-core-and-infrastructure.md) — why a resolver injects the port and never imports `shared/infrastructure`
 - [TD-0025](./TD-0025-a-port-and-its-adapter-have-one-placement-table.md) — where the resolver, its port and the transport are declared, implemented and bound
+- [TD-0027](./TD-0027-the-http-boundary-interceptors-by-multi-binding-and-one-http-error.md) — `HttpError`, the `failure` hook, and interceptors bound on `HttpInterceptor.$`; amends this record

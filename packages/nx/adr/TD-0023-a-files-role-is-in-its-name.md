@@ -1,6 +1,6 @@
 # TD-0023 — A file's role is in its name
 
-- **Status:** accepted; amended 2026-12-18 (the table is the default convention; binding only for the files generators write; `.port.ts` means not published, in `core`, in the context's `ports` library or beside the shared adapter it configures; `.repository.ts` and `.resolver.ts` only in `core`, see TD-0024, TD-0025; a domain interceptor is attached by `start<Name>` only, see TD-0016; the `shared-kernel` template writes `{http-transport,event-bus}.interface.ts`, see TD-0016, TD-0022)
+- **Status:** accepted; amended 2026-12-18 (the table is the default convention; binding only for the files generators write; `.port.ts` means not published, in `core`, in the context's `ports` library or beside the shared adapter it configures; `.repository.ts` and `.resolver.ts` only in `core`, see TD-0024, TD-0025; a domain interceptor is attached by `start<Name>` only, see TD-0016; the `shared-kernel` template writes `{http-transport,event-bus}.interface.ts`, see TD-0016, TD-0022), 2026-12-21 (by [TD-0027](./TD-0027-the-http-boundary-interceptors-by-multi-binding-and-one-http-error.md): a `.interceptor.ts` implements `HttpInterceptor` and is bound on `HttpInterceptor.$` by `<name>CoreModule` or the composition root, not attached by `start<Name>`; the folders stay)
 - **Date:** 2026-12-17
 - **Scope:** the names of the files under `libs/*/{contracts,ports,core,features}/src/lib/**` and `libs/shared/{contracts,infrastructure*}/src/lib/**` — which suffix states which role, in which layer and folder a suffix may appear, and what a generator template is allowed to write; extends the file-name line of [TD-0011](./TD-0011-one-primitive-per-concept.md)
 
@@ -80,14 +80,15 @@ written once, singular, and never doubled into the base name
 | `.factory.ts`                  | a factory a module binds, building what sits beside it (a machine's actor)                                                                                              | the folder of what it builds (`machines/`)                                                                                                                                     | TD-0017                                     |
 | `.resolver.ts`                 | one endpoint, `extends HttpResolver` or implements `Resolver`                                                                                                           | `core/src/lib/infrastructure/resolvers/` only                                                                                                                                  | TD-0016, TD-0025                            |
 | `.repository.ts`               | a repository adapter (the port is a `.port.ts`)                                                                                                                         | `core/src/lib/infrastructure/repositories/` only                                                                                                                               | TD-0012, TD-0015, TD-0025                   |
-| `.interceptor.ts`              | one transport interceptor                                                                                                                                               | `shared/infrastructure/src/lib/`; `core/src/lib/infrastructure/interceptors/` when it needs the domain's state                                                                 | TD-0016                                     |
+| `.interceptor.ts`              | one transport interceptor: implements `HttpInterceptor`, bound on `HttpInterceptor.$` by `<name>CoreModule` or the root                                                 | `shared/infrastructure/src/lib/`; `core/src/lib/infrastructure/interceptors/` when it needs the domain's state                                                                 | TD-0016, TD-0027                            |
 | `.adapter.ts`                  | any other adapter: storage, keychain, socket channel, device API                                                                                                        | `core/src/lib/infrastructure/adapters/`; `src/lib/` of an `infrastructure-<platform>` or `shared/infrastructure*` library                                                      | TD-0004, TD-0020, TD-0025                   |
 | `.module.ts`                   | a library's `ContainerModule` (`<name>CoreModule` + `start<Name>`, `<name>FeaturesModule`, an infrastructure library's module) — one per library, `<project>.module.ts` | `src/lib/` of the library it binds (no subfolder)                                                                                                                              | TD-0017                                     |
 | `.controller.ts`               | a Lit reactive controller over a facade                                                                                                                                 | `features/src/lib/controllers/`                                                                                                                                                | TD-0017                                     |
 | `.testing.ts`                  | test doubles — a fake port, an in-memory adapter, a builder — for specs only                                                                                            | beside what it doubles, or in a `type:testing` library                                                                                                                         | TD-0017, TD-0018                            |
 
 _(Amended 2026-12-18: the `.interface.ts`, `.port.ts`, `.resolver.ts`,
-`.repository.ts` and `.adapter.ts` rows.)_
+`.repository.ts` and `.adapter.ts` rows.)_ _(Amended 2026-12-21 by TD-0027:
+the `.interceptor.ts` row.)_
 
 Three names sit outside the table on purpose: `index.ts` (the barrel), a
 React hook or Vue composable named by the framework's own prefix
@@ -213,6 +214,15 @@ renames them.
     its domain's state, attached to the transport by the domain's
     `start<Name>` hook; it is not exported, so the composition root cannot
     bind it (TD-0016, amended 2026-12-18). _(Amended 2026-12-18.)_
+
+    _(Amended 2026-12-21 by TD-0027.)_ The folder stays; the binding
+    changes. A domain interceptor in
+    `core/src/lib/infrastructure/interceptors/<x>.interceptor.ts` is not
+    attached by `start<Name>`: `<name>CoreModule` binds it with
+    `bind(HttpInterceptor.$).to(X).inSingletonScope()`, and it stays out of
+    the barrel. One in `shared/infrastructure/src/lib/` is bound the same way
+    by the composition root.
+
   - [TD-0011](./TD-0011-one-primitive-per-concept.md)'s file-name line gets a
     pointer to this record.
   - The `domain` and `shared-kernel` generator specs assert that every file
@@ -259,3 +269,4 @@ scheme checks the same signals against it):
 - [TD-0018](./TD-0018-only-the-composition-root-depends-on-core-and-infrastructure.md) — `type:testing` libraries, where `.testing.ts` files may also live
 - [TD-0024](./TD-0024-a-contexts-ports-live-in-its-ports-library.md) — the `ports` library, the second home of a `.port.ts`
 - [TD-0025](./TD-0025-a-port-and-its-adapter-have-one-placement-table.md) — the placement table the `.port.ts`, `.resolver.ts`, `.repository.ts` and `.adapter.ts` rows follow
+- [TD-0027](./TD-0027-the-http-boundary-interceptors-by-multi-binding-and-one-http-error.md) — what a `.interceptor.ts` implements and who binds it; amends the `.interceptor.ts` row
