@@ -86,6 +86,7 @@ function detectNode(tree: Tree, project: AppProject): string | undefined {
       (e) => e.startsWith('@nx/node:') || e === '@nx/js:node',
     ) ??
     findBundlerTarget(project, 'node') ??
+    findBundlerConfig(tree, project.root, 'node') ??
     findManifestDependency(tree, project.root, ['@nestjs/core'])
   );
 }
@@ -96,6 +97,7 @@ function detectWeb(tree: Tree, project: AppProject): string | undefined {
       ['@nx/vite:', '@nx/web:'].some((p) => e.startsWith(p)),
     ) ??
     findBundlerTarget(project, 'web') ??
+    findBundlerConfig(tree, project.root, 'web') ??
     findConfigFile(tree, project.root, 'vite.config') ??
     findFile(tree, [
       joinPathFragments(project.root, 'index.html'),
@@ -165,6 +167,34 @@ function findBundlerTarget(
         readStringOption(target, option) === value
       ) {
         return `executor ${executor} with ${option} '${value}' (target ${name})`;
+      }
+    }
+  }
+  return undefined;
+}
+
+/** The config files Nx infers a webpack or rspack build task from. */
+const BUNDLER_CONFIGS = ['webpack.config', 'rspack.config'];
+
+/**
+ * With inferred tasks (the `@nx/webpack/plugin`, `@nx/rspack/plugin`) a
+ * build target names no executor options: the run-time is set in the config
+ * file, `target: 'node'` or `target: 'web'` (as the `NxAppWebpackPlugin` /
+ * `NxAppRspackPlugin` option or webpack's own key). Only an explicit value
+ * counts, as for an executor's options.
+ */
+function findBundlerConfig(
+  tree: Tree,
+  root: string,
+  value: 'node' | 'web',
+): string | undefined {
+  const pattern = new RegExp(`\\btarget\\s*:\\s*['"\`]${value}['"\`]`);
+
+  for (const base of BUNDLER_CONFIGS) {
+    for (const ext of CONFIG_EXTENSIONS) {
+      const path = joinPathFragments(root, `${base}.${ext}`);
+      if (tree.isFile(path) && pattern.test(tree.read(path, 'utf-8') ?? '')) {
+        return `file ${path} with target '${value}'`;
       }
     }
   }

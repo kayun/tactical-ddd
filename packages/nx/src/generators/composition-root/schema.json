@@ -17,7 +17,7 @@
       "type": "string",
       "enum": ["none", "react", "react-native", "vue", "lit"],
       "default": "none",
-      "description": "Framework of the application, used only to print how the container is mounted ('react'/'react-native': DIProvider from @tactical-ddd/react; 'vue': diPlugin from @tactical-ddd/vue; 'lit': provideContainer from @tactical-ddd/lit). The entry file is never edited.",
+      "description": "Framework of the application. It decides the application's platform tag when its configuration does not ('react-native' → platform:native; 'react', 'vue', 'lit' → platform:web; 'none' → none), and with it which features library of a context is loaded; it also picks the mounting snippet printed at the end ('react'/'react-native': DIProvider from @tactical-ddd/react; 'vue': diPlugin from @tactical-ddd/vue; 'lit': provideContainer from @tactical-ddd/lit). The entry file is never edited. `init` stores the workspace preset as its default.",
       "x-prompt": {
         "message": "Which framework does the application render with?",
         "type": "list",

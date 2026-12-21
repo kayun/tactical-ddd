@@ -102,6 +102,39 @@ describe('addProjectTags', () => {
       ]);
       expect(readJson(tree, 'apps/web/package.json').nx).toBeUndefined();
     });
+
+    it('writes to nx.tags when only the manifest lists tags', () => {
+      writeJson(tree, 'apps/web/project.json', { name: 'web' });
+      writeJson(tree, 'apps/web/package.json', {
+        name: 'web',
+        nx: { tags: ['scope:x'] },
+      });
+
+      addProjectTags(tree, { root: 'apps/web' }, ['type:app']);
+
+      expect(readJson(tree, 'apps/web/package.json').nx.tags).toEqual([
+        'scope:x',
+        'type:app',
+      ]);
+      expect(readJson(tree, 'apps/web/project.json').tags).toBeUndefined();
+    });
+
+    it('keeps project.json when both files list tags', () => {
+      writeJson(tree, 'apps/web/project.json', { name: 'web', tags: [] });
+      writeJson(tree, 'apps/web/package.json', {
+        name: 'web',
+        nx: { tags: ['scope:x'] },
+      });
+
+      addProjectTags(tree, { root: 'apps/web' }, ['type:app']);
+
+      expect(readJson(tree, 'apps/web/project.json').tags).toEqual([
+        'type:app',
+      ]);
+      expect(readJson(tree, 'apps/web/package.json').nx.tags).toEqual([
+        'scope:x',
+      ]);
+    });
   });
 
   it('throws, naming the root, when the project has neither file', () => {

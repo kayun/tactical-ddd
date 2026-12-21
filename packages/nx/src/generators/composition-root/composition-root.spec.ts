@@ -144,7 +144,7 @@ describe('composition-root generator', () => {
       // prettier is stubbed to the identity here, so this is the template's
       // own output: one import per line, no blank line inside the block.
       expect(read()).toMatch(
-        /^import \{ Container \} from 'inversify';\nimport \{ DomainEventBus, type DomainEvent \} from '@tactical-ddd\/core';\nimport \{ EventBus \} from '[^']+';\nimport \{ billingCoreModule, startBilling \} from '@proj\/billing-core';\nimport \{ ordersCoreModule, startOrders \} from '@proj\/orders-core';\nimport \{ ordersFeaturesModule \} from '@proj\/orders-features';\n\n\/\*\*/,
+        /^import \{ Container \} from 'inversify';\nimport \{ DomainEventBus, type DomainEvent \} from '@tactical-ddd\/core';\nimport \{ EventBus, HttpTransport \} from '[^']+';\nimport \{\n {2}FetchHttpTransport,\n {2}FetchHttpTransportConfigPort,\n\} from '@proj\/shared-infrastructure';\nimport \{ billingCoreModule, startBilling \} from '@proj\/billing-core';\nimport \{ ordersCoreModule, startOrders \} from '@proj\/orders-core';\nimport \{ ordersFeaturesModule \} from '@proj\/orders-features';\n\n\/\*\*/,
       );
     });
 
@@ -173,6 +173,17 @@ describe('composition-root generator', () => {
       expect(content).toContain('startOrders(container)');
     });
 
+    it('loads every core module, by context name, before any features module (TD-0027)', async () => {
+      tree.delete(ROOT_FILE);
+      await domain('zeta');
+
+      await compositionRootGenerator(tree, { project: APP });
+
+      expect(read()).toMatch(
+        /container\.load\(\s*billingCoreModule,\s*ordersCoreModule,\s*zetaCoreModule,\s*ordersFeaturesModule,?\s*\)/,
+      );
+    });
+
     it('returns an idempotent dispose that runs the disposers in reverse', () => {
       const content = read();
 
@@ -183,19 +194,30 @@ describe('composition-root generator', () => {
       );
     });
 
-    it('shows the fetch transport and its config port as the infrastructure binding (TD-0026)', () => {
+    it('binds the fetch transport and its config port before the modules load (TD-0026)', () => {
       const content = read();
+      const binding =
+        'container.bind(HttpTransport.$).to(FetchHttpTransport).inSingletonScope();';
 
+      expect(content).toContain(`\n  ${binding}`);
       expect(content).toContain(
-        '//    container.bind(HttpTransport.$).to(FetchHttpTransport).inSingletonScope();',
+        '\n  container.bind(FetchHttpTransportConfigPort.$).toConstantValue({',
       );
-      expect(content).toContain(
-        '//    container.bind(FetchHttpTransportConfigPort.$).toConstantValue({',
+      expect(content).toContain("baseUrl: 'https://api.example.com/',");
+      expect(content).not.toContain(`//    ${binding}`);
+      expect(content.indexOf(binding)).toBeLessThan(
+        content.indexOf('container.load('),
       );
-      expect(content).toContain(
-        '//      getFetchHttpTransportConfig: () => ({ baseUrl }),',
+      expect(content.indexOf('container.bind(EventBus.$)')).toBeLessThan(
+        content.indexOf(binding),
       );
       expect(content).not.toContain('HttpClient');
+    });
+
+    it("logs that the baseUrl is the application's to set", () => {
+      expect(log).toHaveBeenCalledWith(
+        expect.stringContaining('set the baseUrl'),
+      );
     });
 
     it('names HttpInterceptor.$ bindings: shared ones by the root, domain ones by their core module (TD-0027)', () => {
@@ -315,7 +337,7 @@ describe('composition-root generator', () => {
 
       it('imports the token from the shared contracts library and the bus from the kernel', () => {
         expect(read()).toContain(
-          `import { EventBus } from '${sharedContracts()}';`,
+          `import { EventBus, HttpTransport } from '${sharedContracts()}';`,
         );
         expect(read()).toContain(
           `import { DomainEventBus, type DomainEvent } from '@tactical-ddd/core';`,
@@ -356,7 +378,7 @@ describe('composition-root generator', () => {
       await compositionRootGenerator(tree, { project: APP });
 
       expect(read()).toContain(
-        `import { EventBus } from '@acme/kernel-contracts';`,
+        `import { EventBus, HttpTransport } from '@acme/kernel-contracts';`,
       );
     });
 
@@ -375,7 +397,7 @@ describe('composition-root generator', () => {
       await compositionRootGenerator(tree, { project: APP });
 
       expect(read()).toContain(
-        `import { EventBus } from '${sharedContracts()}';`,
+        `import { EventBus, HttpTransport } from '${sharedContracts()}';`,
       );
       expect(read()).not.toContain('@acme/a-contracts');
     });
@@ -399,7 +421,7 @@ describe('composition-root generator', () => {
       await compositionRootGenerator(tree, { project: APP });
 
       expect(read()).toContain(
-        `import { EventBus } from '@acme/base-contracts';`,
+        `import { EventBus, HttpTransport } from '@acme/base-contracts';`,
       );
       expect(read()).not.toContain('@acme/kernel-contracts');
     });
@@ -515,6 +537,99 @@ describe('composition-root generator', () => {
     });
   });
 
+  describe('the HTTP transport binding (TD-0026)', () => {
+    const BINDING =
+      'container.bind(HttpTransport.$).to(FetchHttpTransport).inSingletonScope();';
+    const ADAPTER =
+      'libs/shared/infrastructure/src/lib/fetch-http-transport.adapter.ts';
+    const INFRASTRUCTURE_MANIFEST = 'libs/shared/infrastructure/package.json';
+
+    const sharedInfrastructure = (): string =>
+      readJson<{ name: string }>(tree, INFRASTRUCTURE_MANIFEST).name;
+
+    beforeEach(async () => {
+      await domain('orders');
+    });
+
+    it('declares the shared infrastructure package in the app manifest', async () => {
+      tree.write('pnpm-lock.yaml', '');
+      addProjectConfiguration(tree, 'admin', {
+        root: 'apps/admin',
+        sourceRoot: 'apps/admin/src',
+        projectType: 'application',
+      });
+      writeJson(tree, 'apps/admin/package.json', { name: 'admin' });
+
+      await compositionRootGenerator(tree, { project: 'admin' });
+
+      expect(
+        readJson(tree, 'apps/admin/package.json').dependencies[
+          sharedInfrastructure()
+        ],
+      ).toBe('workspace:*');
+      expect(
+        tree.read('apps/admin/src/composition-root.ts', 'utf-8'),
+      ).toContain(`} from '${sharedInfrastructure()}';`);
+    });
+
+    it('keeps the bindings as comments when shared/infrastructure has no FetchHttpTransport', async () => {
+      tree.delete(ADAPTER);
+      tree.write('pnpm-lock.yaml', '');
+      writeJson(tree, 'apps/web/package.json', { name: 'web' });
+
+      await compositionRootGenerator(tree, { project: APP });
+
+      expect(read()).toContain(`//    ${BINDING}`);
+      expect(read()).not.toContain(`\n  ${BINDING}`);
+      expect(read()).toContain(
+        `import { EventBus } from '${sharedContracts()}';`,
+      );
+      expect(read()).not.toContain('FetchHttpTransport,');
+      expect(
+        readJson(tree, 'apps/web/package.json').dependencies,
+      ).not.toHaveProperty(sharedInfrastructure());
+    });
+
+    it('keeps the bindings as comments when the barrel does not export the adapter', async () => {
+      tree.write('libs/shared/infrastructure/src/index.ts', 'export {};\n');
+
+      await compositionRootGenerator(tree, { project: APP });
+
+      expect(read()).toContain(`//    ${BINDING}`);
+    });
+
+    it('keeps the bindings as comments without the shared contracts library', async () => {
+      removeSharedContracts();
+
+      await compositionRootGenerator(tree, { project: APP });
+
+      expect(read()).toContain(`//    ${BINDING}`);
+      expect(read()).not.toContain('FetchHttpTransport,');
+    });
+
+    it('ignores a platform variant of the shared infrastructure', async () => {
+      tree.delete(ADAPTER);
+      addProjectConfiguration(tree, 'shared-infrastructure-web', {
+        root: 'libs/shared/infrastructure-web',
+        sourceRoot: 'libs/shared/infrastructure-web/src',
+        projectType: 'library',
+        tags: ['scope:shared', 'type:infrastructure', 'platform:web'],
+      });
+      tree.write(
+        'libs/shared/infrastructure-web/src/lib/fetch-http-transport.adapter.ts',
+        '',
+      );
+      tree.write(
+        'libs/shared/infrastructure-web/src/index.ts',
+        "export * from './lib/fetch-http-transport.adapter';\n",
+      );
+
+      await compositionRootGenerator(tree, { project: APP });
+
+      expect(read()).toContain(`//    ${BINDING}`);
+    });
+  });
+
   describe('the kernel in the manifests (TD-0022)', () => {
     const ADMIN_MANIFEST = 'apps/admin/package.json';
 
@@ -589,7 +704,7 @@ describe('composition-root generator', () => {
       expect(adminDependencies()[contracts]).toBeUndefined();
     });
 
-    it('declares both packages in the app manifest when the root already exists', async () => {
+    it('declares nothing in the app manifest when the root already exists (TD-0017)', async () => {
       const mine = '// mine\n';
       addAdmin();
       tree.write('apps/admin/src/composition-root.ts', mine);
@@ -599,8 +714,7 @@ describe('composition-root generator', () => {
       expect(tree.read('apps/admin/src/composition-root.ts', 'utf-8')).toBe(
         mine,
       );
-      expect(adminDependencies()[CORE_PACKAGE]).toBe(coreVersion(tree));
-      expect(adminDependencies()[sharedContracts()]).toBeDefined();
+      expect(readJson(tree, ADMIN_MANIFEST)).toEqual({ name: 'admin' });
     });
 
     it('updates the app manifest idempotently on a second run', async () => {

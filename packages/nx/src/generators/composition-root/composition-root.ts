@@ -18,14 +18,12 @@ import type { CompositionRootGeneratorSchema } from './schema';
 import {
   APP_DEP_CONSTRAINT,
   PLATFORM_DEP_CONSTRAINTS,
+  extendBoundaryRule,
 } from '../init/module-boundaries';
+import { compositionRootPath } from '../../utils/composition-root-path';
 import { LibraryPlatform, LibraryScope, LibraryType } from '../../types';
 import { classifyAppPlatform } from '../../utils/classify-app-platform';
-import {
-  addMissingDepConstraints,
-  applyDepConstraints,
-  applyNodeBuiltinsBlock,
-} from '../../utils/eslint-module-boundaries';
+import { applyNodeBuiltinsBlock } from '../../utils/eslint-module-boundaries';
 import { info, warning } from '../../utils/logger';
 import { addProjectTags } from '../../utils/project-tags';
 import {
@@ -100,22 +98,35 @@ export async function compositionRootGenerator(
   const platform = tagApplication(tree, options.project, app, options.preset);
   const domains = discoverDomains(tree, projects, platform);
   const sharedContractsPackage = discoverSharedContracts(tree, projects);
-  const target = joinPathFragments(
-    app.sourceRoot ?? joinPathFragments(app.root, 'src'),
-    'composition-root.ts',
-  );
+  // The transport is bound live only when its port's token is importable too:
+  // `HttpTransport.$` lives in the shared contracts (TD-0026).
+  const sharedInfrastructurePackage =
+    sharedContractsPackage === undefined
+      ? undefined
+      : discoverFetchHttpTransport(tree, projects);
+  const target = compositionRootPath(app);
 
   const tasks: GeneratorCallback[] = [];
 
-  const modules = domains.flatMap((domain) => [
-    ...(domain.corePackage ? [domain.coreModule] : []),
-    ...(domain.featuresPackage ? [domain.featuresModule] : []),
-  ]);
+  // Every core module first, in context order (alphabetical), then every
+  // features module. A core module may bind interceptors on
+  // `HttpInterceptor.$`, and their load order is their chain order (TD-0027);
+  // a features module binds only screen-flow factories, so it follows.
+  const modules = [
+    ...domains.flatMap((domain) =>
+      domain.corePackage ? [domain.coreModule] : [],
+    ),
+    ...domains.flatMap((domain) =>
+      domain.featuresPackage ? [domain.featuresModule] : [],
+    ),
+  ];
   const startHooks = domains
     .filter((domain) => domain.corePackage)
     .map((domain) => domain.startHook);
 
-  if (tree.exists(target)) {
+  const created = !tree.exists(target);
+
+  if (!created) {
     // The file is the application's own wiring once it exists — bindings, config
     // objects, overrides — so it is never regenerated. Say what a fresh one
     // would load that this one does not, so a new domain is not forgotten.
@@ -148,7 +159,14 @@ export async function compositionRootGenerator(
       modules,
       startHooks,
       sharedContractsPackage: sharedContractsPackage ?? '',
+      sharedInfrastructurePackage: sharedInfrastructurePackage ?? '',
     });
+
+    if (sharedInfrastructurePackage !== undefined) {
+      info(
+        `${target} binds HttpTransport.$ to FetchHttpTransport from ${sharedInfrastructurePackage}: set the baseUrl of its FetchHttpTransportConfigPort binding (TD-0026).`,
+      );
+    }
 
     // The root imports inversify (ESM, `exports` only) and compiles the
     // domains' decorated `core` classes, so the application's tsconfigs need
@@ -192,8 +210,10 @@ export async function compositionRootGenerator(
   // imports, so `@nx/dependency-checks` has nothing to report. The sibling
   // libraries are declared through the workspace protocol (`workspace:*`, or
   // `*` under npm), never at their manifest version: they are linked, not
-  // published.
-  if (tree.exists(`${app.root}/package.json`)) {
+  // published. Only for a root this run wrote: an existing root is the
+  // application's own, and what it imports is not this generator's to guess
+  // (TD-0017).
+  if (created && tree.exists(`${app.root}/package.json`)) {
     const range = workspacePackageRange(tree);
     const dependencies: Record<string, string> = {
       [INVERSIFY_PACKAGE]: inversifyVersion(tree, declared),
@@ -204,6 +224,10 @@ export async function compositionRootGenerator(
     if (sharedContractsPackage !== undefined) {
       dependencies[CORE_PACKAGE] = coreVersion(tree, declared);
       dependencies[sharedContractsPackage] = range;
+    }
+    // The live transport binding imports the shared infrastructure (TD-0026).
+    if (sharedInfrastructurePackage !== undefined) {
+      dependencies[sharedInfrastructurePackage] = range;
     }
     for (const domain of domains) {
       for (const pkg of [domain.corePackage, domain.featuresPackage]) {
@@ -230,14 +254,10 @@ export async function compositionRootGenerator(
     );
   }
 
-  // The `type:app` entry is written through the replacing merge, as `init`
-  // writes it (TD-0018), so a workspace set up before it gets it too. The
-  // platform entries are added only when missing, so a workspace's own keys
-  // on them survive (TD-0021). The guard keeps a workspace without an ESLint
-  // config from being warned twice.
-  if (applyDepConstraints(tree, [APP_DEP_CONSTRAINT])) {
-    addMissingDepConstraints(tree, PLATFORM_DEP_CONSTRAINTS);
-  }
+  // The `type:app` entry and the platform entries (TD-0018, TD-0021). Only
+  // adds, as `init` does, so a workspace set up before them gets them and a
+  // workspace's own tags and keys on them survive (ADR-0012).
+  extendBoundaryRule(tree, [APP_DEP_CONSTRAINT, ...PLATFORM_DEP_CONSTRAINTS]);
 
   logMountingSnippet(options.preset);
 
@@ -485,18 +505,11 @@ export function discoverSharedContracts(
   tree: Tree,
   projects: Map<string, ProjectConfiguration>,
 ): string | undefined {
-  const candidates = [...projects]
-    .filter(([, project]) => {
-      const tags = project.tags ?? [];
-      return (
-        tags.includes(LibraryScope.Shared) &&
-        tags.includes(LibraryType.Contracts)
-      );
-    })
-    .sort(([, a], [, b]) => a.root.localeCompare(b.root));
-  const chosen =
-    candidates.find(([, project]) => project.root === SHARED_CONTRACTS_ROOT) ??
-    candidates[0];
+  const chosen = sharedProject(
+    projects,
+    LibraryType.Contracts,
+    SHARED_CONTRACTS_ROOT,
+  );
 
   if (!chosen) {
     return undefined;
@@ -506,8 +519,84 @@ export function discoverSharedContracts(
   return importPathOf(tree, projectName, project, pathAliases(tree));
 }
 
+/**
+ * The import path of the platform-free shared infrastructure library when it
+ * holds the `FetchHttpTransport` the shared-kernel generator writes there
+ * (TD-0026) — the adapter file sits in `src/lib/` and the barrel exports it —
+ * or `undefined` otherwise. The library is the project tagged `scope:shared`
+ * and `type:infrastructure` with no `platform:*` tag; `libs/shared/infrastructure`
+ * wins over others, then the first by root.
+ */
+export function discoverFetchHttpTransport(
+  tree: Tree,
+  projects: Map<string, ProjectConfiguration>,
+): string | undefined {
+  const chosen = sharedProject(
+    projects,
+    LibraryType.Infrastructure,
+    SHARED_INFRASTRUCTURE_ROOT,
+  );
+
+  if (!chosen) {
+    return undefined;
+  }
+
+  const [projectName, project] = chosen;
+  const sourceRoot =
+    project.sourceRoot ?? joinPathFragments(project.root, 'src');
+  const adapter = joinPathFragments(
+    sourceRoot,
+    'lib',
+    FETCH_HTTP_TRANSPORT_FILE,
+  );
+
+  if (
+    !tree.isFile(`${adapter}.ts`) ||
+    !(tree.read(barrelOf(project), 'utf-8') ?? '').includes(
+      FETCH_HTTP_TRANSPORT_FILE,
+    )
+  ) {
+    return undefined;
+  }
+
+  return importPathOf(tree, projectName, project, pathAliases(tree));
+}
+
+/**
+ * The platform-free shared project of a `type:*` tag: tagged `scope:shared`
+ * and `type`, with no `platform:*` tag. `preferredRoot` wins, else the first
+ * by root, so the choice does not depend on the order projects are read in.
+ */
+function sharedProject(
+  projects: Map<string, ProjectConfiguration>,
+  type: LibraryType,
+  preferredRoot: string,
+): [string, ProjectConfiguration] | undefined {
+  const candidates = [...projects]
+    .filter(([, project]) => {
+      const tags = project.tags ?? [];
+      return (
+        tags.includes(LibraryScope.Shared) &&
+        tags.includes(type) &&
+        !PLATFORM_TAGS.some((tag) => tags.includes(tag))
+      );
+    })
+    .sort(([, a], [, b]) => a.root.localeCompare(b.root));
+
+  return (
+    candidates.find(([, project]) => project.root === preferredRoot) ??
+    candidates[0]
+  );
+}
+
 /** Where the shared-kernel generator puts the shared contracts (CLAUDE §7). */
 const SHARED_CONTRACTS_ROOT = 'libs/shared/contracts';
+
+/** Where the shared-kernel generator puts the platform-free adapters (CLAUDE §7). */
+const SHARED_INFRASTRUCTURE_ROOT = 'libs/shared/infrastructure';
+
+/** The adapter file the shared-kernel generator writes, without `.ts` (TD-0026). */
+const FETCH_HTTP_TRANSPORT_FILE = 'fetch-http-transport.adapter';
 
 /** The barrel file of a library: `<sourceRoot>/index.ts`. */
 function barrelOf(project: ProjectConfiguration): string {

@@ -117,6 +117,38 @@ describe('classifyAppPlatform', () => {
       expect(result.source).toBe('config');
       expect(result.reason).toContain('@nestjs/core');
     });
+
+    // Inferred tasks: the build target has no executor options; the config
+    // file the plugin infers it from names the run-time.
+    it.each([
+      [
+        'webpack.config.js',
+        "module.exports = composePlugins(withNx(), () => ({ plugins: [new NxAppWebpackPlugin({ target: 'node', compiler: 'tsc' })] }));",
+      ],
+      ['rspack.config.ts', 'export default { target: "node" };'],
+    ])('classifies %s with a node target', (file, content) => {
+      const project = addApp();
+      tree.write(`${ROOT}/${file}`, content);
+
+      const result = classifyAppPlatform(tree, project);
+
+      expect(result.platform).toBe(LibraryPlatform.Node);
+      expect(result.source).toBe('config');
+      expect(result.reason).toContain(file);
+    });
+
+    it('prefers a webpack.config.* node target over an index.html', () => {
+      const project = addApp();
+      tree.write(
+        `${ROOT}/webpack.config.js`,
+        "module.exports = { target: 'node' };",
+      );
+      tree.write(`${ROOT}/src/index.html`, '');
+
+      expect(classifyAppPlatform(tree, project).platform).toBe(
+        LibraryPlatform.Node,
+      );
+    });
   });
 
   describe('web', () => {
@@ -143,6 +175,26 @@ describe('classifyAppPlatform', () => {
       expect(result.platform).toBe(LibraryPlatform.Web);
       expect(result.source).toBe('config');
       expect(result.reason).toContain('@nx/webpack:webpack');
+    });
+
+    it('classifies a webpack.config.* with a web target', () => {
+      const project = addApp();
+      tree.write(
+        `${ROOT}/webpack.config.js`,
+        "module.exports = { plugins: [new NxAppWebpackPlugin({ target: 'web' })] };",
+      );
+
+      const result = classifyAppPlatform(tree, project);
+
+      expect(result.platform).toBe(LibraryPlatform.Web);
+      expect(result.reason).toContain('webpack.config.js');
+    });
+
+    it('does not take a webpack.config.* without a target for either', () => {
+      const project = addApp();
+      tree.write(`${ROOT}/webpack.config.js`, 'module.exports = {};');
+
+      expect(classifyAppPlatform(tree, project).platform).toBeUndefined();
     });
 
     it('does not take a webpack build without a target for web', () => {

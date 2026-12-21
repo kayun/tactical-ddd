@@ -16,9 +16,11 @@ interface PackageJson {
 
 /**
  * Adds the `tags` a project does not carry yet, where the workspace keeps its
- * tags: `<root>/project.json` `tags`, or `<root>/package.json` `nx.tags` when
- * the project has no `project.json`. A tag is never removed or reordered, and
- * a call that adds nothing writes nothing. Returns the tags it added.
+ * tags: the file that already lists them — `<root>/project.json` `tags`, else
+ * `<root>/package.json` `nx.tags` — and, when neither does, `project.json` if
+ * the project has one, else `package.json`. A tag is never removed or
+ * reordered, and a call that adds nothing writes nothing. Returns the tags it
+ * added.
  *
  * `updateProjectConfiguration` is not used: on the `package.json` shape it
  * writes the whole configuration `getProjects` read back into `nx`.
@@ -31,7 +33,17 @@ export function addProjectTags(
   const projectJson = joinPathFragments(project.root, 'project.json');
   const packageJson = joinPathFragments(project.root, 'package.json');
 
-  if (tree.exists(projectJson)) {
+  const hasProjectJson = tree.exists(projectJson);
+  const hasPackageJson = tree.exists(packageJson);
+  // A project.json without `tags` beside a package.json that lists `nx.tags`:
+  // the tags live in the manifest, so they are added there.
+  const tagsInManifest =
+    hasPackageJson &&
+    readJson<PackageJson>(tree, packageJson).nx?.tags !== undefined &&
+    (!hasProjectJson ||
+      readJson<ProjectJson>(tree, projectJson).tags === undefined);
+
+  if (hasProjectJson && !tagsInManifest) {
     return appendMissing<ProjectJson>(
       tree,
       projectJson,
@@ -41,7 +53,7 @@ export function addProjectTags(
     );
   }
 
-  if (tree.exists(packageJson)) {
+  if (hasPackageJson) {
     return appendMissing<PackageJson>(
       tree,
       packageJson,
