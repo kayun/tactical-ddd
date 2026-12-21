@@ -71,10 +71,11 @@ Names outside the table, on purpose: `index.ts` (the barrel); a React hook or
 Vue composable named by the framework's own prefix (`hooks/use-<x>.ts`,
 `composables/use-<x>.ts`); `*.spec.ts`, which takes the full name of its
 subject (`sign-in.use-case.spec.ts`) and sits beside it; `.gitkeep`; and the
-`README.md` a generator writes at a library's root. A file without a role
-suffix under `src/lib/` is a private helper of the folder it sits in — a pure
-function, a constant — never a class a module binds and never a subclass of a
-kernel primitive.
+`README.md` a generator writes at a library's root; and the guide for agents a
+generator writes there, named like the workspace's root guide (`AGENTS.md` or
+`CLAUDE.md`). A file without a role suffix under `src/lib/` is a private
+helper of the folder it sits in — a pure function, a constant — never a class
+a module binds and never a subclass of a kernel primitive.
 
 **`.interface.ts` is published, `.port.ts` is not.** A `contracts` library
 holds no `.port.ts`; a `core` and a `ports` library hold no `.interface.ts`.

@@ -1,6 +1,6 @@
 # TD-0007 — Generators own scaffolding; dev-time never leaks into run-time
 
-- **Status:** accepted
+- **Status:** accepted; amended 2026-12-22
 - **Date:** 2026-08-09
 - **Scope:** `@tactical-ddd/nx` (dev-time) versus `@tactical-ddd/core` and framework bindings (run-time)
 
@@ -33,7 +33,9 @@ Where they put each library is
 code. Runtime primitives (`Entity`, `ValueObject`, `UseCase`, `DomainError`) ship
 separately in `@tactical-ddd/core`, with framework bindings in their own packages.
 
-Files _inside_ generated layers are written by hand, following
+A file _inside_ a generated layer may be written by an element generator,
+which adds files to a library and never rewrites a file the workspace owns.
+Writing it by hand stays valid. Either way it follows
 [TD-0004](./TD-0004-inward-dependencies-inside-core.md).
 
 ## Rejected alternatives
@@ -60,13 +62,25 @@ Files _inside_ generated layers are written by hand, following
   markers, carries the plugin version and a digest;
   `nx g @tactical-ddd/nx:agents-context-sync` (and `nx migrate` to a release)
   rewrites both, `--check` fails on a stale one in CI, and the guide's text
-  outside the markers is the team's and is never rewritten. A guide an earlier
-  release wrote without the markers is brought under them once: replaced when
-  it is that guide unedited, or, when the team only appended sections after
-  it, the generated part is replaced and those sections are kept verbatim; a
+  outside the markers is the team's and is never rewritten. The same holds for
+  a library guide and for skills. A library guide is the file at a library's
+  root named like the workspace's guide (`AGENTS.md`, or `CLAUDE.md` when that
+  is the guide in use), and its generated section sits between the same
+  `tactical-ddd:guide` markers. Skills are the folders copied into the
+  directory given as `--skillsDirectory`. Only folders named `tactical-ddd-*`
+  there are the generator's: each is stamped, re-synced and checked, and one
+  this release no longer ships is removed. Any other folder in that directory
+  is never touched. A guide an earlier release wrote without the markers is
+  brought under them once: replaced when it is that guide unedited, or, when
+  the team only appended sections after it, the generated part is replaced
+  and those sections are kept verbatim; a
   guide edited inside the generated text is left as it is, with a hint.
 - Generators use the Nx `Tree` for all file operations and call `formatFiles`
   last, so a generator run is reviewable as a single diff.
+- A generator that adds a file inside an existing layer only adds things: the
+  new file and the lines that wire it. It changes no existing line of a file
+  the team owns. If it cannot add safely, it writes nothing there and logs
+  what to add.
 - A generator writes what its output imports: a `domain` run that writes
   `core` or a framework `features` library in a context without `contracts`
   creates `contracts` too, since both import `<Name>Facade` from it; a run
@@ -81,9 +95,14 @@ Files _inside_ generated layers are written by hand, following
 - A domain has a `core` facade implementation but no interface in its
   `contracts`, or vice versa.
 - The same manual fix appears in several projects' generated files.
+- A generator run whose diff changes or removes an existing line of a file
+  inside a layer, instead of adding one.
 - A team rule written between the `tactical-ddd:guide` markers of `AGENTS.md`,
   or an edit to a stamped copy under `docs/adr/td/` — the next sync replaces
   both.
+- An edit between the `tactical-ddd:guide` markers of a library's guide, or a
+  hand edit inside a stamped `tactical-ddd-*` skill folder — the next sync
+  replaces both.
 
 ## Related
 
