@@ -239,6 +239,24 @@ describe('agentsContextSyncGenerator', () => {
       expect(guide).not.toContain('`Store`');
     });
 
+    it('describes the HTTP boundary: HttpError, the failure hook and interceptors bound on HttpInterceptor.$ (TD-0027)', async () => {
+      const guide = await createdGuide();
+
+      expect(guide).toContain('HttpError');
+      expect(guide).toContain('failure(');
+      expect(guide).toContain('HttpInterceptor.$');
+      expect(guide).toContain(
+        'core/src/lib/infrastructure/interceptors/<x>.interceptor.ts',
+      );
+      expect(guide).toContain('`.interceptor.ts`');
+      expect(guide).toContain('bound by `<name>CoreModule`');
+      expect(guide.replace(/\s+/g, ' ')).toContain('names no status code');
+      expect(guide).toContain('TD-0027');
+      expect(guide).not.toContain('FetchHttpTransportError');
+      expect(guide).not.toContain('attaches policies');
+      expect(guide).not.toContain('attached by `start<Name>`');
+    });
+
     it('says where Loadable is created', async () => {
       const guide = await createdGuide();
 

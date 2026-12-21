@@ -61,6 +61,8 @@ jest.mock('@nx/react', () => ({
 const APP = 'web';
 const ROOT_FILE = 'apps/web/src/composition-root.ts';
 const SHARED_CONTRACTS_MANIFEST = 'libs/shared/contracts/package.json';
+const INTERCEPTOR_BINDING =
+  '//    container.bind(HttpInterceptor.$).to(<X>Interceptor).inSingletonScope();';
 
 describe('composition-root generator', () => {
   let tree: Tree;
@@ -193,6 +195,24 @@ describe('composition-root generator', () => {
         '//      getFetchHttpTransportConfig: () => ({ baseUrl }),',
       );
       expect(content).not.toContain('HttpClient');
+    });
+
+    it('names HttpInterceptor.$ bindings: shared ones by the root, domain ones by their core module (TD-0027)', () => {
+      const content = read();
+      const interceptorLines = content
+        .split('\n')
+        .filter((line) => line.includes('HttpInterceptor'));
+
+      expect(content).toContain(INTERCEPTOR_BINDING);
+      expect(content).toContain('`<domain>CoreModule`, never by a start hook');
+      expect(content).toContain('the modules load below');
+      expect(interceptorLines.length).toBeGreaterThan(0);
+      interceptorLines.forEach((line) =>
+        expect(line.trimStart().startsWith('//')).toBe(true),
+      );
+      expect(content.indexOf(INTERCEPTOR_BINDING)).toBeLessThan(
+        content.indexOf('container.load('),
+      );
     });
 
     it('declares the container and the loaded packages in the app manifest when it has one', async () => {
@@ -429,6 +449,10 @@ describe('composition-root generator', () => {
         expect(live).not.toContain('DomainEventBus');
         expect(live).not.toContain('EventBus.$');
         expect(live).not.toContain('import { EventBus }');
+      });
+
+      it('still names the HttpInterceptor.$ binding in a comment (TD-0027)', () => {
+        expect(read()).toContain(INTERCEPTOR_BINDING);
       });
     });
 

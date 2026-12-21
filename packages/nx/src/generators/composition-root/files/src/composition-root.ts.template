@@ -67,6 +67,15 @@ export const initAppContainer = (): AppContainer => {
   //    });
   //    container.bind(<Domain>ConfigPort.$).toConstantValue(config);
 
+  //    Then the business-agnostic HTTP interceptors of the shared
+  //    infrastructure, on `HttpInterceptor.$` from the shared contracts
+  //    (TD-0027). Bound before any module loads, they run outermost, in
+  //    binding order. A domain's interceptors are bound by its
+  //    `<domain>CoreModule`, never by a start hook; their order is the order
+  //    the modules load below, so a module whose interceptor must run first
+  //    is loaded first:
+  //    container.bind(HttpInterceptor.$).to(<X>Interceptor).inSingletonScope();
+
   // 2. Domain modules — core bindings first, then the screen-flow modules.
 <% if (modules.length > 0) { -%>
   container.load(
@@ -78,7 +87,7 @@ export const initAppContainer = (): AppContainer => {
   // container.load(<domain>CoreModule, <domain>FeaturesModule);
 <% } -%>
 
-  // 3. Start hooks: policies and long-lived actors, undone by `dispose`.
+  // 3. Start hooks: long-lived actors (no interceptor), undone by `dispose`.
 <% if (startHooks.length > 0) { -%>
   const disposers: Array<() => void> = [
 <% startHooks.forEach(function (hook) { -%>
