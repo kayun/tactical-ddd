@@ -9,6 +9,8 @@ import {
   ensureContainerJestPreset,
   JEST_CONFIG_FILES,
   KERNEL_TRANSFORM_IGNORE_PATTERN,
+  transformIgnorePatternFor,
+  transformPatternFor,
 } from './jest-container-transform';
 
 const ROOT = 'libs/orders/core';
@@ -557,7 +559,7 @@ describe('applyContainerJestTransform with the kernel (an application)', () => {
     expect(warn).not.toHaveBeenCalled();
   });
 
-  it('reports, rather than overrides, a transformIgnorePatterns without the kernel', () => {
+  it('extends a transformIgnorePatterns of its own that names the container only', () => {
     const config = APP_CONFIG.replace(
       'moduleFileExtensions',
       `${PRESET_ENTRY}\n  moduleFileExtensions`,
@@ -566,11 +568,8 @@ describe('applyContainerJestTransform with the kernel (an application)', () => {
 
     applyContainerJestTransform(tree, APP_ROOT, { kernel: true });
 
-    expect(read()).toBe(config);
-    expect(warn).toHaveBeenCalledTimes(1);
-    expect(warn).toHaveBeenCalledWith(
-      expect.stringContaining('inversify|@inversifyjs|@tactical-ddd/core'),
-    );
+    expect(read()).toBe(config.replace(PRESET_ENTRY, KERNEL_ENTRY));
+    expect(warn).not.toHaveBeenCalled();
   });
 
   it('reports, rather than overrides, a framework preset', () => {
@@ -650,5 +649,202 @@ export default {
     ).toBeUndefined();
     expect(preset()).toBe(WORKSPACE_PRESET);
     expect(warn).not.toHaveBeenCalled();
+  });
+});
+
+describe('applyContainerJestTransform with a bindings package (a features library)', () => {
+  const FEATURES_ROOT = 'libs/orders/features';
+  const BINDINGS_PATTERN =
+    'node_modules/(?!(inversify|@inversifyjs|@tactical-ddd/core|@tactical-ddd/react)/)';
+  const FEATURES_CONFIG = BABEL_JEST_CONFIG;
+
+  /** What `@nx/react-native` writes for a library (`addJest`). */
+  const REACT_NATIVE_CONFIG = `/// <reference types="jest" />
+/// <reference types="node" />
+module.exports = {
+  displayName: 'orders-features',
+  preset: 'react-native',
+  resolver: '@nx/jest/plugins/resolver',
+  moduleFileExtensions: ['ts', 'js', 'html', 'tsx', 'jsx'],
+  setupFilesAfterEnv: ['<rootDir>/src/test-setup.ts'],
+  moduleNameMapper: {
+    '[.]svg$': '@nx/react-native/plugins/jest/svg-mock'
+  },
+  transform: {
+    '^.+[.](js|ts|tsx)$': [
+      'babel-jest',
+      {
+        configFile: __dirname + '/.babelrc.js',
+      },
+    ],
+    '^.+[.](bmp|gif|jpg|jpeg|mp4|png|psd|svg|webp)$': require.resolve(
+      'react-native/jest/assetFileTransformer.js'
+    ),
+  },
+  transformIgnorePatterns: [
+    'node_modules/(?!(.pnpm/.+/node_modules/)?(react-native|@react-native(-community)?)/)',
+  ],
+  coverageDirectory: '../../../coverage/libs/orders/features'
+};`;
+
+  let tree: Tree;
+  let warn: jest.SpyInstance;
+
+  const read = (file = 'jest.config.ts') =>
+    tree.read(`${FEATURES_ROOT}/${file}`, 'utf-8') ?? '';
+
+  beforeEach(() => {
+    tree = createTreeWithEmptyWorkspace();
+    tree.write('jest.preset.js', WORKSPACE_PRESET);
+    warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+  });
+
+  afterEach(() => {
+    warn.mockRestore();
+  });
+
+  it('names the container, the kernel and the bindings in one lookahead', () => {
+    expect(
+      transformIgnorePatternFor(['@tactical-ddd/core', '@tactical-ddd/react']),
+    ).toBe(BINDINGS_PATTERN);
+
+    const pattern = new RegExp(BINDINGS_PATTERN);
+    for (const path of [
+      '/ws/node_modules/inversify/lib/index.js',
+      '/ws/node_modules/@tactical-ddd/core/index.js',
+      '/ws/node_modules/@tactical-ddd/react/index.js',
+    ]) {
+      expect(pattern.test(path)).toBe(false);
+    }
+    expect(pattern.test('/ws/node_modules/@tactical-ddd/vue/index.js')).toBe(
+      true,
+    );
+    expect(pattern.test('/ws/node_modules/react/index.js')).toBe(true);
+  });
+
+  it('writes the three packages into a babel-jest features config and compiles them with preset-env', () => {
+    tree.write(`${FEATURES_ROOT}/jest.config.ts`, FEATURES_CONFIG);
+
+    const install = applyContainerJestTransform(tree, FEATURES_ROOT, {
+      bindings: '@tactical-ddd/react',
+    });
+    const config = read();
+
+    expect(config).toContain(
+      `transformIgnorePatterns: ['${BINDINGS_PATTERN}'],`,
+    );
+    expect(config).toContain(
+      `'${transformPatternFor(['@tactical-ddd/core', '@tactical-ddd/react'])}': [`,
+    );
+    expect(config).toContain(BABEL_PRESET_ENV_PACKAGE);
+    // The key is written inside a quoted JS literal, so its backslashes are
+    // escaped once more than the regular expression jest builds from it.
+    const key = transformPatternFor([
+      '@tactical-ddd/core',
+      '@tactical-ddd/react',
+    ]).replace(/\\\\/g, '\\');
+    expect(
+      new RegExp(key).test('/ws/node_modules/@tactical-ddd/react/index.js'),
+    ).toBe(true);
+    expect(
+      new RegExp(key).test('/ws/node_modules/@tactical-ddd/vue/index.js'),
+    ).toBe(false);
+    expect(install).toBeDefined();
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it('is idempotent', () => {
+    tree.write(`${FEATURES_ROOT}/jest.config.ts`, FEATURES_CONFIG);
+
+    applyContainerJestTransform(tree, FEATURES_ROOT, {
+      bindings: '@tactical-ddd/react',
+    });
+    const once = read();
+    applyContainerJestTransform(tree, FEATURES_ROOT, {
+      bindings: '@tactical-ddd/react',
+    });
+
+    expect(read()).toBe(once);
+  });
+
+  it('extends the react-native list instead of replacing it, and compiles the packages with preset-env', () => {
+    tree.write(`${FEATURES_ROOT}/jest.config.cts`, REACT_NATIVE_CONFIG);
+
+    const install = applyContainerJestTransform(tree, FEATURES_ROOT, {
+      bindings: '@tactical-ddd/react',
+    });
+    const config = read('jest.config.cts');
+
+    expect(config).toContain(
+      `'node_modules/(?!(.pnpm/.+/node_modules/)?(react-native|@react-native(-community)?|inversify|@inversifyjs|@tactical-ddd/core|@tactical-ddd/react)/)',`,
+    );
+    expect(config.match(/transformIgnorePatterns/g)).toHaveLength(1);
+    expect(config).toContain("preset: 'react-native'");
+    expect(config).toContain(BABEL_PRESET_ENV_PACKAGE);
+    expect(install).toBeDefined();
+    expect(warn).not.toHaveBeenCalled();
+
+    const pattern = new RegExp(
+      'node_modules/(?!(.pnpm/.+/node_modules/)?(react-native|@react-native(-community)?|inversify|@inversifyjs|@tactical-ddd/core|@tactical-ddd/react)/)',
+    );
+    for (const path of [
+      '/ws/node_modules/react-native/index.js',
+      '/ws/node_modules/@react-native-community/x/index.js',
+      '/ws/node_modules/inversify/lib/index.js',
+      '/ws/node_modules/@tactical-ddd/react/index.js',
+    ]) {
+      expect(pattern.test(path)).toBe(false);
+    }
+    expect(pattern.test('/ws/node_modules/lodash/index.js')).toBe(true);
+  });
+
+  it('leaves an extended react-native config alone on a second run', () => {
+    tree.write(`${FEATURES_ROOT}/jest.config.cts`, REACT_NATIVE_CONFIG);
+
+    applyContainerJestTransform(tree, FEATURES_ROOT, {
+      bindings: '@tactical-ddd/react',
+    });
+    const once = read('jest.config.cts');
+    applyContainerJestTransform(tree, FEATURES_ROOT, {
+      bindings: '@tactical-ddd/react',
+    });
+
+    expect(read('jest.config.cts')).toBe(once);
+  });
+
+  it('adds only the missing packages to a list that names some of them', () => {
+    const config = TS_JEST_CONFIG.replace(
+      'moduleFileExtensions',
+      `${PRESET_ENTRY}\n  moduleFileExtensions`,
+    );
+    tree.write(`${FEATURES_ROOT}/jest.config.ts`, config);
+
+    applyContainerJestTransform(tree, FEATURES_ROOT, {
+      bindings: '@tactical-ddd/react',
+    });
+
+    expect(read()).toContain(
+      `transformIgnorePatterns: ['${BINDINGS_PATTERN}'],`,
+    );
+    expect(read().match(/inversify\|/g)).toHaveLength(1);
+  });
+
+  it('reports a list of several entries, naming every package to add', () => {
+    const config = TS_JEST_CONFIG.replace(
+      'moduleFileExtensions',
+      "transformIgnorePatterns: ['node_modules/(?!(lodash-es)/)', '\\\\.pnp\\\\.[^\\\\/]+$'],\n  moduleFileExtensions",
+    );
+    tree.write(`${FEATURES_ROOT}/jest.config.ts`, config);
+
+    applyContainerJestTransform(tree, FEATURES_ROOT, {
+      bindings: '@tactical-ddd/react',
+    });
+
+    expect(read()).toBe(config);
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining(
+        'inversify|@inversifyjs|@tactical-ddd/core|@tactical-ddd/react',
+      ),
+    );
   });
 });

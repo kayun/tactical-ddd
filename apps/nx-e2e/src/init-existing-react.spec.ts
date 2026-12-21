@@ -5,6 +5,7 @@ import { join } from 'path';
 import {
   cleanupProject,
   createTestProject,
+  createWorkspaceReader,
   WORKSPACE_TYPES,
 } from './test-utils';
 
@@ -142,6 +143,49 @@ describe.each(WORKSPACE_TYPES)(
 
         expect(dependencies['react']).toBe(REACT_PINNED);
         expect(dependencies['react-dom']).toBe(REACT_PINNED);
+      });
+
+      it('runs a spec of the generated hook green under nx test', () => {
+        // The hook calls `useInjection` from `@tactical-ddd/react`, which loads
+        // the kernel: both ship ESM only, like the container, so the features
+        // library's jest config has to let all three through (ADR-0008).
+        const ws = createWorkspaceReader(projectDirectory);
+        const spec = `import { DIProvider } from '@tactical-ddd/react';
+import { Container } from 'inversify';
+import { createElement } from 'react';
+import { renderToString } from 'react-dom/server';
+
+import { BillingFacade } from '${PREFIX}/${DOMAIN}-contracts';
+
+import { useBillingFacade } from './use-${DOMAIN}-facade';
+
+describe('useBillingFacade', () => {
+  it('resolves the facade from the container of the nearest DIProvider', () => {
+    const facade = {} as BillingFacade;
+    const container = new Container();
+    container.bind(BillingFacade.$).toConstantValue(facade);
+    let resolved: BillingFacade | undefined;
+    const Probe = () => {
+      resolved = useBillingFacade();
+      return null;
+    };
+
+    renderToString(createElement(DIProvider, { container }, createElement(Probe)));
+
+    expect(resolved).toBe(facade);
+  });
+});
+`;
+
+        const output = ws.withFiles(
+          {
+            [`libs/${DOMAIN}/features/src/lib/hooks/use-${DOMAIN}-facade.spec.ts`]:
+              spec,
+          },
+          () => ws.testOutput(`${PREFIX}/${DOMAIN}-features`),
+        );
+
+        expect(output).toBe('');
       });
 
       it('does not duplicate the React runtime into devDependencies', () => {

@@ -25,7 +25,7 @@ Three facts of the toolchain shape the answer:
   `bundler` is rejected next to `module: commonjs` (TS5095).
 - Jest runs CommonJS and skips `node_modules`, so the first spec that imports
   a module or a facade fails with "Cannot use import statement outside a
-  module". A framework jest preset (`react-native`) brings its own
+  module". A framework jest preset (`react-native`) comes with its own
   `transformIgnorePatterns`, which an override would silently drop, and
   `babel-jest` with the React presets cannot parse the container without a
   transform of its own.
@@ -52,16 +52,18 @@ Three facts of the toolchain shape the answer:
 
 **Who gets which.**
 
-| Project                                                                                                     | Generator                 | Compiler helper                               | Jest transform       |
-| ----------------------------------------------------------------------------------------------------------- | ------------------------- | --------------------------------------------- | -------------------- |
-| `contracts`, `ports`, `shared/contracts`                                                                    | `domain`, `shared-kernel` | `applyExportsAwareResolution`                 | none                 |
-| a scaffolded `features`                                                                                     | `domain`                  | `applyDecoratorCompilerOptions`               | container            |
-| `core`, `infrastructure-<platform>`, `shared/infrastructure`, `shared/infrastructure-<platform>` it creates | `domain`, `shared-kernel` | `applyDecoratorCompilerOptions`               | container and kernel |
-| the application, with a root it creates                                                                     | `composition-root`        | `applyDecoratorCompilerOptions` (app configs) | container and kernel |
+| Project                                                                                                     | Generator                 | Compiler helper                               | Jest transform                              |
+| ----------------------------------------------------------------------------------------------------------- | ------------------------- | --------------------------------------------- | ------------------------------------------- |
+| `contracts`, `ports`, `shared/contracts`                                                                    | `domain`, `shared-kernel` | `applyExportsAwareResolution`                 | none                                        |
+| a scaffolded `features`                                                                                     | `domain`                  | `applyDecoratorCompilerOptions`               | container, kernel and the preset's bindings |
+| `core`, `infrastructure-<platform>`, `shared/infrastructure`, `shared/infrastructure-<platform>` it creates | `domain`, `shared-kernel` | `applyDecoratorCompilerOptions`               | container and kernel                        |
+| the application, with a root it creates                                                                     | `composition-root`        | `applyDecoratorCompilerOptions` (app configs) | container and kernel                        |
 
 `core` and the infrastructure libraries get the kernel entry because their
 code loads the kernel as a value (an entity, a resolver, `HttpError`,
-`interceptTransport`); the application gets it for the root spec
+`interceptTransport`); the application gets it for the root spec; a
+`features` library calls its bindings package (`useInjection`), which loads
+the kernel
 ([ADR-0008](./0008-composition-root-writes-a-kernel-jest-transform-for-the-root-spec.md)).
 
 **The container's jest transform.** `init` — and, for a project on the
@@ -70,20 +72,24 @@ workspace preset, `applyContainerJestTransform` itself — writes
 into the workspace's `jest.preset.*`, as the last entry of the exported object
 so it follows the `...nxPreset` spread, and only when the preset has no list
 of its own (one it has is reported, not rewritten).
-`applyContainerJestTransform(tree, root, { kernel? })` then edits the
+`applyContainerJestTransform(tree, root, { kernel?, bindings? })` then edits the
 project's `jest.config.{cts,ts,cjs,js,mjs}`:
 
 - on the workspace preset that names the container, it writes no
   `transformIgnorePatterns`; without a preset it writes the pattern into the
   project config;
-- with `kernel`, it writes the superset entry naming the container and
-  `@tactical-ddd/core` into the project config whatever the preset says,
-  because the preset names the container only;
-- a config on a framework preset, or one with a hand-written list that lacks
-  the container (or, with `kernel`, the kernel), gets a warning naming the
-  packages to add, and nothing is written;
-- a `babel-jest` config also gets a `transform` entry for the container's
-  (and the kernel's) `.js` files, compiled by `@babel/preset-env` with
+- with `kernel`, or `bindings`, it writes the superset entry naming the
+  container, `@tactical-ddd/core` and the bindings package into the project
+  config whatever the preset says, because the preset names the container
+  only;
+- a list of the config's own that is one negative lookahead over package
+  names — the one `@nx/react-native` writes, or a hand-written one — gets the
+  missing packages added to its last group;
+- a config on a framework preset without a list of its own, or with a list of
+  another shape, gets a warning naming the packages to add, and nothing is
+  written;
+- a `babel-jest` config also gets a `transform` entry for the `.js` files of
+  the packages it lets through, compiled by `@babel/preset-env` with
   `babelrc: false` and `configFile: false`; `@babel/preset-env` is added to
   the workspace's `devDependencies` at `^7.23.2` only when it manages none,
   and the install callback is returned to the generator.
@@ -102,8 +108,10 @@ A config that already names what it needs is left alone.
 - **A `transformIgnorePatterns` written into every project config.** It
   duplicates the preset's entry, and an override in a project on a framework
   preset drops that preset's own list.
-- **Rewriting a framework preset's or a hand-written list.** The generator
-  cannot know what the list must keep; it reports the packages to add.
+- **Replacing a framework preset's or a hand-written list.** The generator
+  cannot know what the list must keep. It only adds names to the last group of
+  a single negative lookahead, which keeps everything the list let through,
+  and reports the packages to add for any other list.
 
 ## Consequences for code
 
@@ -111,7 +119,8 @@ A config that already names what it needs is left alone.
   `infrastructure-<platform>`, a `shared/infrastructure` or a
   `shared/infrastructure-<platform>` calls `applyDecoratorCompilerOptions` and
   `applyContainerJestTransform` and pushes the returned install callback;
-  the call for a `core` or an infrastructure library passes `kernel: true`
+  the call for a `core` or an infrastructure library passes `kernel: true`,
+  the call for a `features` library passes the preset's bindings package
   (ADR-0008).
 - Every step that writes a `contracts`, `ports` or `shared/contracts` calls
   `applyExportsAwareResolution`.

@@ -1136,6 +1136,44 @@ describe('domain generator', () => {
       mockReactNativeLibraryGenerator.mockClear();
     });
 
+    it('extends the react-native jest list of features with the container, the kernel and the bindings', async () => {
+      mockReactNativeLibraryGenerator.mockImplementation(
+        async (t: Tree, opts: StubLibraryOptions) => {
+          const root = (opts as { directory: string }).directory;
+          t.write(
+            `${root}/jest.config.cts`,
+            [
+              'module.exports = {',
+              "  preset: 'react-native',",
+              '  transform: {',
+              "    '^.+[.](js|ts|tsx)$': ['babel-jest', { configFile: __dirname + '/.babelrc.js' }],",
+              '  },',
+              '  transformIgnorePatterns: [',
+              "    'node_modules/(?!(.pnpm/.+/node_modules/)?(react-native|@react-native(-community)?)/)',",
+              '  ],',
+              '};',
+            ].join('\n'),
+          );
+          return () => undefined as void;
+        },
+      );
+
+      try {
+        await domainGenerator(tree, rnOptions);
+      } finally {
+        mockReactNativeLibraryGenerator.mockImplementation(
+          stubLibraryGenerator,
+        );
+      }
+
+      const features =
+        tree.read('libs/orders/features/jest.config.cts', 'utf-8') ?? '';
+      expect(features).toContain(
+        "'node_modules/(?!(.pnpm/.+/node_modules/)?(react-native|@react-native(-community)?|inversify|@inversifyjs|@tactical-ddd/core|@tactical-ddd/react)/)',",
+      );
+      expect(features).toContain("'@babel/preset-env'");
+    });
+
     it('generates ui and features via @nx/react-native, not @nx/js', async () => {
       await domainGenerator(tree, rnOptions);
 
@@ -1777,6 +1815,35 @@ describe('domain generator', () => {
       expect(
         readJson(tree, 'package.json').devDependencies['@babel/preset-env'],
       ).toBe('^7.23.2');
+    });
+
+    it('lets the bindings and the kernel through jest in a features library', async () => {
+      // `useInjection` from `@tactical-ddd/react` is called as a value by the
+      // generated hook, and the bindings load the kernel: both ship ESM only.
+      mockReactLibraryGenerator.mockImplementationOnce(async (t: Tree) => {
+        t.write(
+          'libs/orders/features/jest.config.ts',
+          [
+            'export default {',
+            "  displayName: 'orders-features',",
+            "  preset: '../../../jest.preset.js',",
+            '  transform: {',
+            "    '^.+\\\\.[tj]sx?$': ['babel-jest', { presets: ['@nx/react/babel'] }],",
+            '  },',
+            '};',
+            '',
+          ].join('\n'),
+        );
+        return () => undefined as void;
+      });
+
+      await domainGenerator(tree, reactOptions);
+
+      expect(
+        tree.read('libs/orders/features/jest.config.ts', 'utf-8'),
+      ).toContain(
+        "transformIgnorePatterns: ['node_modules/(?!(inversify|@inversifyjs|@tactical-ddd/core|@tactical-ddd/react)/)']",
+      );
     });
 
     it('declares no React lint plugins under the framework-agnostic preset', async () => {

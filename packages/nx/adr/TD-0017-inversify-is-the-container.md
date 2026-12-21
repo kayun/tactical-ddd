@@ -178,9 +178,10 @@ framework-agnostic preset (`none`) the generator writes nothing into
 that compiles `@injectable()` classes builds with `experimentalDecorators` and
 `emitDecoratorMetadata`, and resolves `inversify`, which publishes an
 `exports` map only, with an `exports`-aware `moduleResolution`. inversify and
-`@tactical-ddd/core` ship ESM only, so a jest project compiles inversify — and
-the kernel, where the project imports it as a value — instead of skipping it
-with the rest of `node_modules`. The generators write these settings into what
+`@tactical-ddd/*` packages ship ESM only, so a jest project compiles
+inversify — and the kernel and the framework bindings, where the project
+imports them as values — instead of skipping them with the rest of
+`node_modules`. The generators write these settings into what
 they create; nothing imports `reflect-metadata`.
 
 ## Rejected alternatives

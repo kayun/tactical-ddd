@@ -952,7 +952,13 @@ function scaffoldFeatures(
     ...(bindings ? { [bindings]: bindingsVersion(tree, bindings) } : {}),
   });
   applyDecoratorCompilerOptions(tree, layer.root);
-  return applyContainerJestTransform(tree, layer.root);
+  // The hook calls the bindings package as a value, and the bindings load the
+  // kernel: both ship ESM only, like the container (ADR-0008).
+  return applyContainerJestTransform(
+    tree,
+    layer.root,
+    bindings ? { bindings } : {},
+  );
 }
 
 /**

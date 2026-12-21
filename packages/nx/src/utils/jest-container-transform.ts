@@ -30,24 +30,40 @@ export const CONTAINER_TRANSFORM_IGNORE_PATTERN = `node_modules/(?!(${CONTAINER_
 /** The `transform` key matching the container's own files. */
 export const CONTAINER_TRANSFORM_PATTERN = `[\\\\/]node_modules[\\\\/](${CONTAINER_PACKAGES_PATTERN})[\\\\/].+\\\\.js$`;
 
+/** The container's packages, one by one (see {@link CONTAINER_PACKAGES_PATTERN}). */
+const CONTAINER_PACKAGES = ['inversify', '@inversifyjs'];
+
+/**
+ * The `transformIgnorePatterns` entry that lets the container and `extra`
+ * through: a superset of {@link CONTAINER_TRANSFORM_IGNORE_PATTERN}, so a
+ * config that carries it loses nothing the workspace preset lets through.
+ */
+export function transformIgnorePatternFor(extra: readonly string[]): string {
+  return `node_modules/(?!(${[...CONTAINER_PACKAGES, ...extra].join('|')})/)`;
+}
+
+/**
+ * The `transform` key matching the files of the container and of `extra`. A
+ * package's scope separator is written as the path separators of the key.
+ */
+export function transformPatternFor(extra: readonly string[]): string {
+  const names = [
+    ...CONTAINER_PACKAGES,
+    ...extra.map((name) => name.split('/').join('[\\\\/]')),
+  ];
+  return `[\\\\/]node_modules[\\\\/](${names.join('|')})[\\\\/].+\\\\.js$`;
+}
+
 /**
  * The container and the kernel: what an application's composition root
  * imports as values (TD-0017, TD-0022). Both ship ESM only.
  */
-const KERNEL_PACKAGES_PATTERN = `${CONTAINER_PACKAGES_PATTERN}|${CORE_PACKAGE}`;
+export const KERNEL_TRANSFORM_IGNORE_PATTERN = transformIgnorePatternFor([
+  CORE_PACKAGE,
+]);
 
-/**
- * The `transformIgnorePatterns` entry that lets the container and the kernel
- * through: a superset of {@link CONTAINER_TRANSFORM_IGNORE_PATTERN}, so a
- * config that carries it loses nothing the workspace preset lets through.
- */
-export const KERNEL_TRANSFORM_IGNORE_PATTERN = `node_modules/(?!(${KERNEL_PACKAGES_PATTERN})/)`;
-
-/**
- * The `transform` key matching the container's and the kernel's own files.
- * The kernel's scope separator is written as the path separators of the key.
- */
-export const KERNEL_TRANSFORM_PATTERN = `[\\\\/]node_modules[\\\\/](${CONTAINER_PACKAGES_PATTERN}|${CORE_PACKAGE.split('/').join('[\\\\/]')})[\\\\/].+\\\\.js$`;
+/** The `transform` key matching the container's and the kernel's own files. */
+export const KERNEL_TRANSFORM_PATTERN = transformPatternFor([CORE_PACKAGE]);
 
 /**
  * Jest config file names: the ones `@nx/jest` writes, by jest major and
@@ -83,12 +99,19 @@ const IGNORE_ENTRY = `
   ${IGNORE_COMMENT}
   transformIgnorePatterns: ['${CONTAINER_TRANSFORM_IGNORE_PATTERN}'],`;
 
-const KERNEL_IGNORE_ENTRY = `
-  // inversify 8 and ${CORE_PACKAGE} ship ESM only; jest runs CommonJS, so the
-  // two packages the composition root imports are compiled by the transform
+/** `a`, `a and b`, `a, b and c`. */
+const listed = (names: readonly string[]): string =>
+  names.length < 2
+    ? names.join('')
+    : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+
+/** The project's own list: the container and `extra`, compiled by jest. */
+const ownIgnoreEntry = (extra: readonly string[]): string => `
+  // ${listed(['inversify 8', ...extra])} ship ESM only; jest runs CommonJS, so the
+  // packages this project loads as values are compiled by the transform
   // instead of being skipped with the rest of node_modules. The list replaces
   // the workspace preset's, which names the container only.
-  transformIgnorePatterns: ['${KERNEL_TRANSFORM_IGNORE_PATTERN}'],`;
+  transformIgnorePatterns: ['${transformIgnorePatternFor(extra)}'],`;
 
 const babelEntry = (pattern: string): string => `
     // The container's modern syntax (private class members) is beyond the
@@ -114,6 +137,13 @@ export interface ContainerJestTransformOptions {
    * the container (ADR-0008).
    */
   kernel?: boolean;
+  /**
+   * Also lets a framework bindings package (`@tactical-ddd/react`, `vue`,
+   * `lit`) through, for a `features` library whose hook, composable or
+   * controller calls it as a value. The bindings ship ESM only and load the
+   * kernel as a value themselves, so this implies `kernel` (ADR-0008).
+   */
+  bindings?: string;
 }
 
 /**
@@ -207,31 +237,39 @@ ${content.slice(closing)}`,
  * the preset that entry names is declared in the workspace's `devDependencies`
  * when it manages none, and the install callback is returned.
  *
- * Written only into a config that has no `transformIgnorePatterns` and runs
- * on the workspace preset: a framework preset (`react-native`) brings its own
- * list, which an override would silently drop, so that case — and a
- * hand-written list without the container — is reported instead. Idempotent:
- * a config that already names the container is left alone.
+ * A config with a `transformIgnorePatterns` of its own — the one
+ * `@nx/react-native` writes beside its `react-native` preset, or a
+ * hand-written one — is extended when the list is one negative lookahead over
+ * package names: the missing packages join its last group, and nothing the
+ * list already lets through is lost. Any other list is reported, as is a
+ * framework preset without a list of the config's own, which an override
+ * would silently replace. Idempotent: a config that already names the
+ * packages is left alone.
  *
  * With `kernel` the config also lets `@tactical-ddd/core` through, for the
  * spec of code that loads the kernel as a value: a domain's `core`, an
- * infrastructure library, an application's composition root (ADR-0008).
- * The workspace preset keeps naming the container only, so the entry —
- * container and kernel, a superset of the preset's — is written into that
- * project's own config whatever the preset says. The cases reported without
- * `kernel` are reported with it, and a config
- * that already names the kernel is left alone.
+ * infrastructure library, an application's composition root. With
+ * `bindings` it lets the kernel and that bindings package through, for a
+ * `features` library (ADR-0008). The workspace preset keeps naming the
+ * container only, so the entry — a superset of the preset's — is written into
+ * that project's own config whatever the preset says.
  */
 export function applyContainerJestTransform(
   tree: Tree,
   root: string,
   options: ContainerJestTransformOptions = {},
 ): GeneratorCallback | undefined {
-  const kernel = options.kernel === true;
-  const packages = kernel
-    ? KERNEL_PACKAGES_PATTERN
-    : CONTAINER_PACKAGES_PATTERN;
-  const compiled = kernel ? `inversify and ${CORE_PACKAGE}` : 'inversify';
+  // Beyond the container: the kernel, and a bindings package with the kernel
+  // it loads.
+  const extra = [
+    ...(options.kernel === true || options.bindings !== undefined
+      ? [CORE_PACKAGE]
+      : []),
+    ...(options.bindings !== undefined ? [options.bindings] : []),
+  ];
+  const own = extra.length > 0;
+  const packages = [...CONTAINER_PACKAGES, ...extra];
+  const compiled = listed(['inversify', ...extra]);
   const file = JEST_CONFIG_FILES.map((name) => `${root}/${name}`).find((path) =>
     tree.exists(path),
   );
@@ -242,22 +280,38 @@ export function applyContainerJestTransform(
 
   const content = tree.read(file, 'utf-8') ?? '';
 
-  if (content.includes(kernel ? CORE_PACKAGE : CONTAINER_PACKAGES_PATTERN)) {
+  if (
+    content.includes(own ? extra[extra.length - 1] : CONTAINER_PACKAGES_PATTERN)
+  ) {
     return undefined;
   }
 
   if (content.includes('transformIgnorePatterns')) {
-    warning(
-      `${file} sets transformIgnorePatterns without the ${kernel ? 'container and kernel' : 'container'} packages. Add \`${packages}\` to its negative lookahead so jest compiles ${compiled} (ESM only) for its CommonJS runtime.`,
-    );
-    return undefined;
+    // A list of the config's own — the one a framework preset such as
+    // `react-native` writes, or a hand-written one. A single negative
+    // lookahead is extended with the missing packages; anything else is
+    // reported, since rewriting it could change what the list means.
+    const extended = extendOwnIgnorePattern(content, packages);
+
+    if (extended === undefined) {
+      warning(
+        `${file} sets transformIgnorePatterns without the packages it needs. Add \`${packages.join('|')}\` to its negative lookahead so jest compiles ${compiled} (ESM only) for its CommonJS runtime.`,
+      );
+      return undefined;
+    }
+
+    if (extended === content) {
+      return undefined;
+    }
+
+    return writeWithBabelEntry(tree, file, extended, extra, compiled);
   }
 
   const onWorkspacePreset = WORKSPACE_PRESET.test(content);
 
   if (/preset:/.test(content) && !onWorkspacePreset) {
     warning(
-      `${file} uses a framework jest preset that brings its own transformIgnorePatterns. Extend it with \`${packages}\` so jest compiles ${compiled} (ESM only) for its CommonJS runtime.`,
+      `${file} uses a framework jest preset that brings its own transformIgnorePatterns. Extend it with \`${packages.join('|')}\` so jest compiles ${compiled} (ESM only) for its CommonJS runtime.`,
     );
     return undefined;
   }
@@ -269,11 +323,11 @@ export function applyContainerJestTransform(
   if (preset === 'own-patterns') {
     // Reported by `ensureContainerJestPreset`; a per-library override would
     // drop the workspace's own list for this library.
-    if (kernel) {
+    if (own) {
       // That report names the container only, and this config needs the
-      // kernel in the same list.
+      // other packages in the same list.
       warning(
-        `${file} runs on that preset: add \`${CORE_PACKAGE}\` to the same negative lookahead so jest compiles the kernel (ESM only) too.`,
+        `${file} runs on that preset: add ${listed(extra.map((name) => `\`${name}\``))} to the same negative lookahead so jest compiles ${listed(extra)} (ESM only) too.`,
       );
     }
     return undefined;
@@ -283,19 +337,44 @@ export function applyContainerJestTransform(
 
   if (!opening) {
     warning(
-      `${file} has no config object the generator recognises. Add \`transformIgnorePatterns: ['${kernel ? KERNEL_TRANSFORM_IGNORE_PATTERN : CONTAINER_TRANSFORM_IGNORE_PATTERN}']\` so jest compiles ${compiled} (ESM only) for its CommonJS runtime.`,
+      `${file} has no config object the generator recognises. Add \`transformIgnorePatterns: ['${own ? transformIgnorePatternFor(extra) : CONTAINER_TRANSFORM_IGNORE_PATTERN}']\` so jest compiles ${compiled} (ESM only) for its CommonJS runtime.`,
     );
     return undefined;
   }
 
-  // The preset's list names the container only, so with `kernel` the entry is
-  // this config's own even when the preset carries one.
-  const ignoreEntry = kernel
-    ? KERNEL_IGNORE_ENTRY
+  // The preset's list names the container only, so with any other package
+  // the entry is this config's own even when the preset carries one.
+  const ignoreEntry = own
+    ? ownIgnoreEntry(extra)
     : preset === 'names-container'
       ? ''
       : IGNORE_ENTRY;
-  let next = insertAt(content, opening.index + opening[0].length, ignoreEntry);
+
+  return writeWithBabelEntry(
+    tree,
+    file,
+    insertAt(content, opening.index + opening[0].length, ignoreEntry),
+    extra,
+    compiled,
+    content,
+  );
+}
+
+/**
+ * Writes `next` into `file`, first giving a `babel-jest` config a transform
+ * entry of its own for the container and `extra`: the framework babel preset
+ * cannot parse the container's modern syntax. The preset that entry names is
+ * declared in the workspace when it manages none, and the install callback is
+ * returned. Nothing is written when `next` equals `original`.
+ */
+function writeWithBabelEntry(
+  tree: Tree,
+  file: string,
+  next: string,
+  extra: readonly string[],
+  compiled: string,
+  original?: string,
+): GeneratorCallback | undefined {
   const babel = next.includes('babel-jest');
 
   if (babel) {
@@ -303,7 +382,7 @@ export function applyContainerJestTransform(
 
     if (!transform) {
       warning(
-        `${file} transforms with babel-jest but declares no transform block. Add one with ${kernel ? `the container and ${CORE_PACKAGE}` : 'the container'} compiled by ${BABEL_PRESET_ENV_PACKAGE} (see the generated React features library) so jest can load ${compiled}.`,
+        `${file} transforms with babel-jest but declares no transform block. Add one with ${listed(['the container', ...extra])} compiled by ${BABEL_PRESET_ENV_PACKAGE} (see the generated React features library) so jest can load ${compiled}.`,
       );
       return undefined;
     }
@@ -312,12 +391,14 @@ export function applyContainerJestTransform(
       next,
       transform.index + transform[0].length,
       babelEntry(
-        kernel ? KERNEL_TRANSFORM_PATTERN : CONTAINER_TRANSFORM_PATTERN,
+        extra.length > 0
+          ? transformPatternFor(extra)
+          : CONTAINER_TRANSFORM_PATTERN,
       ),
     );
   }
 
-  if (next === content) {
+  if (next === original) {
     // The preset carries the pattern and the library's transform compiles the
     // container as it is: nothing to write.
     return undefined;
@@ -340,6 +421,46 @@ export function applyContainerJestTransform(
     {},
     { [BABEL_PRESET_ENV_PACKAGE]: BABEL_PRESET_ENV_VERSION },
   );
+}
+
+/**
+ * Extends the config's own `transformIgnorePatterns` when it is one negative
+ * lookahead over package names — `node_modules/(?!(a|b)/)`, the shape `@nx/jest`
+ * and `@nx/react-native` write, optionally with a pnpm prefix group — by adding
+ * the missing `packages` to its last group. Returns `undefined` when the list
+ * holds anything else (several entries, a non-literal, another shape), which
+ * the caller reports instead of rewriting.
+ */
+function extendOwnIgnorePattern(
+  content: string,
+  packages: readonly string[],
+): string | undefined {
+  const list =
+    /transformIgnorePatterns:\s*\[\s*(['"`])(node_modules\/\(\?!.*\)\/\))\1\s*,?\s*\]/.exec(
+      content,
+    );
+
+  if (!list || /transformIgnorePatterns/.test(content.slice(list.index + 1))) {
+    return undefined;
+  }
+
+  const pattern = list[2];
+  const missing = packages.filter(
+    (name) =>
+      !new RegExp(
+        `[(|]${name.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')}[|)]`,
+      ).test(pattern),
+  );
+
+  if (missing.length === 0) {
+    return content;
+  }
+
+  // The last group closes right before the lookahead's `/)`.
+  const extended = `${pattern.slice(0, -3)}|${missing.join('|')}${pattern.slice(-3)}`;
+  const start = list.index + list[0].indexOf(pattern);
+
+  return `${content.slice(0, start)}${extended}${content.slice(start + pattern.length)}`;
 }
 
 function insertAt(content: string, index: number, entry: string): string {
