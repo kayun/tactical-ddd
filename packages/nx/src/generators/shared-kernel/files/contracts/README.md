@@ -12,8 +12,12 @@ language every layer is allowed to depend on.
 
 - Cross-cutting ports and their DI tokens: the `HttpTransport` alias over the
   kernel port with its `HttpTransport.$` token and the `HttpRequest`,
-  `HttpMethod` and `HttpQuery` types (TD-0016), and the `EventBus` alias over
-  the kernel port with its `EventBus.$` token (TD-0022).
+  `HttpMethod` and `HttpQuery` types (TD-0016); the `HttpInterceptor` alias
+  with its multi-bound `HttpInterceptor.$` token and the `HttpNext` and
+  `HttpError` types — `HttpError` as a type only: code that tests
+  `instanceof HttpError` imports the class from `@tactical-ddd/core` (TD-0027);
+  and the `EventBus` alias over the kernel port with its `EventBus.$` token
+  (TD-0022).
 - Shared DTOs and API request/response shapes.
 - Global type aliases, enums and union types reused across domains.
 

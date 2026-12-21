@@ -32,7 +32,7 @@ the `tactical-ddd:guide` markers. Write your workspace's own rules outside them.
 | **shared/contracts** | — | ❌ | ❌ | — | — | — | — | — | — |
 | **shared/utils** | ✅ | — | ❌ | — | — | — | — | — | — |
 | **`shared/infrastructure[-<p>]`** | ✅ | ✅ | — | — | — | — | — | — | — |
-| **`<domain>/contracts`** | ✅ | ❌ | ❌ | — | ❌ | ❌ | ❌ | ❌ | ❌ |
+| **`<domain>/contracts`** | ✅ | ❌ | ❌ | — | ❌ | ❌ | ❌ | ✅ | ❌ |
 | **`<domain>/ports`** (`type:ports`) | ✅ | ❌ | ❌ | ✅ | ❌ | — | ❌ | ✅ | ❌ |
 | **`<domain>/core`** | ✅ | ✅ | ❌ | ✅ | — | ✅ | ❌ | ✅ | ❌ |
 | **`<domain>/ui[-<p>]`, `/features[-<p>]`** | ✅ | ✅ | ❌ | ✅ | ❌ | ❌ | ❌ | ✅ | ❌ |
@@ -130,10 +130,10 @@ Platform rules:
   behind a port in its context's `ports` library (TD-0024); there is no
   unsuffixed `infrastructure` inside a context. Code that needs no platform SDK
   (ports and pure JS) stays in `core/src/lib/infrastructure/`.
-- Every `platform:web` and `platform:native` project carries a `node:*`
-  `no-restricted-imports` block in its own ESLint config. When code there needs a
-  Node built-in, move it to a `-node` library behind a port — never relax the
-  block.
+- Every `platform:web` and `platform:native` project, and every `core`,
+  `contracts` and `ports` library, carries a `node:*` `no-restricted-imports`
+  block in its own ESLint config (specs excluded). When code there needs a Node
+  built-in, move it to a `-node` library behind a port — never relax the block.
 
 **Do not edit tags by hand to "make a dependency work."** If you need a dependency
 the rules forbid, the design is wrong — re-read [§6](#6-cross-domain-communication) and [§7](#7-where-do-i-put-).
@@ -263,6 +263,18 @@ core/src/lib/
   `failed(reason, lastValue)`, so a watch never ends on a failure. The facade
   returns the port's watch unchanged; use cases and repository ports never take
   or return a `Loadable` (TD-0008).
+- **The facade is typed by its groups.** `<Name>Facade =
+  Facade<{ queries, watches, commands }>` from `@tactical-ddd/core`: a query
+  returns `Query<T>` once, a watch returns `Watch<T>` — a stream of `Loadable<T>`
+  (TD-0008, TD-0009) — and a command returns `Command` (nothing) or
+  `Command<Outcome>`, an outcome built with `outcome(status, detail?)` that
+  carries no domain data (TD-0010).
+- **An aggregate is the unit of change.** It records the events of a change;
+  the use case saves it through its repository port and, after a successful
+  save, publishes `aggregate.pullEvents()` with `bus.publishAll(...)` on
+  `EventBus.$`; the aggregate never publishes. A fact that must not be lost
+  goes through an outbox written in the save's transaction instead (TD-0013,
+  TD-0015).
 - **Dependency injection is inversify.** Classes carry `@injectable()`; every
   constructor parameter carries `@inject(Token.$)`, including class-typed ones;
   every binding is `.inSingletonScope()` unless a comment says why not.
@@ -288,8 +300,8 @@ core/src/lib/
   own `ports`, and other domains' `contracts` — never `shared/infrastructure` or
   an infrastructure library: it reaches them through ports.
 
-### `<domain>/ui` & `<domain>/features` *(generated only with `--preset`)*
-- Under a preset they are unsuffixed `ui`/`features` with the preset's platform
+### `<domain>/ui` & `<domain>/features` *(created when `--layers` names them; `--preset` picks the framework)*
+- Without `--platform` they are unsuffixed `ui`/`features` with the preset's platform
   tag; with `--platform=<p>` they are `ui-<p>`/`features-<p>`, tagged
   `platform:<p>`. A context has at most one library per layer and platform.
 - **ui**: presentational components/hooks — no business logic, no direct I/O.
@@ -304,11 +316,15 @@ core/src/lib/
   which binds only screen-flow factories resolved through facade tokens — never
   anything from `core` — and **`use<Name>Facade()`**, a hook (React) or
   composable (Vue) that resolves `<Name>Facade.$` through the bridge
-  (`useInjection` from `@tactical-ddd/react` or `@tactical-ddd/vue`). Screens
-  call it and hand the facade to `useWatch`. Under the `lit` preset the same
-  job is done by **`<Name>FacadeController`**, a reactive controller over
-  `InjectionController` from `@tactical-ddd/lit`: an element keeps it as a
-  field and hands the facade to a `WatchController`.
+  (`useInjection` from `@tactical-ddd/react` or `@tactical-ddd/vue`), in
+  `src/lib/hooks/` or `src/lib/composables/`. Screens call it and pass one of
+  the facade's watches to `useWatch` — a property watch (`facade.state$`) as is,
+  a watch with arguments memoised, never called inline on every render
+  (TD-0008). Under the `lit` preset the same job is done by
+  **`<Name>FacadeController`** in `src/lib/controllers/`, a reactive controller
+  over `InjectionController` from `@tactical-ddd/lit`: an element keeps it as a
+  field and passes a watch of the facade to a `WatchController`. Under
+  `--preset=none` the library is created without this scaffolding.
 - **Navigation stays in the app.** `features` exports from its barrel whatever
   the router needs about its own screens; a transition to a screen of another
   context is a prop or callback (`on<Event>`) the application wires. The root
@@ -358,11 +374,17 @@ To use another domain:
 
 ```ts
 // ✅ allowed — depend on the abstraction
+import type { UseCase } from '@tactical-ddd/core';
+import { inject, injectable } from 'inversify';
 import { PaymentsFacade } from '<%= prefix ? prefix + '/' : '' %>payments-contracts';
 
 @injectable()
-export class CheckoutUseCase {
+export class CheckoutUseCase implements UseCase<[orderId: string], Promise<void>> {
   constructor(@inject(PaymentsFacade.$) private readonly payments: PaymentsFacade) {}
+
+  async execute(orderId: string): Promise<void> {
+    await this.payments.charge(orderId);
+  }
 }
 
 // ❌ forbidden — importing another domain's implementation (fails nx lint);
@@ -370,8 +392,11 @@ export class CheckoutUseCase {
 import { paymentsCoreModule } from '<%= prefix ? prefix + '/' : '' %>payments-core';
 ```
 
-For decoupled notifications, prefer **domain events** declared in `contracts` over
-direct calls.
+A call through another domain's facade and a **domain event** declared in its
+`contracts` are both allowed; three questions pick one (TD-0009). Does the
+consumer need an answer before anything changes? Call a query or watch. Does it
+care what changed rather than how things are now, and act on it rather than
+display it? Subscribe to the event.
 
 ---
 
@@ -406,7 +431,7 @@ direct calls.
 | A domain's DI bindings | `<domain>/core` → `src/lib/<name>-core.module.ts` | `<name>CoreModule` + `start<Name>`; `features` has `<name>FeaturesModule` for screen flows; neither instantiates a `Container`. |
 | A hook/composable over the facade | `<domain>/features` | `use<Name>Facade()` over `useInjection(<Name>Facade.$)`. |
 | The `Container` / composition root | `apps/<app>/src/composition-root.ts` | `initAppContainer()` loads every module, calls the start hooks, owns disposal. Generated by `composition-root`. |
-| Something used by two domains | `shared/*` **or** each domain's `contracts` | If it's business language, prefer contracts + events; if it's generic infra, shared. |
+| Something used by two domains | `shared/*` **or** the owning domain's `contracts` | Business language belongs to the domain that owns it, published in its `contracts` (TD-0003); generic infrastructure goes to `shared`. |
 
 If a piece doesn't fit any cell, the modeling is off — reconsider the boundary
 rather than weakening a tag.
@@ -460,7 +485,9 @@ Add files *within* the generated layers by hand, following [§7](#7-where-do-i-p
   decision records linked under [Architecture decisions](#architecture-decisions).
 - **Module naming.** `<name>CoreModule` + `start<Name>` in
   `core/src/lib/<name>-core.module.ts`; `<name>FeaturesModule` in
-  `features/src/lib/<name>-features.module.ts`; `use<Name>Facade` next to it.
+  `features/src/lib/<name>-features.module.ts`; `use<Name>Facade` in
+  `features/src/lib/hooks/` (React) or `composables/` (Vue),
+  `<Name>FacadeController` in `controllers/` (Lit).
 - **Dependencies.** A library's `package.json` declares a workspace sibling
   (`<context>-ports`, `<context>-contracts`, …) from the first file that
   imports it, and nothing its sources do not import: `@nx/dependency-checks`
@@ -471,8 +498,10 @@ Add files *within* the generated layers by hand, following [§7](#7-where-do-i-p
 - **Module format.** Match the workspace's module system in barrel re-exports
   (ESM workspaces use explicit `.js` import extensions; the generators already do
   this — keep it consistent).
-- **Bundler/strict.** Libraries build with `tsc` and `strict: true`. Keep types
-  honest; don't loosen `tsconfig` to dodge errors.
+- **Bundler/strict.** Domain libraries build with `tsc` by default
+  (`--bundler`); shared-kernel libraries take the workspace's bundler, `none`
+  unless `init` was given one. Every library compiles with `strict: true`. Keep
+  types honest; don't loosen `tsconfig` to dodge errors.
 - **Tests.** Co-locate `*.spec.ts` with the code; `core` is framework-agnostic and
   unit-testable without mounting a UI.
 
