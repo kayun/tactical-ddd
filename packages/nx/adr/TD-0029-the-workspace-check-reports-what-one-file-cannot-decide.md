@@ -1,6 +1,6 @@
 # TD-0029 — The workspace check reports the signals one file cannot decide and writes nothing
 
-- **Status:** proposed
+- **Status:** accepted
 - **Date:** 2026-12-22
 - **Scope:** `nx g @tactical-ddd/nx:check` — which signals it reports, what a finding states, what the check may change in a workspace (nothing), how its result fails a CI job, and how a workspace turns one finding off
 

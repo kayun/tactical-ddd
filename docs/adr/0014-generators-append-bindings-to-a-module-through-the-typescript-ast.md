@@ -1,6 +1,6 @@
 # ADR-0014 — Generators append bindings to a module through the TypeScript AST and never rewrite it
 
-- **Status:** proposed
+- **Status:** accepted
 - **Date:** 2026-12-22
 - **Scope:** how this repository's generators add a binding to a `*.module.ts` that already exists in a workspace: the helper `packages/nx/src/utils/module-bindings.ts`, every generator that calls it (the element generators — `use-case`, `port`, `adapter` and the ones after them) and their specs. The modules it edits are the ones the generators scaffold (`domain/files/core/src/lib/__name__-core.module.ts`, `domain/files/infrastructure/src/lib/__name__-infrastructure-__platform__.module.ts`, `domain/files/features/{react,vue,lit}/src/lib/__name__-features.module.ts`, `shared-kernel/files/infrastructure-platform/src/lib/shared-infrastructure-__platform__.module.ts`) after the team has edited them. Which module a binding belongs in and what it says is [TD-0017](../../packages/nx/adr/TD-0017-inversify-is-the-container.md) and [TD-0025](../../packages/nx/adr/TD-0025-a-port-and-its-adapter-have-one-placement-table.md), and is not restated here. A repository record: it describes how the generators are built and is not shipped to scaffolded workspaces
 

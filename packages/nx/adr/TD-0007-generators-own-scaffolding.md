@@ -1,6 +1,6 @@
 # TD-0007 — Generators own scaffolding; dev-time never leaks into run-time
 
-- **Status:** accepted; amended 2026-12-22
+- **Status:** accepted
 - **Date:** 2026-08-09
 - **Scope:** `@tactical-ddd/nx` (dev-time) versus `@tactical-ddd/core` and framework bindings (run-time)
 

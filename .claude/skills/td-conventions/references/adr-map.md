@@ -107,8 +107,7 @@ architecture.
 ## Current records
 
 TD-0001 … TD-0029 (`packages/nx/adr/README.md`) and ADR-0001 … ADR-0014
-(`docs/adr/README.md`), all `accepted` except ADR-0014, TD-0028 and TD-0029 (`proposed`). TD-0007
-is `accepted; amended 2026-12-22`: a file inside a layer may also come from an
+(`docs/adr/README.md`), all `accepted`. TD-0007 states, for 0.6.0, that a file inside a layer may also come from an
 element generator, and library guides and the `tactical-ddd-*` skills are
 agent files under its sync rule. The rest are stated as they ship in 0.6.0
 with no amendment history. ADR-0011: the decorator compiler settings and the

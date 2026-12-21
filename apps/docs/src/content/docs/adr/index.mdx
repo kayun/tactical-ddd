@@ -5,7 +5,7 @@ description: Complete catalog of @tactical-ddd Architecture Decision Records (TD
 
 Every workspace scaffolded by `@tactical-ddd/nx` is governed by 29 formal **Architecture Decision Records** (`TD-0001` through `TD-0029`). Running `npx nx g @tactical-ddd/nx:agents-context-sync` copies these records into `docs/adr/td/` in your workspace and links them into `AGENTS.md` / `CLAUDE.md`.
 
-Every record below is `accepted` and states its decision as it is in the current release, except TD-0028 and TD-0029, which are `proposed`: written, not yet in force.
+Every record below is `accepted` and states its decision as it is in the current release.
 
 ## Summary Table
 
@@ -203,12 +203,12 @@ Every record below is `accepted` and states its decision as it is in the current
 
 ### TD-0028 — A signal one file decides is a lint rule of `@tactical-ddd/eslint-plugin`, and a workspace opts out of a rule by setting it `off`
 
-- **Status:** proposed.
+- **Status:** accepted.
 - **Consequences:** A signal that one file's syntax and its path decide is a rule of `@tactical-ddd/eslint-plugin`, run by `nx lint`; a signal that needs the project graph, `tags`, a `package.json` or two files is a finding of the workspace check (`nx g @tactical-ddd/nx:check`); judgement stays in review. A rule is named after what it enforces (`@tactical-ddd/contracts-types-only` cites TD-0001) and cites one record, whose Signals bullet is its specification. The plugin is a `devDependencies` entry of the root `package.json`, registered under the `@tactical-ddd` namespace in the root `eslint.config.*`; each library's `eslint.config.*` holds the `@tactical-ddd/*` keys for its layer. A generator or migration adds a key only when the block lacks it; a key already present, at any severity, `off` included, is left as written. A team opts out with `'@tactical-ddd/<rule>': 'off'` in the block and a line in its `docs/adr/`. Every message reads `<record id>: <what is wrong> — <where the code goes, or which generator writes it>`. There is no file-name rule (TD-0023).
 - **Violation signals:** `eslint-disable` naming `@tactical-ddd/` under `libs/**` or `apps/**`; a `@tactical-ddd/*` key removed from a block instead of set `off`; a generator or migration diff that changes an existing key's severity, `'off'` → `'error'` included; an `off` with no line in the workspace's `docs/adr/`; a key for another layer in a library's block; a workspace rule under the `@tactical-ddd/` namespace; a file-name rule a generator writes; the plugin imported from source under `libs/**` or `apps/**`, or listed in `dependencies`; a `@tactical-ddd/*` report without a `TD-` id.
 
 ### TD-0029 — The workspace check reports the signals one file cannot decide and writes nothing
 
-- **Status:** proposed.
+- **Status:** accepted.
 - **Consequences:** `nx g @tactical-ddd/nx:check` reports exactly the signals the TD-0028 appendix classes as `check` — those that need the project graph, `tags`, a manifest, a generated config or two files read together — and no signal that is a lint rule or a matter of review. It creates, updates and deletes no file. With findings it throws after printing them, so `nx g` exits non-zero and a CI step fails; `--format=json` prints one JSON document of findings (`id`, `record`, `project`, `file?`, `message`, `fix?`). A finding is named after what it enforces (`library-path`, `scope-and-type-tags`), cites exactly one record, and its message reads `<record id>: <what is wrong> — <where the code goes, or which generator writes it>`. A team that departs from a finding lists its id under `"generators": { "@tactical-ddd/nx:check": { "skip": [...] } }` in `nx.json` and adds a line to its `docs/adr/`; no generator or migration touches that list. The workspace runs the check in its own CI, after `nx lint`; no generator writes a `check` target, a CI step or a hook.
 - **Violation signals:** a `git diff` or `CREATE`/`UPDATE`/`DELETE` lines after a run of the check; a CI step that swallows its failure (`|| true`, `; exit 0`, `continue-on-error: true`); a `skip` id with no line in the workspace's `docs/adr/`; a generator or migration diff that touches the `skip` list; a `check` target or a `@tactical-ddd/nx:check` executor in `project.json` or `nx.json`; a finding without a `TD-` id, or an id that is also a `@tactical-ddd/*` lint rule; a tag, boundary row or `domain:` tag removed in the diff that makes a finding disappear, with no `skip` entry.

@@ -1,6 +1,6 @@
 # TD-0028 — A signal one file decides is a lint rule of `@tactical-ddd/eslint-plugin`, and a workspace opts out of a rule by setting it `off`
 
-- **Status:** proposed
+- **Status:** accepted
 - **Date:** 2026-12-22
 - **Scope:** which signals of the records become `@tactical-ddd/*` lint rules, which become findings of a workspace check and which stay with review; how a rule is named and what its message says; which rule keys a generator or migration writes into the `eslint.config.*` blocks of a workspace; how a workspace turns a rule off
 
