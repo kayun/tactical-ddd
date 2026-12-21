@@ -106,7 +106,9 @@
     "vue": "^3.5.13"
   },
   "workspaces": [
-    "packages/*"
+    "packages/*",
+    "apps/*",
+    "libs/*"
   ],
   "nx": {
     "includedScripts": [],

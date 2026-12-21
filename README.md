@@ -89,8 +89,13 @@ See the [`@tactical-ddd/nx` README](packages/nx/README.md) for the full generato
 │   ├── core/      @tactical-ddd/core    — framework-agnostic DDD primitives (publishable, run-time)
 │   ├── react/     @tactical-ddd/react   — shared React building blocks (publishable, run-time)
 │   ├── vue/       @tactical-ddd/vue     — shared Vue 3 building blocks (publishable, run-time)
-│   ├── lit/       @tactical-ddd/lit     — shared Lit reactive controllers (publishable, run-time)
+│   └── lit/       @tactical-ddd/lit     — shared Lit reactive controllers (publishable, run-time)
+├── apps/
+│   ├── docs/      @tactical-ddd/docs    — documentation site, Astro Starlight (private)
+│   ├── landing/   @tactical-ddd/landing — landing page, Astro (private)
 │   └── nx-e2e/    @tactical-ddd/nx-e2e  — end-to-end tests for the generators (private)
+├── libs/
+│   └── site-theme/ @tactical-ddd/site-theme — tokens and fonts shared by both sites (private)
 ├── tools/scripts/ — build & local-registry helpers
 ├── nx.json        — Nx configuration and release setup
 └── tsconfig.base.json

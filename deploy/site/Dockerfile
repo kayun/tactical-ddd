@@ -19,7 +19,7 @@ RUN npx nx run-many -t build -p @tactical-ddd/docs @tactical-ddd/landing --skip-
 FROM nginxinc/nginx-unprivileged:1.29.1-alpine AS runtime
 COPY deploy/site/nginx.conf /etc/nginx/nginx.conf
 COPY deploy/site/site-common.conf /etc/nginx/site-common.conf
-COPY --from=build /src/dist/packages/landing /srv/landing
-COPY --from=build /src/dist/packages/docs /srv/docs
+COPY --from=build /src/dist/apps/landing /srv/landing
+COPY --from=build /src/dist/apps/docs /srv/docs
 EXPOSE 8080 8081
 USER 101

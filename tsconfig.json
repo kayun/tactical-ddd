@@ -7,7 +7,7 @@
       "path": "./packages/nx"
     },
     {
-      "path": "./packages/nx-e2e"
+      "path": "./apps/nx-e2e"
     },
     {
       "path": "./packages/react"
@@ -19,10 +19,13 @@
       "path": "./packages/vue"
     },
     {
-      "path": "./packages/docs"
+      "path": "./apps/docs"
     },
     {
       "path": "./packages/lit"
+    },
+    {
+      "path": "./apps/landing"
     }
   ]
 }

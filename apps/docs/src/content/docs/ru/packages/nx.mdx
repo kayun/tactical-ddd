@@ -1,0 +1,159 @@
+---
+title: '@tactical-ddd/nx'
+description: Dev-time генераторы Nx для создания ограниченных доменов, библиотек Shared Kernel, правил границ ESLint, Composition Root на Inversify и синхронизации ADR.
+---
+
+`@tactical-ddd/nx` — это **dev-time** плагин для Nx, который генерирует структуру и проверяет соблюдение правил Тактического DDD внутри вашего монорепозитория (TD-0007). Пакет никогда не попадает в продакшен-бандл приложения.
+
+## Установка
+
+```bash
+npm install -D @tactical-ddd/nx
+```
+
+## Доступные генераторы
+
+| Генератор             | Команда                                            | Назначение                                                                                                                                                                                                                                                |
+| --------------------- | -------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `init`                | `nx g @tactical-ddd/nx:init`                       | Полная инициализация рабочего пространства: настройки по умолчанию в `nx.json`, правила `@nx/enforce-module-boundaries`, Shared Kernel и пресет UI-фреймворка (`react`, `react-native`, `vue`, `lit`, `none`).                                            |
+| `shared-kernel`       | `nx g @tactical-ddd/nx:shared-kernel`              | Создаёт `libs/shared/{contracts,utils,infrastructure}` с контрактами `HttpTransport` и `EventBus` и, в новой `shared/infrastructure`, адаптером `FetchHttpTransport`, а также библиотеки `infrastructure-<platform>` и `ui-<platform>` для `--platforms`. |
+| `domain`              | `nx g @tactical-ddd/nx:domain <name>`              | Создаёт ограниченный бизнес-домен (`contracts`, `core`, `ui`, `features`, `infrastructure-<platform>`, `ports`), его модули Inversify `ContainerModule` и междоменную изоляцию в ESLint.                                                                  |
+| `composition-root`    | `nx g @tactical-ddd/nx:composition-root <project>` | Создаёт `apps/<project>/src/composition-root.ts` (`initAppContainer()`) с единственным экземпляром Inversify `Container` (TD-0017) и `composition-root.spec.ts` рядом с новым корнем, ставит приложению теги `type:app` + `platform:<p>`.                 |
+| `agents-context-sync` | `nx g @tactical-ddd/nx:agents-context-sync`        | Синхронизирует все архитектурные записи `TD-*` из `packages/nx/adr` в `docs/adr/td` и обновляет `AGENTS.md` / `CLAUDE.md`.                                                                                                                                |
+
+---
+
+## 1. `init` — Инициализация рабочего пространства
+
+```bash
+npx nx g @tactical-ddd/nx:init \
+  --prefix=@my-org \
+  --linter=eslint \
+  --unitTestRunner=jest \
+  --preset=react
+```
+
+### Опции
+
+| Опция             | Тип                                                           | По умолчанию  | Описание                                                                                                             |
+| ----------------- | ------------------------------------------------------------- | ------------- | -------------------------------------------------------------------------------------------------------------------- |
+| `prefix`          | `string`                                                      | —             | Префикс организации для импортов (например, `@my-org`).                                                              |
+| `sharedDirectory` | `string`                                                      | `libs/shared` | Папка для библиотек Shared Kernel.                                                                                   |
+| `linter`          | `'eslint' \| 'none'`                                          | —             | Линтер для генерируемых библиотек.                                                                                   |
+| `unitTestRunner`  | `'jest' \| 'vitest' \| 'none'`                                | —             | Тестовый раннер (для пресетов `vue` и `lit` автоматически выбирается `vitest` или `none`).                           |
+| `bundler`         | `'none' \| 'swc' \| 'tsc' \| 'rollup' \| 'vite' \| 'esbuild'` | `'none'`      | Сборщик библиотек.                                                                                                   |
+| `preset`          | `'none' \| 'react' \| 'react-native' \| 'vue' \| 'lit'`       | `'none'`      | Устанавливает плагины фреймворка и runtime-пакет `@tactical-ddd/react`, `@tactical-ddd/vue` или `@tactical-ddd/lit`. |
+
+---
+
+## 2. `shared-kernel` — Shared Kernel (`libs/shared/*`)
+
+```bash
+npx nx g @tactical-ddd/nx:shared-kernel --directory=libs/shared --platforms=web,native
+```
+
+Создаёт три бизнес-агностичные библиотеки (TD-0005):
+
+- `libs/shared/contracts` (`scope:shared`, `type:contracts`) — включает `HttpTransport` (`HttpTransport.$`, псевдоним порта ядра; `HttpRequest`, `HttpMethod` и `HttpQuery` реэкспортируются только как типы, TD-0016), `HttpInterceptor` (`HttpInterceptor.$` для multi-привязки; `HttpNext` и `HttpError` ядра реэкспортируются только как типы, TD-0027) и `EventBus` (`EventBus.$`, единственная шина событий приложения, TD-0022); каждый токен типизирован как `ServiceIdentifier<T>` (TD-0001, TD-0017). Обобщённое хранилище не генерируется: репозиторий над хранилищем платформы объявляется в `core` контекста, его порт хранилища — в библиотеке `ports` контекста, а адаптер — в `infrastructure-<platform>` (TD-0025, TD-0012). Существующая библиотека контрактов никогда не переписывается: если в ней нет `http-transport.interface.ts` или `event-bus.interface.ts`, генератор выводит подсказку уровня `info` с тем, что добавить вручную.
+- `libs/shared/utils` (`scope:shared`, `type:utils`) — чистые функции-утилиты.
+- `libs/shared/infrastructure` (`scope:shared`, `type:infrastructure`) — платформенно-независимые инфраструктурные адаптеры на пакетах с чистым JS. Не несёт тега `platform:*` и ничего не реэкспортирует из платформенных вариантов. Содержит `FetchHttpTransport` (`fetch-http-transport.adapter.ts`) — единственную реализацию `HttpTransport` в рабочем пространстве поверх глобального `fetch`, которая разрешает url запроса относительно `baseUrl` через `new URL`, считая базу каталогом, и до любого перехватчика и до `fetch` отклоняет промис с `TypeError` для абсолютного url, url вида `//` и url, который выходит за пределы базы (другой origin, путь выше базового пути), отклоняет промис с `HttpError` ядра (`status`, `body`, `method`, `url` без строки запроса; `cause`, если тело не является заявленным JSON), если сервер ответил вне 2xx или тело не читается, получает все привязки `HttpInterceptor.$` через необязательное multi-внедрение, отправляет запрос через `interceptTransport` в порядке привязок и никогда не отправляет `meta` запроса; библиотека объявляет `@tactical-ddd/core`, а собственного класса ошибки у адаптера нет (TD-0027), — и `FetchHttpTransportConfigPort` (`getFetchHttpTransportConfig(): { baseUrl; headers? }`), который реализует приложение. Оба файла пишутся только в библиотеку, созданную этим запуском; в существующую `libs/shared/infrastructure` генератор ничего не пишет и выводит подсказку уровня `info` с файлами, которые нужно добавить вручную. Новая `shared/infrastructure` рядом с библиотекой контрактов прежнего выпуска, в которой нет `http-transport.interface.ts`, всё равно получает оба файла, а генератор выводит предупреждение (`warning`): библиотека не скомпилируется, пока этот файл не будет добавлен с токенами `HttpTransport.$` и `HttpInterceptor.$` и экспортирован из индекса (TD-0016, TD-0027). Composition Root привязывает `HttpTransport.$` и `FetchHttpTransportConfigPort.$` (TD-0026).
+
+и для каждого значения `--platforms` (TD-0020, TD-0021):
+
+- `libs/shared/infrastructure-<platform>` (`scope:shared`, `type:infrastructure`, `platform:<platform>`) — адаптеры над SDK платформы, каждый реализует порт из `libs/shared/contracts`; они регистрируются одним `ContainerModule` — `shared<Platform>InfrastructureModule` (например, `sharedWebInfrastructureModule`), который загружает только Composition Root приложения на этой платформе.
+- `libs/shared/ui-<platform>` (`scope:shared`, `type:ui`, `platform:<platform>`, только `web` и `native`) — общая дизайн-система этой платформы.
+
+| Опция       | Тип        | По умолчанию | Описание                                                                                                                                                                            |
+| ----------- | ---------- | ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `platforms` | `string[]` | `[]`         | Любые из `node`, `web`, `native` (множественный выбор). Пустой список оставляет ядро платформенно-независимым; повторный запуск с другой платформой добавляет только её библиотеки. |
+
+---
+
+## 3. `domain` — Ограниченный бизнес-домен (`libs/<name>/*`)
+
+```bash
+npx nx g @tactical-ddd/nx:domain orders \
+  --directory=libs/orders \
+  --layers=contracts,core,features \
+  --preset=react
+
+npx nx g @tactical-ddd/nx:domain payments \
+  --directory=libs/payments \
+  --layers=contracts,core,infrastructure \
+  --platform=node
+```
+
+Создаёт выбранные слои внутри `libs/<name>/` — любые из `contracts`, `core`, `ui`, `features`, `infrastructure`, `ports`:
+
+- **`contracts`:** `<Name>Facade` и токен `<Name>Facade.$` (`Symbol.for(...) as ServiceIdentifier<<Name>Facade>`).
+- **`core`:** `domain/`, `application/use-cases/`, `application/ports/`, `application/<name>.facade.ts`, `infrastructure/` и `<name>-core.module.ts`. Индекс (`core/src/index.ts`) экспортирует только `<name>CoreModule` и `start<Name>` (TD-0002, TD-0017), а правило ESLint `no-restricted-imports` защищает направление зависимостей `domain` ← `application` ← `infrastructure` (TD-0004, TD-0006).
+- **`features`:** Экспортирует `<name>FeaturesModule` и хук/композабл `use<Name>Facade()`, разрешающий `<Name>Facade.$` через `useInjection` (TD-0017). Как и `ui`, несёт тег платформы пресета (`react`, `vue`, `lit` → `platform:web`; `react-native` → `platform:native`; `none` → без тега).
+- **`infrastructure-<platform>`** (`type:infrastructure`, `platform:<platform>`): `<name><Platform>InfrastructureModule` (например, `paymentsNodeInfrastructureModule`) — единственный `ContainerModule`, связывающий платформенные адаптеры контекста с портами, которые объявляет его библиотека `ports`. Никогда не импортирует `core`; загружает его только Composition Root приложения на этой платформе. Несуффиксной `infrastructure` у контекста нет (TD-0020).
+- **`ports`** (`scope:domain`, `type:ports`, `domain:<name>`, без `platform:*`): типы и токены портов, которые реализует платформенный адаптер или приложение. Создаётся, когда `--layers` содержит `ports` или `infrastructure`, а библиотеки ещё нет. `src/index.ts` — пустой индекс; порты пишутся вручную в `src/lib/<x>.port.ts`. Импортирует только `type:contracts` и `type:ports`, а импортируют её только `core` и `infrastructure-<platform>` своего контекста и приложение (TD-0024, ADR-0007).
+
+`start<Name>` — жизненный цикл домена, его вызывает только Composition Root; у фасада жизненного цикла нет.
+
+| Опция      | Тип        | По умолчанию     | Описание                                                                                                                                                                                                     |
+| ---------- | ---------- | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `layers`   | `string[]` | `contracts,core` | Любые из `contracts`, `core`, `ui`, `features`, `infrastructure`, `ports`. Для `infrastructure` нужна платформа: `--platform` или платформа пресета; запуск, который её пишет, создаёт `ports`, если её нет. |
+| `platform` | `string`   | —                | Одно из `preset`, `node`, `web`, `native`; пропуск равносилен `preset` (ADR-0005).                                                                                                                           |
+
+- **Пропущено или `preset`:** платформа пресета, несуффиксные `ui` и `features`. **`node`, `web`, `native`:** суффиксные `ui-<platform>` и `features-<platform>` с тегом `platform:<platform>`; `infrastructure` всегда создаётся как `infrastructure-<platform>`.
+- `--platform`, противоречащий пресету при записи `ui` или `features`, отклоняется, как и `infrastructure` без действующей платформы (без `--platform` при `--preset=none`).
+- Повторный запуск добавляет только недостающие библиотеки: у контекста не больше одной библиотеки на слой и платформу.
+- Каждая библиотека `platform:web` и `platform:native`, а также каждая библиотека `core`, `contracts` и `ports`, которую пишет запуск, получает блок `no-restricted-imports` для `node:*` в собственном конфиге ESLint, а платформенные ограничения добавляются в корневой конфиг, если их нет (TD-0021). См. [Платформенные слои](../../concepts/platform-layers/).
+
+---
+
+## 4. `composition-root` — Точка сборки контейнера приложения
+
+```bash
+npx nx g @tactical-ddd/nx:composition-root web-app --preset=react
+```
+
+Создаёт `apps/<project>/src/composition-root.ts` с функцией `initAppContainer()`, которая инициализирует единственный `Container` приложения, загружает `<name>CoreModule` всех доменов (по имени контекста), а затем их `<name>FeaturesModule`, вызывает хуки `start<Name>(container)` и возвращает `{ container, dispose }` (TD-0017). До загрузки модулей Composition Root привязывает одну `DomainEventBus` к `EventBus.$` из `shared/contracts` (TD-0022) привязывает `HttpTransport.$` → `FetchHttpTransport` и `FetchHttpTransportConfigPort.$` с `baseUrl`-заглушкой, которую заменяет приложение, если в `shared/infrastructure` есть этот адаптер (иначе эти строки закомментированы, TD-0026), и оставляет закомментированные строки для общего интерсептора на `HttpInterceptor.$`, привязанного до загрузки модулей доменов, — интерсепторы домена привязывает его `<name>CoreModule`, а `start<Name>` не привязывает ничего (TD-0027), — а также порт конфигурации домена из его библиотеки `ports`. Не перезаписывает уже существующий файл.
+
+Рядом с корнем, созданным этим запуском, генератор также пишет `composition-root.spec.ts`: он вызывает `initAppContainer()`, разрешает каждый `<Name>Facade.$`, который загружает корень, и вызывает `dispose`, так что пропущенная привязка или два фасада, внедряющие друг друга, падают в CI (TD-0003). Спецификация пишется, только если у приложения есть `jest.config.*`, `vitest.config.*` или `vite.config.*` с блоком `test`; она никогда не пишется поверх существующей спецификации или рядом с существующим корнем, а пропуск сопровождается одной строкой `info`. Вместе со спецификацией `package.json` приложения объявляет пакеты `contracts` доменов, которые она импортирует, а конфиг jest-приложения получает запись `transformIgnorePatterns`, позволяющую jest компилировать ядро (ADR-0009, ADR-0008; TD-0003, TD-0017).
+
+Генератор идемпотентно ставит приложению теги `type:app` и `platform:<platform>` и добавляет ограничения `type:app` и платформ в корневой конфиг ESLint, если их нет (TD-0018, TD-0021). Платформа определяется по собственной конфигурации приложения в таком порядке: признаки React Native → `native`; признаки Node → `node`; признаки браузера → `web`; иначе — `--preset` (`react-native` → `native`; `react`, `vue`, `lit` → `web`). Если определить платформу не удалось, тег не добавляется, а предупреждение называет три тега, которые можно поставить вручную; тег никогда не удаляется. Приложение `web` или `native` получает блок `node:*` в собственном конфиге ESLint. Инфраструктурные модули — `shared<Platform>InfrastructureModule`, `<name><Platform>InfrastructureModule` — загружаются в Composition Root вручную и только в приложении на этой платформе.
+
+---
+
+## 5. `agents-context-sync` — Синхронизация ADR и контекста агентов
+
+```bash
+# Синхронизировать записи в docs/adr/td и обновить AGENTS.md / CLAUDE.md
+npx nx g @tactical-ddd/nx:agents-context-sync --prefix=@my-org
+
+# Проверить отсутствие расхождений в CI
+npx nx g @tactical-ddd/nx:agents-context-sync --check
+```
+
+Каждая копия записи и сгенерированный раздел руководства — между маркерами `<!-- tactical-ddd:guide:start … -->` и `<!-- tactical-ddd:guide:end -->` в `AGENTS.md` — несут версию плагина и дайджест. Повторный запуск или `nx migrate` на новый выпуск переписывают и то и другое; текст вне маркеров принадлежит вам и сохраняется. При повторном запуске `--prefix` можно не указывать: берётся префикс, записанный в разделе. Руководство, написанное до появления маркеров, остаётся как есть, а генератор подсказывает, как его обновить.
+
+---
+
+## Обновление до 0.6.0
+
+Рабочие пространства, созданные более ранней версией, получают новые границы через миграцию:
+
+```bash
+nx migrate @tactical-ddd/nx@0.6.0
+nx migrate --run-migrations
+```
+
+`0-6-0-boundaries-by-tags` убирает `type:core` и `type:infrastructure` из ограничения `type:features` и `type:infrastructure` из ограничения `type:core`, добавляет ограничение `type:app`, если его нет, и ставит тег `type:app` приложениям, у которых есть `src/composition-root.ts` (TD-0018). Добавляет ограничение `type:ports`, если его нет, и дописывает `type:ports` в списки `type:core`, `type:infrastructure`, `type:testing` и `type:app`, не заменяя их; ни один порт не переносится, а в журнал выводится, куда их помещает TD-0024, — `libs/<context>/ports/src/lib/<x>.port.ts`, библиотека, которую создаёт `nx g @tactical-ddd/nx:domain <context> --layers=ports` (ADR-0007). Затем добавляет ограничения `platform:web`/`native`/`node`, если их нет, ставит `platform:<p>` библиотекам `-node`/`-web`/`-native`, библиотекам `ui`/`features` пресета и приложениям с Composition Root, платформу которых удаётся определить, и добавляет блок `node:*` в собственный конфиг ESLint каждого проекта `platform:web` и `platform:native` и каждой библиотеки `type:core`, `type:contracts` и `type:ports` (TD-0021).
+
+- Миграция никогда не удаляет теги, повторный запуск ничего не меняет.
+- Рабочее пространство без правила границ модулей пропускается с предупреждением.
+- Composition Root, созданный до 0.6.0, не переписывается: тип `AppEvent` и строки шины событий добавьте вручную.
+- После миграции запустите `nx run-many -t lint`: импорт `core` или инфраструктуры из библиотеки `features` теперь ошибка.
+
+См. [Платформенные слои](../../concepts/platform-layers/) и [справочник ADR](../../adr/) о TD-0018, TD-0020, TD-0021 и TD-0024.
+
+## Устранение неполадок
+
+Два замечания об окружении; ни одно не вызвано генератором, и сгенерированные файлы в обоих случаях корректны.
+
+- **`@nx/dependency-checks` сообщает, что `inversify` или `@tactical-ddd/core` «not used», сразу после `shared-kernel`.** При включённом демоне Nx граф проектов, закэшированный во время установки пакетов генератором, может не видеть npm-импорты библиотек. Выполните `nx reset` и запустите lint снова. CI, где Nx отключает демон, это не затрагивает.
+- **`nx test` не может загрузить `jest.config.cts` в приложении `@nx/node` (`TS2591: Cannot find name 'module'`).** На Node < 22.18 jest загружает конфиг `.cts` через ts-node, который проверяет его типы по `tsconfig.json` приложения; под TypeScript 6 этот файл в том виде, в каком его пишет `@nx/node`, не включает `@types/node`. Добавьте `"compilerOptions": { "types": ["node"] }` в `tsconfig.json` приложения. Node ≥ 22.18 загружает конфиг без ts-node, и проблемы нет.

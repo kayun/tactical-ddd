@@ -9,6 +9,15 @@
   "include": ["src/**/*.ts"],
   "references": [
     {
+      "path": "../vue/tsconfig.lib.json"
+    },
+    {
+      "path": "../react/tsconfig.lib.json"
+    },
+    {
+      "path": "../lit/tsconfig.lib.json"
+    },
+    {
       "path": "../core/tsconfig.lib.json"
     }
   ],

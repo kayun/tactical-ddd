@@ -16,7 +16,7 @@ comment:
 
 # The generators (dev-time), docs site, and e2e harness aren't unit-coverage targets.
 ignore:
-  - 'packages/nx-e2e'
-  - 'packages/docs'
+  - 'apps/nx-e2e'
+  - 'apps/docs'
   - '**/*.spec.ts'
   - 'tools'
