@@ -1,0 +1,97 @@
+/*
+ * Starlight in the tokens of @tactical-ddd/site-theme (ADR-0010). Starlight
+ * keeps its dark palette on :root and its light one on [data-theme='light'];
+ * this file is unlayered, so it wins over both without !important.
+ */
+:root {
+  --sl-font: var(--td-font);
+  --sl-font-mono: var(--td-font-mono);
+
+  --sl-color-white: #f4f6fb;
+  --sl-color-gray-1: #e6e9f2;
+  --sl-color-gray-2: #c3c9d9;
+  --sl-color-gray-3: #a3abc2;
+  --sl-color-gray-4: #8c94ad;
+  --sl-color-gray-5: #3a425c;
+  --sl-color-gray-6: #1c2235;
+  --sl-color-black: #0f1320;
+
+  --sl-color-accent-low: #1e2a52;
+  --sl-color-accent: #8fb0ff;
+  --sl-color-accent-high: #c2d3ff;
+  --sl-color-text-accent: #8fb0ff;
+
+  --sl-color-bg-nav: #0f1320;
+  --sl-color-bg-sidebar: #0f1320;
+  --sl-color-bg-inline-code: #1c2235;
+  --sl-color-hairline-light: #2a3147;
+  --sl-color-hairline: #232a3e;
+  --sl-color-hairline-shade: #0b0e18;
+}
+
+:root[data-theme='light'] {
+  --sl-color-white: #15192b;
+  --sl-color-gray-1: #232838;
+  --sl-color-gray-2: #3a4157;
+  --sl-color-gray-3: #4a5168;
+  --sl-color-gray-4: #6b7390;
+  --sl-color-gray-5: #c9d0dc;
+  --sl-color-gray-6: #eceff4;
+  --sl-color-gray-7: #f7f8fa;
+  --sl-color-black: #ffffff;
+
+  --sl-color-accent-low: #e8eefc;
+  --sl-color-accent: #2457d6;
+  --sl-color-accent-high: #163a9c;
+  --sl-color-text-accent: #2457d6;
+
+  --sl-color-bg-nav: #ffffff;
+  --sl-color-bg-sidebar: #ffffff;
+  --sl-color-bg-inline-code: #f1f3f8;
+  --sl-color-hairline-light: #eceff4;
+  --sl-color-hairline: #dadfe8;
+  --sl-color-hairline-shade: #dadfe8;
+}
+
+/* The current page in the sidebar: a quiet fill instead of the accent block. */
+.sidebar-content a[aria-current='page'],
+.sidebar-content a[aria-current='page']:hover,
+.sidebar-content a[aria-current='page']:focus {
+  background: var(--td-active-bg);
+  color: var(--td-ink);
+  font-weight: 600;
+}
+
+/* Layer names keep the colour they have on the landing page: `<code class="layer-core">`. */
+.sl-markdown-content :is(code, span)[class^='layer-'] {
+  font-weight: 500;
+}
+.sl-markdown-content .layer-contracts {
+  color: var(--td-layer-contracts);
+}
+.sl-markdown-content .layer-ports {
+  color: var(--td-layer-ports);
+}
+.sl-markdown-content .layer-utils {
+  color: var(--td-layer-utils);
+}
+.sl-markdown-content .layer-core {
+  color: var(--td-layer-core);
+}
+.sl-markdown-content .layer-infrastructure {
+  color: var(--td-layer-infrastructure);
+}
+.sl-markdown-content .layer-ui {
+  color: var(--td-layer-ui);
+}
+.sl-markdown-content .layer-features {
+  color: var(--td-layer-features);
+}
+.sl-markdown-content .layer-testing {
+  color: var(--td-layer-testing);
+}
+
+/* The site title in the ink colour, as on the landing page. */
+.site-title {
+  color: var(--sl-color-white);
+}

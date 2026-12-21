@@ -3,6 +3,9 @@
   "version": "0.0.0-docs",
   "private": true,
   "type": "module",
+  "dependencies": {
+    "@tactical-ddd/site-theme": "*"
+  },
   "devDependencies": {
     "@astrojs/starlight": "0.42.9",
     "astro": "7.3.8"
@@ -19,7 +22,13 @@
         ],
         "inputs": [
           "default",
-          "^default"
+          "^default",
+          {
+            "env": "DOCS_SITE"
+          },
+          {
+            "env": "LANDING_SITE"
+          }
         ],
         "options": {
           "command": "astro build",
@@ -47,6 +56,9 @@
           "cwd": "packages/docs"
         }
       }
-    }
+    },
+    "tags": [
+      "scope:site"
+    ]
   }
 }

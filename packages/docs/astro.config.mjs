@@ -1,5 +1,5 @@
 import { createRequire } from 'node:module';
-import { defineConfig } from 'astro/config';
+import { defineConfig, envField } from 'astro/config';
 import starlight from '@astrojs/starlight';
 
 const require = createRequire(import.meta.url);
@@ -7,10 +7,21 @@ const astroCookieEntry = require.resolve('cookie', {
   paths: [require.resolve('astro/package.json')],
 });
 
+// The docs live at the root of their own host, the landing page on another
+// (ADR-0010). The image build passes both URLs; a local build gets the
+// placeholders.
 export default defineConfig({
-  site: process.env.GITHUB_PAGES_SITE ?? 'https://kayun.github.io',
-  base: process.env.GITHUB_PAGES_BASE ?? undefined,
+  site: process.env.DOCS_SITE ?? 'https://doc.tactical-ddd.example',
   outDir: '../../dist/packages/docs',
+  env: {
+    schema: {
+      LANDING_SITE: envField.string({
+        context: 'server',
+        access: 'public',
+        default: 'https://tactical-ddd.example',
+      }),
+    },
+  },
   vite: {
     resolve: {
       alias: {
@@ -26,6 +37,19 @@ export default defineConfig({
       },
       description:
         'Tactical Domain-Driven Design & Clean Architecture for TypeScript, React, and Vue in Nx monorepos.',
+      logo: {
+        light: './src/assets/logo-light.svg',
+        dark: './src/assets/logo-dark.svg',
+        alt: '',
+      },
+      customCss: [
+        '@tactical-ddd/site-theme/fonts.css',
+        '@tactical-ddd/site-theme/tokens.css',
+        './src/styles/starlight.css',
+      ],
+      components: {
+        SocialIcons: './src/components/SocialIcons.astro',
+      },
       defaultLocale: 'root',
       locales: {
         root: {

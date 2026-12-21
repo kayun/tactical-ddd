@@ -1,0 +1,29 @@
+---
+/**
+ * The header's social links, preceded by a link back to the landing page,
+ * which lives on its own host (ADR-0010).
+ */
+import Default from '@astrojs/starlight/components/SocialIcons.astro';
+import { LANDING_SITE } from 'astro:env/server';
+
+const lang = Astro.locals.starlightRoute.lang;
+const ru = lang === 'ru';
+const href = new URL(ru ? '/ru/' : '/', LANDING_SITE).href;
+---
+
+<a class="home" href={href} hreflang={lang}>{ru ? 'Главная' : 'Home'}</a>
+<Default />
+
+<style>
+  .home {
+    color: var(--sl-color-gray-2);
+    font-size: var(--sl-text-sm);
+    font-weight: 500;
+    text-decoration: none;
+    padding: 0.5em;
+    margin: -0.5em 0.25em -0.5em -0.5em;
+  }
+  .home:hover {
+    color: var(--sl-color-white);
+  }
+</style>

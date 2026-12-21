@@ -158,19 +158,39 @@ describe('@tactical-ddd/docs workspace boundaries and structure', () => {
     }
   });
 
-  it('configures the GitHub Pages deployment workflow in .github/workflows/docs.yml with least-privilege job permissions', () => {
-    const workflowPath = path.join(workspaceRoot, '.github/workflows/docs.yml');
-    expect(existsSync(workflowPath)).toBe(true);
+  it('is served from the site image, not GitHub Pages (ADR-0010)', () => {
+    expect(
+      existsSync(path.join(workspaceRoot, '.github/workflows/docs.yml')),
+    ).toBe(false);
 
-    const workflow = readFileSync(workflowPath, 'utf-8');
-    expect(workflow).toContain('npx nx build @tactical-ddd/docs');
-    expect(workflow).toContain('actions/upload-pages-artifact');
-    expect(workflow).toContain('actions/deploy-pages');
-    const [beforeDeploy, deploySection] = workflow.split('\n  deploy:\n');
-    expect(beforeDeploy).toContain('permissions:\n  contents: read');
-    expect(beforeDeploy).not.toContain('pages: write');
-    expect(beforeDeploy).not.toContain('id-token: write');
-    expect(deploySection).toContain('pages: write');
-    expect(deploySection).toContain('id-token: write');
+    const config = readFileSync(
+      path.join(docsRoot, 'astro.config.mjs'),
+      'utf-8',
+    );
+    expect(config).not.toContain('GITHUB_PAGES');
+    expect(config).toContain('process.env.DOCS_SITE');
+
+    // The workflow only starts the pipeline of the private deploy repository:
+    // no token of the repository, no checkout, the lab's URL in a secret.
+    const workflow = readFileSync(
+      path.join(workspaceRoot, '.github/workflows/site.yml'),
+      'utf-8',
+    );
+    expect(workflow).toContain('permissions: {}');
+    expect(workflow).not.toContain('actions/checkout');
+    expect(workflow).toContain('secrets.SITE_TRIGGER_URL');
+    expect(workflow).toContain('secrets.SITE_TRIGGER_TOKEN');
+  });
+
+  it('builds the site image from both static sites with an unprivileged nginx', () => {
+    const dockerfile = readFileSync(
+      path.join(workspaceRoot, 'deploy/site/Dockerfile'),
+      'utf-8',
+    );
+    expect(dockerfile).toContain('@tactical-ddd/docs');
+    expect(dockerfile).toContain('@tactical-ddd/landing');
+    expect(dockerfile).toMatch(
+      /FROM nginxinc\/nginx-unprivileged:\S+ AS runtime/,
+    );
   });
 });
