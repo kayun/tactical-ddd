@@ -36,10 +36,13 @@ The files are:
 ```text
 libs/shared/infrastructure/src/
   index.ts                                    exports the adapter and its config port
-  lib/fetch-http-transport.adapter.ts         FetchHttpTransport, FetchHttpTransportError
+  lib/fetch-http-transport.adapter.ts         FetchHttpTransport
   lib/fetch-http-transport-config.port.ts     FetchHttpTransportConfig(Port)
   lib/fetch-http-transport.adapter.spec.ts    only when the library has a test runner
 ```
+
+_(Amended 2026-12-21 by TD-0027; the listing also named
+`FetchHttpTransportError`.)_
 
 **It is written over the global `fetch`.** `fetch`, `Headers` and
 `URLSearchParams` exist in every browser, in React Native and in Node 18+, so
@@ -106,6 +109,25 @@ packages; a workspace that already has a transport keeps it. When the
 contracts library of an earlier release lacks `http-transport.interface.ts`,
 the generator warns that the adapter will not compile until the port is added.
 
+**Amended 2026-12-21 by [TD-0027](./TD-0027-the-http-boundary-interceptors-by-multi-binding-and-one-http-error.md).** Four rules
+above change; the rest of this record stands.
+
+- `FetchHttpTransportError` is removed. A non-2xx answer, or a 2xx body that
+  is not valid JSON (with the parse error as `cause`), rejects with the
+  kernel's `HttpError` (`status`, `body`, `method`, `url` without its query;
+  no headers), the one error every transport rejects with and the one a
+  resolver in `core` can name. The paragraph about the rejection above is
+  history.
+- The adapter imports `HttpError` and `interceptTransport` from
+  `@tactical-ddd/core` as values, so `@tactical-ddd/core` is imported and
+  declared in `libs/shared/infrastructure/package.json`, beside
+  `<prefix>/shared-contracts` and `inversify`.
+- The constructor receives every `HttpInterceptor.$` binding by optional
+  multi-injection — a workspace that binds none still resolves it — and
+  `send` runs through `interceptTransport` in binding order.
+- `meta` reaches the interceptors and is never sent: not in the url, a header
+  or the body.
+
 ## Rejected alternatives
 
 - **No adapter; the team writes the transport.** What TD-0016 left open.
@@ -130,17 +152,22 @@ the generator warns that the adapter will not compile until the port is added.
 - `libs/shared/infrastructure` holds one class that `implements HttpTransport`.
   A workspace that moves to another client changes that class or replaces its
   file; it does not add a second adapter of the port.
-- `fetch-http-transport.adapter.ts` imports `HttpTransport`, `HttpRequest` and
-  `HttpQuery` from `<prefix>/shared-contracts`, and imports no `node:*`
-  module, no platform SDK and no `@tactical-ddd/core`.
+- `fetch-http-transport.adapter.ts` imports `HttpTransport`, `HttpRequest`,
+  `HttpQuery` and `HttpInterceptor` from `<prefix>/shared-contracts`,
+  `HttpError` and `interceptTransport` from `@tactical-ddd/core`, and imports
+  no `node:*` module and no platform SDK. _(Amended 2026-12-21 by TD-0027;
+  the text forbade `@tactical-ddd/core`.)_
 - `FetchHttpTransportConfigPort` stays in
   `fetch-http-transport-config.port.ts` beside the adapter, exported from the
   barrel; the application implements it and binds it with `HttpTransport.$`
   in `src/composition-root.ts`.
-- `FetchHttpTransport` and `FetchHttpTransportError` are imported only inside
-  `libs/shared/infrastructure` and by an application's composition root.
-- `libs/shared/infrastructure/package.json` declares `<prefix>/shared-contracts`
-  and `inversify` and nothing the generated files do not import.
+- `FetchHttpTransport` is imported only inside `libs/shared/infrastructure`
+  and by an application's composition root; its rejection is the kernel's
+  `HttpError`, and no `FetchHttpTransportError` exists. _(Amended 2026-12-21
+  by TD-0027; the text also named `FetchHttpTransportError`.)_
+- `libs/shared/infrastructure/package.json` declares `<prefix>/shared-contracts`,
+  `inversify` and `@tactical-ddd/core`, and nothing the generated files do
+  not import. _(Amended 2026-12-21 by TD-0027.)_
 - A workspace created before this record adds the two files by hand, as the
   generator's hint says, or keeps the transport it has; re-running the
   generator does not overwrite either.
@@ -149,12 +176,15 @@ the generator warns that the adapter will not compile until the port is added.
 
 - A second `implements HttpTransport` under `libs/shared/infrastructure/**`,
   or one under `libs/*/core/**` or `libs/*/infrastructure-*/**`.
-- `from '@tactical-ddd/core'` in `fetch-http-transport.adapter.ts`, or
-  `@tactical-ddd/core` in `libs/shared/infrastructure/package.json`.
+- `from '@tactical-ddd/core'` in `fetch-http-transport.adapter.ts` while
+  `libs/shared/infrastructure/package.json` does not declare
+  `@tactical-ddd/core`. _(Amended 2026-12-21 by TD-0027; the signal was the
+  import itself.)_
 - `node:`, `axios` or another client import in
   `libs/shared/infrastructure/src/lib/fetch-http-transport.adapter.ts`.
-- `FetchHttpTransport` or `FetchHttpTransportError` in a file under
-  `libs/*/core/**` or `libs/*/features/**`.
+- `FetchHttpTransport` in a file under `libs/*/core/**` or
+  `libs/*/features/**`; `FetchHttpTransportError` anywhere. _(Amended
+  2026-12-21 by TD-0027.)_
 - `bind(FetchHttpTransportConfigPort.$)` or `bind(HttpTransport.$)` outside an
   application's `src/composition-root.ts`.
 - `baseUrl` read from `process.env` or a literal inside
@@ -169,3 +199,4 @@ the generator warns that the adapter will not compile until the port is added.
 - [TD-0018](./TD-0018-only-the-composition-root-depends-on-core-and-infrastructure.md) — why only the application imports the adapter and its error
 - [TD-0020](./TD-0020-platform-specific-layers-are-separate-libraries.md), [TD-0021](./TD-0021-platform-boundaries-are-tag-rules.md) — why a `fetch` adapter stays in the platform-free library
 - [TD-0007](./TD-0007-generators-own-scaffolding.md) — the generator writes it; the team owns it afterwards
+- [TD-0027](./TD-0027-the-http-boundary-interceptors-by-multi-binding-and-one-http-error.md) — `HttpError`, the interceptor chain and `meta`; amends this record
