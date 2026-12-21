@@ -78,6 +78,11 @@ export default defineConfig({
               translations: { ru: 'Введение и установка' },
               slug: 'getting-started',
             },
+            {
+              label: 'Upgrading to 0.6.0',
+              translations: { ru: 'Переход на 0.6.0' },
+              slug: 'upgrading-to-0-6-0',
+            },
           ],
         },
         {
@@ -142,8 +147,8 @@ export default defineConfig({
           translations: { ru: 'Архитектурные решения (ADR)' },
           items: [
             {
-              label: 'ADR Reference (TD-0001..TD-0023)',
-              translations: { ru: 'Справочник ADR (TD-0001..TD-0023)' },
+              label: 'ADR Reference (TD-0001..TD-0027)',
+              translations: { ru: 'Справочник ADR (TD-0001..TD-0027)' },
               slug: 'adr',
             },
           ],

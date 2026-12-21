@@ -1,0 +1,71 @@
+---
+title: Upgrading to 0.6.0
+description: Run the 0.6.0 migrations of @tactical-ddd/nx, fix what the new boundary rules report, and move command outcomes to outcome().
+---
+
+import { Steps } from '@astrojs/starlight/components';
+
+0.6.0 adds platform layers, the `ports` library, the event bus and the HTTP boundary to the architecture, and makes one change to the kernel that breaks compilation: a command's outcome is built with `outcome()`. The migrations update the workspace configuration; your code changes are the steps below.
+
+## 1. Run the migrations
+
+<Steps>
+
+1. Update the plugin and collect its migrations:
+
+   ```bash
+   npx nx migrate @tactical-ddd/nx@0.6.0
+   npm install
+   npx nx migrate --run-migrations
+   ```
+
+2. Update the run-time packages to the same version: `@tactical-ddd/core`, and `@tactical-ddd/react`, `@tactical-ddd/vue` or `@tactical-ddd/lit` if the workspace uses one.
+
+3. Lint the whole workspace and work through what it reports (section 3):
+
+   ```bash
+   npx nx run-many -t lint
+   ```
+
+</Steps>
+
+Two migrations run:
+
+- **`0-6-0-boundaries-by-tags`** edits the root `@nx/enforce-module-boundaries` rule and the projects' tags. It removes `type:core` and `type:infrastructure` from the `type:features` list and `type:infrastructure` from the `type:core` list (TD-0018); adds `type:app` to every application that owns `src/composition-root.ts` in its source root; adds the `type:ports` and `platform:*` rows and appends `type:ports` to the `type:core`, `type:infrastructure`, `type:testing` and `type:app` lists (TD-0024, TD-0021); tags `platform:<p>` on platform libraries and classifiable applications; adds the `node:*` block to web and native projects and to every `core`, `contracts` and `ports` library; and brings the layering blocks of older `core` libraries up to date. It only adds tags to the rows you edited, and moves no code. A workspace without a boundary rule is skipped.
+- **`0-6-0-sync-agents-context`** refreshes the decision records under `docs/adr/td/` and the generated part of `AGENTS.md` / `CLAUDE.md`. An unedited guide from an earlier release is replaced; a guide with your own sections after the generated text keeps them; a guide whose generated text you edited is left alone with a hint naming the section.
+
+## 2. Build outcomes with `outcome()`
+
+`Outcome` is branded, so a command can no longer resolve to a plain object that happens to have a `status` field — a DTO, a `Loadable` or a literal (TD-0010). Every outcome is built with `outcome(status, detail?)` from `@tactical-ddd/core`:
+
+```ts
+import { outcome } from '@tactical-ddd/core';
+
+// before
+return { status: PinAttempt.Rejected, attemptsRemaining: 2 };
+
+// 0.6.0
+return outcome(PinAttempt.Rejected, { attemptsRemaining: 2 });
+return outcome(PinAttempt.Verified);
+```
+
+The declarations stay as they are (`Outcome<PinAttempt.Rejected, { attemptsRemaining: number }>`), and so does narrowing on `status`. The compiler points at every place to change: a literal returned where `Command<…>` is expected reports a missing brand property. `detail` takes primitives only and no `status` key.
+
+## 3. Fix what lint reports
+
+| Lint reports                                                            | Why                                                                       | Fix                                                                                                                             |
+| ----------------------------------------------------------------------- | ------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| A `features` library importing a `core` or infrastructure library       | `features` reaches its domain through `<Name>Facade.$` (TD-0017, TD-0018) | Inject the facade with `use<Name>Facade()` / `useInjection(<Name>Facade.$)`; the core module is loaded by the composition root. |
+| A `core` library importing an infrastructure library                    | `core` reaches infrastructure through ports (TD-0018, TD-0024)            | Declare the port in the context's `ports` library and let the adapter implement it.                                             |
+| `node:*` in a web or native project, or in `core`, `contracts`, `ports` | Node built-ins exist only on `platform:node` (TD-0021)                    | Move the code to an `infrastructure-node` library behind a port.                                                                |
+| A project of one platform importing a library of another                | `platform:*` rows (TD-0021)                                               | Split the library by platform (`<layer>-<platform>`).                                                                           |
+
+Ports that a platform adapter or the application implements now live in the context's `ports` library, not in `contracts` (TD-0024). The migration moves none: create the library with `nx g @tactical-ddd/nx:domain <context> --directory=libs/<context> --layers=ports` and move each port to `src/lib/<x>.port.ts` with its `$` token.
+
+## 4. Optional: adopt what new workspaces get
+
+Generators never rewrite a file a workspace already has, so these arrive only by hand:
+
+- **`HttpTransport` in `shared/contracts`.** A 0.6.0 workspace declares `HttpTransport` and `HttpInterceptor` with their tokens in `http-transport.interface.ts`; older ones have `HttpClient` and `Store` interfaces instead. To use `HttpResolver` and `FetchHttpTransport`, add the file as a new workspace has it (TD-0016, TD-0027).
+- **`FetchHttpTransport` in `shared/infrastructure`.** For an existing library, `nx g @tactical-ddd/nx:shared-kernel` logs an `Optional: add …` line naming the two files, the barrel exports and the three packages to declare (TD-0026).
+- **The composition root.** A new root binds one `DomainEventBus` on `EventBus.$` (TD-0022) and, when `FetchHttpTransport` exists, `HttpTransport.$` and `FetchHttpTransportConfigPort.$` (TD-0026). An existing root is left as it is; add those bindings before the domain modules load.
