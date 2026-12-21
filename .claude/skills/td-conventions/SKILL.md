@@ -82,6 +82,13 @@ Paths that trigger a security review: `references/security-triggers.md`.
   `@nx/enforce-module-boundaries` are applied as TD-0006 and CLAUDE §4 say;
   `ContainerModule`s are declared in libs and the one `Container` lives in
   the app.
+- A template that imports a run-time package (`@tactical-ddd/core`, `react`,
+  `vue`, `lit`) ends in `.ts.template`, never `.ts`: the Nx graph parses every
+  `.ts` file of `packages/nx`, and a plain `.ts` template gives
+  `@tactical-ddd/nx` a dependency on that package, which `nx sync` then turns
+  into a project reference (CLAUDE §1). `generateFiles` drops the suffix, so
+  the written file is unchanged; `nx graph` shows `@tactical-ddd/nx` with no
+  `@tactical-ddd/*` dependency.
 - Generators change the user's workspace only through the `Tree`; a generator
   is idempotent on a second run; `formatFiles(tree)` is the last call.
 - An architectural decision needs a record (`/td-adr`) or is reported as
