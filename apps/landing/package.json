@@ -25,6 +25,8 @@
         "inputs": [
           "default",
           "^default",
+          "{workspaceRoot}/packages/nx/adr/TD-*.md",
+          "{workspaceRoot}/packages/nx/package.json",
           {
             "env": "LANDING_SITE"
           },

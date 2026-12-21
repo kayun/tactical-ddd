@@ -45,6 +45,7 @@ export interface Strings {
     copy: string;
     copied: string;
     copyFailed: string;
+    release: string;
   };
   matrix: {
     title: string;
@@ -65,7 +66,24 @@ export interface Strings {
     items: Layer[];
   };
   steps: { title: string; lead: string; step: string; items: Step[] };
-  packages: { title: string; items: PackageCard[] };
+  about: {
+    title: string;
+    lead: string;
+    items: PackageCard[];
+    records: (count: number) => string;
+    more: string;
+  };
+  compare: {
+    title: string;
+    lead: string;
+    head: [string, string, string];
+    rows: [string, string, string][];
+    more: string;
+  };
+  faq: {
+    title: string;
+    items: { q: string; a: string; link?: { label: string; slug: string } }[];
+  };
   footer: { license: string; source: string };
 }
 
@@ -78,6 +96,16 @@ const steps = (texts: [string, string, string, string]): Step[] => [
     text: texts[3],
   },
 ];
+
+/** Russian plural form for `count`: [one, few, many]. */
+function plural(count: number, forms: [string, string, string]): string {
+  const tens = count % 100;
+  const ones = count % 10;
+  if (tens >= 11 && tens <= 14) return forms[2];
+  if (ones === 1) return forms[0];
+  if (ones >= 2 && ones <= 4) return forms[1];
+  return forms[2];
+}
 
 const layer = (
   name: string,
@@ -113,6 +141,7 @@ export const STRINGS: Record<Lang, Strings> = {
       copy: 'Copy the command',
       copied: 'Copied',
       copyFailed: 'Could not copy; select the command by hand',
+      release: 'Latest release',
     },
     matrix: {
       title: 'Who may import whom',
@@ -184,20 +213,78 @@ export const STRINGS: Record<Lang, Strings> = {
         'Builds the application container and loads the modules of the contexts.',
       ]),
     },
-    packages: {
-      title: 'Generators apart from the runtime',
+    about: {
+      title: 'What it is',
+      lead: '@tactical-ddd is a set of Nx generators and small runtime libraries for building applications by Domain-Driven Design. The code is split by business context, such as orders or payments, and each context into layers with fixed import rules.',
       items: [
         {
           name: '@tactical-ddd/nx',
-          text: 'Generators and migrations. A devDependency that never reaches the bundle.',
+          text: 'Generators and migrations. They create the libraries of a context, tag them and write the boundary rules into ESLint. A devDependency that never reaches the bundle.',
         },
         {
           name: '@tactical-ddd/core',
-          text: 'Entity, AggregateRoot, the event bus and HTTP resolvers. No framework.',
+          text: 'The building blocks of the domain: Entity, AggregateRoot, the event bus and HTTP resolvers. No framework.',
         },
         {
           name: 'react, vue, lit',
-          text: 'useInjection and controllers over inversify: a component gets the facade, not core.',
+          text: 'Bindings over inversify: a component gets the facade of a context, never its core.',
+        },
+      ],
+      records: (count) =>
+        `Every rule is explained in one of ${count} decision records: what it is, why it holds and what was rejected.`,
+      more: 'Read the decisions',
+    },
+    compare: {
+      title: 'How it differs from Feature-Sliced Design',
+      lead: 'FSD splits code by technical layer, so one domain spreads over pages, widgets, features and entities. Here the business context comes first, and the layers live inside it.',
+      head: ['', 'Feature-Sliced Design', '@tactical-ddd'],
+      rows: [
+        [
+          'Top-level folders',
+          'Technical layers: pages, widgets, features, entities',
+          'Business contexts: libs/orders, libs/payments, and libs/shared',
+        ],
+        [
+          'Business rules',
+          'Spread over the model segments of entities and features',
+          'In one core library per context, free of any UI framework',
+        ],
+        [
+          'Another domain',
+          'Any feature may import any entity',
+          'Only through its contracts: the facade and its events',
+        ],
+        [
+          'Who keeps the rules',
+          'The team, with a separate linter if it adds one',
+          'nx lint, with the rules the generators wrote',
+        ],
+      ],
+      more: 'The full comparison',
+    },
+    faq: {
+      title: 'Questions',
+      items: [
+        {
+          q: 'Can I use it without Nx?',
+          a: 'The generators and the boundary rules need Nx 22, 23 or 24. The runtime packages, @tactical-ddd/core and the framework bindings, are ordinary npm packages and work in any project.',
+        },
+        {
+          q: 'Can I add it to an existing workspace?',
+          a: 'Yes. init adds its entries to the boundary rule you already have and replaces none of yours. Every generator creates only what is missing and never rewrites a file it finds, such as an existing composition root.',
+        },
+        {
+          q: 'Do I have to use inversify?',
+          a: 'Yes. Each context binds its classes in an inversify module, the application holds the one container, and a component gets the facade from it (TD-0017).',
+        },
+        {
+          q: 'Which frameworks are supported?',
+          a: 'React, React Native, Vue and Lit through --preset. With --preset=none a context gets no framework code, and --platform=node gives it Node adapters.',
+        },
+        {
+          q: 'How do I upgrade?',
+          a: 'nx migrate @tactical-ddd/nx. A migration edits the workspace the way the new version expects and only adds to your boundary rule.',
+          link: { label: 'Upgrading to 0.6.0', slug: 'upgrading-to-0-6-0/' },
         },
       ],
     },
@@ -229,6 +316,7 @@ export const STRINGS: Record<Lang, Strings> = {
       copy: 'Скопировать команду',
       copied: 'Скопировано',
       copyFailed: 'Не удалось скопировать; выделите команду вручную',
+      release: 'Последний релиз',
     },
     matrix: {
       title: 'Кто кого может импортировать',
@@ -305,20 +393,78 @@ export const STRINGS: Record<Lang, Strings> = {
         'Собирает контейнер приложения и подключает модули контекстов.',
       ]),
     },
-    packages: {
-      title: 'Генераторы отдельно от рантайма',
+    about: {
+      title: 'Что это такое',
+      lead: '@tactical-ddd — набор генераторов Nx и небольших рантайм-библиотек для приложений по Domain-Driven Design. Код делится по бизнес-контекстам, например «заказы» и «платежи», а каждый контекст — на слои с жёсткими правилами импорта.',
       items: [
         {
           name: '@tactical-ddd/nx',
-          text: 'Генераторы и миграции. Ставится в devDependencies и в бандл не попадает.',
+          text: 'Генераторы и миграции. Создают библиотеки контекста, расставляют теги и пишут правила границ в ESLint. Ставится в devDependencies и в бандл не попадает.',
         },
         {
           name: '@tactical-ddd/core',
-          text: 'Entity, AggregateRoot, шина событий и HTTP-ресолверы. Не зависит от фреймворка.',
+          text: 'Строительные блоки домена: Entity, AggregateRoot, шина событий и HTTP-ресолверы. Не зависит от фреймворка.',
         },
         {
           name: 'react, vue, lit',
-          text: 'useInjection и контроллеры поверх inversify: компонент получает фасад, а не core.',
+          text: 'Привязки поверх inversify: компонент получает фасад контекста, а не его core.',
+        },
+      ],
+      records: (count) =>
+        `Каждое правило объяснено в одной из ${count} ${plural(count, ['записи', 'записей', 'записей'])} решений: в чём оно состоит, почему действует и что отвергли.`,
+      more: 'Читать решения',
+    },
+    compare: {
+      title: 'Чем это отличается от Feature-Sliced Design',
+      lead: 'FSD делит код по техническим слоям, и один домен расходится по pages, widgets, features и entities. Здесь сначала идёт бизнес-контекст, а слои живут внутри него.',
+      head: ['', 'Feature-Sliced Design', '@tactical-ddd'],
+      rows: [
+        [
+          'Папки верхнего уровня',
+          'Технические слои: pages, widgets, features, entities',
+          'Бизнес-контексты: libs/orders, libs/payments и libs/shared',
+        ],
+        [
+          'Бизнес-правила',
+          'Разбросаны по сегментам model в entities и features',
+          'В одной библиотеке core на контекст, без UI-фреймворка',
+        ],
+        [
+          'Другой домен',
+          'Любая фича может импортировать любую сущность',
+          'Только через его контракты: фасад и события',
+        ],
+        [
+          'Кто следит за правилами',
+          'Команда, плюс отдельный линтер, если его подключили',
+          'nx lint по правилам, которые записали генераторы',
+        ],
+      ],
+      more: 'Полное сравнение',
+    },
+    faq: {
+      title: 'Вопросы',
+      items: [
+        {
+          q: 'Можно без Nx?',
+          a: 'Генераторам и правилам границ нужен Nx 22, 23 или 24. Рантайм-пакеты — @tactical-ddd/core и привязки к фреймворкам — обычные npm-пакеты и работают в любом проекте.',
+        },
+        {
+          q: 'Можно подключить к существующему репозиторию?',
+          a: 'Да. init дописывает свои записи в уже существующее правило границ и не заменяет ваши. Каждый генератор создаёт только недостающее и не переписывает найденные файлы — например, существующий корень композиции.',
+        },
+        {
+          q: 'Обязательно использовать inversify?',
+          a: 'Да. Каждый контекст регистрирует свои классы в модуле inversify, у приложения один контейнер, и компонент получает фасад из него (TD-0017).',
+        },
+        {
+          q: 'Какие фреймворки поддерживаются?',
+          a: 'React, React Native, Vue и Lit через --preset. С --preset=none контекст получает код без фреймворка, а --platform=node даёт ему адаптеры для Node.',
+        },
+        {
+          q: 'Как обновляться?',
+          a: 'nx migrate @tactical-ddd/nx. Миграция приводит workspace к тому, что ждёт новая версия, и в правило границ только добавляет.',
+          link: { label: 'Переход на 0.6.0', slug: 'upgrading-to-0-6-0/' },
         },
       ],
     },

@@ -1,0 +1,33 @@
+---
+import { REPO_URL } from '../data/project';
+import { STRINGS, type Lang } from '../i18n';
+
+interface Props {
+  lang: Lang;
+}
+
+const { lang } = Astro.props;
+const t = STRINGS[lang];
+---
+
+<footer class="footer">
+  <div class="container foot">
+    <span>{t.footer.license}</span>
+    <a href={REPO_URL}>{t.footer.source}</a>
+  </div>
+</footer>
+
+<style>
+  .footer {
+    border-top: 1px solid var(--td-line);
+  }
+  .foot {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 12px;
+    padding-block: 24px;
+    font-size: 14px;
+    color: var(--td-muted);
+  }
+</style>

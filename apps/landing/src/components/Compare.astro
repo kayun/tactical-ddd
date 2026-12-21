@@ -1,0 +1,115 @@
+---
+import { docsUrl, STRINGS, type Lang } from '../i18n';
+
+interface Props {
+  lang: Lang;
+}
+
+const { lang } = Astro.props;
+const t = STRINGS[lang].compare;
+---
+
+<section class="band">
+  <div class="container inner">
+    <h2>{t.title}</h2>
+    <p class="lead">{t.lead}</p>
+    <table>
+      <thead>
+        <tr>
+          {t.head.map((cell, i) => (i === 0 ? <td /> : <th scope="col">{cell}</th>))}
+        </tr>
+      </thead>
+      <tbody>
+        {
+          t.rows.map(([aspect, fsd, ours]) => (
+            <tr>
+              <th scope="row">{aspect}</th>
+              <td data-label={t.head[1]}>{fsd}</td>
+              <td data-label={t.head[2]} class="ours">{ours}</td>
+            </tr>
+          ))
+        }
+      </tbody>
+    </table>
+    <a class="more" href={docsUrl(lang, 'concepts/why-tactical-ddd-vs-fsd/')}>{t.more}</a>
+  </div>
+</section>
+
+<style>
+  .band {
+    background: var(--td-surface);
+    border-top: 1px solid var(--td-line);
+  }
+  .inner {
+    padding-block: 64px;
+  }
+  h2 {
+    margin: 0;
+    font-size: 30px;
+    line-height: 1.2;
+    letter-spacing: -0.01em;
+  }
+  .lead {
+    margin: 12px 0 0;
+    color: var(--td-text);
+    max-width: 40em;
+  }
+  table {
+    margin-top: 32px;
+    width: 100%;
+    border-collapse: collapse;
+  }
+  th,
+  td {
+    padding: 14px 16px 14px 0;
+    text-align: left;
+    vertical-align: top;
+    border-bottom: 1px solid var(--td-line);
+  }
+  thead th {
+    font-size: 15px;
+    border-bottom: 2px solid var(--td-ink);
+  }
+  tbody th {
+    width: 22%;
+    font-weight: 600;
+  }
+  td {
+    color: var(--td-text);
+  }
+  td.ours {
+    color: var(--td-ink);
+  }
+  .more {
+    display: inline-block;
+    margin-top: 24px;
+    font-weight: 600;
+  }
+  /* Narrow screens: one block per row, each cell labelled by its column. */
+  @media (max-width: 640px) {
+    thead {
+      display: none;
+    }
+    tr,
+    tbody th,
+    td {
+      display: block;
+      width: auto;
+    }
+    tr {
+      padding-block: 12px;
+      border-bottom: 1px solid var(--td-line);
+    }
+    tbody th,
+    td {
+      padding: 4px 0;
+      border: 0;
+    }
+    td::before {
+      content: attr(data-label);
+      display: block;
+      font-size: 13px;
+      color: var(--td-muted);
+    }
+  }
+</style>
