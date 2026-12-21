@@ -1,0 +1,198 @@
+---
+import {
+  KEY_PROHIBITIONS,
+  LAYER_COLUMNS,
+  LAYER_ROWS,
+  LAYER_RULES,
+  layerColor,
+} from '../data/layers';
+import { STRINGS, type Lang } from '../i18n';
+
+interface Props {
+  lang: Lang;
+}
+
+const { lang } = Astro.props;
+const t = STRINGS[lang].matrix;
+---
+
+<figure class="matrix">
+  <figcaption>
+    <span class="title">{t.title}</span>
+    <span class="note">
+      {t.note[0]}<code>{t.note[1]}</code>{t.note[2]}<code>{t.note[3]}</code>{t.note[4]}
+    </span>
+  </figcaption>
+  <div class="scroll">
+    <table>
+      <thead>
+        <tr>
+          <th scope="col"><span class="sr-only">{t.rowHeader}</span></th>
+          {
+            LAYER_COLUMNS.map((col) => (
+              <th scope="col" class="col" style={`color: ${layerColor(col)}`}>
+                <span>{col}</span>
+              </th>
+            ))
+          }
+        </tr>
+      </thead>
+      <tbody>
+        {
+          LAYER_ROWS.map((row) => (
+            <tr>
+              <th scope="row" class="row" style={`color: ${layerColor(row)}`}>
+                <span class="dot" style={`background: ${layerColor(row)}`} />
+                {row}
+              </th>
+              {LAYER_COLUMNS.map((col) => {
+                const ok = LAYER_RULES[row].includes(col);
+                const key = !ok && KEY_PROHIBITIONS.has(`${row}>${col}`);
+                return (
+                  <td>
+                    <span
+                      class:list={['cell', { ok, key }]}
+                      style={ok ? `background: ${layerColor(row)}` : undefined}
+                    >
+                      {key && (
+                        <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
+                          <path d="M2 2l8 8M10 2l-8 8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+                        </svg>
+                      )}
+                      <span class="sr-only">
+                        {row} → {col}: {ok ? t.cellAllowed : t.cellForbidden}
+                      </span>
+                    </span>
+                  </td>
+                );
+              })}
+            </tr>
+          ))
+        }
+      </tbody>
+    </table>
+  </div>
+  <ul class="legend">
+    <li>
+      <span class="swatch-group" aria-hidden="true">
+        <span style={`background: ${layerColor('core')}`}></span>
+        <span style={`background: ${layerColor('ports')}`}></span>
+        <span style={`background: ${layerColor('features')}`}></span>
+      </span>
+      {t.allowed}
+    </li>
+    <li><span class="swatch off" aria-hidden="true"></span>{t.forbidden}</li>
+    <li><span class="swatch key" aria-hidden="true"></span>{t.key}</li>
+  </ul>
+</figure>
+
+<style>
+  .matrix {
+    margin: 0;
+    padding: 24px;
+    background: var(--td-surface);
+    border: 1px solid var(--td-line);
+    border-radius: 10px;
+    min-width: 0;
+  }
+  .title {
+    display: block;
+    font-weight: 600;
+    font-size: 17px;
+  }
+  .note {
+    display: block;
+    margin-top: 4px;
+    font-size: 14px;
+    color: var(--td-muted);
+  }
+  .scroll {
+    margin-top: 20px;
+    overflow-x: auto;
+  }
+  table {
+    border-collapse: separate;
+    border-spacing: 4px;
+    min-width: 420px;
+    width: 100%;
+    font-family: var(--td-font-mono);
+    font-size: 12px;
+  }
+  th {
+    font-weight: 500;
+  }
+  .col {
+    height: 96px;
+    vertical-align: bottom;
+  }
+  .col span {
+    writing-mode: vertical-rl;
+    transform: rotate(180deg);
+  }
+  .row {
+    text-align: left;
+    white-space: nowrap;
+    padding-right: 8px;
+  }
+  .dot {
+    display: inline-block;
+    width: 8px;
+    height: 8px;
+    margin-right: 8px;
+    border-radius: 2px;
+  }
+  td {
+    padding: 0;
+    min-width: 30px;
+  }
+  .cell {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    height: 30px;
+    border-radius: 4px;
+    border: 1.5px solid var(--td-cell-off);
+  }
+  .cell.ok {
+    border: 0;
+  }
+  .cell.key {
+    border-color: var(--td-danger);
+    background: var(--td-danger-bg);
+    color: var(--td-danger);
+  }
+  .legend {
+    list-style: none;
+    margin: 18px 0 0;
+    padding: 0;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 20px;
+    font-size: 13px;
+    color: var(--td-text);
+  }
+  .legend li {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .swatch-group {
+    display: inline-flex;
+    gap: 2px;
+  }
+  .swatch-group span {
+    width: 6px;
+    height: 14px;
+    border-radius: 2px;
+  }
+  .swatch {
+    width: 14px;
+    height: 14px;
+    border-radius: 3px;
+    border: 1.5px solid var(--td-cell-off);
+  }
+  .swatch.key {
+    border-color: var(--td-danger);
+    background: var(--td-danger-bg);
+  }
+</style>

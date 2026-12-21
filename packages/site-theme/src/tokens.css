@@ -1,0 +1,104 @@
+/*
+ * Tokens of the landing page and the documentation site (ADR-0010).
+ *
+ * The theme follows the `data-theme` attribute of <html>, which Starlight's
+ * ThemeProvider sets on the docs and the landing's own head script sets the
+ * same way (localStorage key `starlight-theme`: '', 'light' or 'dark'). Light
+ * is the default, so a page without the attribute is light.
+ *
+ * Every layer has one colour on both sites: a text colour (`--td-layer-*`)
+ * that passes 4.5:1 on the page and the surface, and a tint
+ * (`--td-layer-*-tint`) for a band or a chip behind ink text. Blue is kept
+ * for links, so no layer is blue.
+ */
+:root {
+  --td-font: 'IBM Plex Sans', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --td-font-mono:
+    'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --td-page: #f7f8fa;
+  --td-surface: #ffffff;
+  --td-ink: #15192b;
+  --td-on-ink: #ffffff;
+  --td-text: #3a4157;
+  --td-muted: #4a5168;
+  --td-faint: #6b7390;
+  --td-line: #dadfe8;
+  --td-line-strong: #c9d0dc;
+  --td-line-soft: #eceff4;
+  --td-code-bg: #f1f3f8;
+  --td-active-bg: #eef1f6;
+  --td-link: #2457d6;
+  --td-link-hover: #163a9c;
+  --td-focus: #2457d6;
+
+  --td-danger: #b42318;
+  --td-danger-bg: #fef3f2;
+  --td-danger-line: #f4c7c2;
+  --td-danger-title: #7a1a10;
+  --td-danger-text: #5b231b;
+  --td-cell-off: #dde2eb;
+
+  --td-layer-contracts: #0b7482;
+  --td-layer-ports: #6d44c9;
+  --td-layer-utils: #6b7183;
+  --td-layer-core: #0b7a5c;
+  --td-layer-infrastructure: #4e5a78;
+  --td-layer-ui: #946200;
+  --td-layer-features: #b8325a;
+  --td-layer-testing: #8a5a2b;
+  --td-layer-app: #15192b;
+
+  --td-layer-contracts-tint: #e7f3f5;
+  --td-layer-ports-tint: #f0ebfb;
+  --td-layer-core-tint: #e6f4ee;
+  --td-layer-infrastructure-tint: #edeff4;
+  --td-layer-ui-tint: #fbf3e1;
+  --td-layer-features-tint: #fbeef2;
+
+  color-scheme: light;
+}
+
+:root[data-theme='dark'] {
+  --td-page: #0f1320;
+  --td-surface: #161b2b;
+  --td-ink: #e6e9f2;
+  --td-on-ink: #161b2b;
+  --td-text: #c3c9d9;
+  --td-muted: #a3abc2;
+  --td-faint: #8c94ad;
+  --td-line: #2a3147;
+  --td-line-strong: #3a425c;
+  --td-line-soft: #232a3e;
+  --td-code-bg: #1c2235;
+  --td-active-bg: #1f2638;
+  --td-link: #8fb0ff;
+  --td-link-hover: #c2d3ff;
+  --td-focus: #8fb0ff;
+
+  --td-danger: #f97066;
+  --td-danger-bg: #2d1616;
+  --td-danger-line: #5c2620;
+  --td-danger-title: #fda29b;
+  --td-danger-text: #f4c7c2;
+  --td-cell-off: #2e3550;
+
+  --td-layer-contracts: #3cc4d4;
+  --td-layer-ports: #b49bff;
+  --td-layer-utils: #9aa1b4;
+  --td-layer-core: #4cc99a;
+  --td-layer-infrastructure: #a3afcb;
+  --td-layer-ui: #e8b44a;
+  --td-layer-features: #ff8fae;
+  --td-layer-testing: #d9a26b;
+  --td-layer-app: #e6e9f2;
+
+  --td-layer-contracts-tint: #10282e;
+  --td-layer-ports-tint: #221c3a;
+  --td-layer-core-tint: #112a22;
+  --td-layer-infrastructure-tint: #1c2233;
+  --td-layer-ui-tint: #2b2416;
+  --td-layer-features-tint: #2e1a26;
+
+  color-scheme: dark;
+}

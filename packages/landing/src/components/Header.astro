@@ -1,0 +1,146 @@
+---
+import Logo from './Logo.astro';
+import { docsUrl, otherLang, STRINGS, type Lang } from '../i18n';
+
+interface Props {
+  lang: Lang;
+}
+
+const { lang } = Astro.props;
+const t = STRINGS[lang];
+const other = otherLang(lang);
+---
+
+<header class="header">
+  <div class="container bar">
+    <a class="brand" href={lang === 'ru' ? '/ru/' : '/'}>
+      <Logo />
+      <span>tactical-ddd</span>
+    </a>
+    <nav aria-label={t.navLabel} class="nav">
+      {t.nav.map((item) => <a href={docsUrl(lang, item.slug)}>{item.label}</a>)}
+    </nav>
+    <div class="tools">
+      <button
+        type="button"
+        class="icon-button theme-toggle"
+        data-label-dark={t.themeToDark}
+        data-label-light={t.themeToLight}
+        aria-label={t.themeToDark}
+      >
+        <svg class="moon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"></path></svg>
+        <svg class="sun" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"></path></svg>
+      </button>
+      <a class="lang" href={other.href} hreflang={other.lang} lang={other.lang} aria-label={t.langLabel}>{other.label}</a>
+      <a class="icon-button" href="https://github.com/kayun/tactical-ddd" aria-label={t.github}>
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 19c-4.3 1.4-4.3-2.5-6-3m12 5v-3.5c0-1 .1-1.4-.5-2 2.8-.3 5.5-1.4 5.5-6a4.6 4.6 0 0 0-1.3-3.2 4.2 4.2 0 0 0-.1-3.2s-1.1-.3-3.5 1.3a12.3 12.3 0 0 0-6.2 0C6.5 2.8 5.4 3.1 5.4 3.1a4.2 4.2 0 0 0-.1 3.2A4.6 4.6 0 0 0 4 9.5c0 4.6 2.7 5.7 5.5 6-.6.6-.6 1.2-.5 2V21"></path></svg>
+      </a>
+    </div>
+  </div>
+</header>
+
+<script>
+  // Flips the theme and stores it under the key Starlight reads on the docs.
+  const button = document.querySelector<HTMLButtonElement>('.theme-toggle');
+  const root = document.documentElement;
+  const sync = () => {
+    if (!button) return;
+    const dark = root.dataset.theme === 'dark';
+    button.setAttribute(
+      'aria-label',
+      (dark ? button.dataset.labelLight : button.dataset.labelDark) ?? '',
+    );
+  };
+  sync();
+  button?.addEventListener('click', () => {
+    const next = root.dataset.theme === 'dark' ? 'light' : 'dark';
+    root.dataset.theme = next;
+    try {
+      localStorage.setItem('starlight-theme', next);
+    } catch {
+      // Storage may be blocked; the choice then lasts for this page only.
+    }
+    sync();
+  });
+</script>
+
+<style>
+  .header {
+    background: var(--td-surface);
+    border-bottom: 1px solid var(--td-line);
+  }
+  .bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 32px;
+    padding-block: 10px;
+  }
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-height: 44px;
+    color: var(--td-ink);
+    font-weight: 700;
+    font-size: 18px;
+    text-decoration: none;
+  }
+  .nav {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 24px;
+    font-size: 15px;
+    font-weight: 500;
+  }
+  .nav a {
+    padding: 10px 0;
+    color: var(--td-ink);
+    text-decoration: none;
+  }
+  .nav a:hover {
+    color: var(--td-link);
+  }
+  .tools {
+    flex: 1 1 auto;
+    display: flex;
+    justify-content: flex-end;
+    align-items: center;
+    gap: 4px;
+  }
+  .icon-button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 44px;
+    height: 44px;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--td-muted);
+    cursor: pointer;
+  }
+  .icon-button:hover {
+    color: var(--td-ink);
+  }
+  .lang {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 44px;
+    height: 44px;
+    color: var(--td-muted);
+    font-weight: 500;
+    font-size: 14px;
+    text-decoration: none;
+  }
+  .sun {
+    display: none;
+  }
+  :global([data-theme='dark']) .sun {
+    display: block;
+  }
+  :global([data-theme='dark']) .moon {
+    display: none;
+  }
+</style>

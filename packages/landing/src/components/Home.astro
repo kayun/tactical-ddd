@@ -1,0 +1,27 @@
+---
+import Base from '../layouts/Base.astro';
+import Header from './Header.astro';
+import Hero from './Hero.astro';
+import LayerStack from './LayerStack.astro';
+import Packages from './Packages.astro';
+import Steps from './Steps.astro';
+import { STRINGS, type Lang } from '../i18n';
+
+interface Props {
+  lang: Lang;
+}
+
+const { lang } = Astro.props;
+const t = STRINGS[lang];
+---
+
+<Base lang={lang} title={t.title} description={t.description}>
+  <a class="skip-link" href="#main">{t.skip}</a>
+  <Header lang={lang} />
+  <main id="main">
+    <Hero lang={lang} />
+    <LayerStack lang={lang} />
+    <Steps lang={lang} />
+    <Packages lang={lang} />
+  </main>
+</Base>

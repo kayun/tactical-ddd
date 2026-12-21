@@ -1,0 +1,27 @@
+---
+import Base from '../layouts/Base.astro';
+import Header from '../components/Header.astro';
+---
+
+<Base lang="en" title="Not found — @tactical-ddd" description="This page does not exist.">
+  <Header lang="en" />
+  <main class="container missing">
+    <h1>Page not found</h1>
+    <p>This address has no page. The documentation moved to its own host; the header links lead there.</p>
+    <p><a href="/">Back to the main page</a></p>
+  </main>
+</Base>
+
+<style>
+  .missing {
+    padding-block: 96px;
+    max-width: 640px;
+  }
+  h1 {
+    margin: 0;
+    font-size: 40px;
+  }
+  p {
+    color: var(--td-text);
+  }
+</style>

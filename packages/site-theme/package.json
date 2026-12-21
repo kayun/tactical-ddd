@@ -1,0 +1,21 @@
+{
+  "name": "@tactical-ddd/site-theme",
+  "version": "0.0.0-site",
+  "private": true,
+  "type": "module",
+  "description": "Design tokens, layer colours and fonts shared by the landing page and the documentation site (ADR-0010).",
+  "exports": {
+    "./tokens.css": "./src/tokens.css",
+    "./fonts.css": "./src/fonts.css"
+  },
+  "dependencies": {
+    "@fontsource/ibm-plex-sans": "5.3.1",
+    "@fontsource/jetbrains-mono": "5.3.1"
+  },
+  "nx": {
+    "projectType": "library",
+    "tags": [
+      "scope:site"
+    ]
+  }
+}

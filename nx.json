@@ -63,7 +63,13 @@
     }
   ],
   "release": {
-    "projects": ["packages/*", "!@tactical-ddd/nx-e2e", "!@tactical-ddd/docs"],
+    "projects": [
+      "packages/*",
+      "!@tactical-ddd/nx-e2e",
+      "!@tactical-ddd/docs",
+      "!@tactical-ddd/landing",
+      "!@tactical-ddd/site-theme"
+    ],
     "version": {
       "preVersionCommand": "npx nx run-many -t build",
       "manifestRootsToUpdate": ["{projectRoot}", "dist/{projectRoot}"],

@@ -1,0 +1,141 @@
+---
+import LayerMatrix from './LayerMatrix.astro';
+import { docsUrl, STRINGS, type Lang } from '../i18n';
+
+interface Props {
+  lang: Lang;
+}
+
+const { lang } = Astro.props;
+const t = STRINGS[lang].hero;
+const install = 'npm i -D @tactical-ddd/nx';
+---
+
+<section class="container hero">
+  <div class="copy">
+    <h1>{t.title}</h1>
+    <p class="lead">{t.lead} <code>{t.leadCode}</code>{t.leadTail}</p>
+    <div class="actions">
+      <a class="button primary" href={docsUrl(lang, 'getting-started/')}>{t.start}</a>
+      <a class="button" href={docsUrl(lang, 'concepts/why-tactical-ddd-vs-fsd/')}>{t.why}</a>
+    </div>
+    <div class="install">
+      <span aria-hidden="true" class="prompt">$</span>
+      <code>{install}</code>
+      <button type="button" class="copy-button" data-copy={install} data-done={t.copied} aria-label={t.copy}>
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2"></rect><path d="M5 15V5a2 2 0 0 1 2-2h10"></path></svg>
+      </button>
+      <span class="sr-only" role="status" aria-live="polite"></span>
+    </div>
+  </div>
+  <LayerMatrix lang={lang} />
+</section>
+
+<script>
+  for (const button of document.querySelectorAll<HTMLButtonElement>('.copy-button')) {
+    button.addEventListener('click', async () => {
+      const status = button.nextElementSibling;
+      try {
+        await navigator.clipboard.writeText(button.dataset.copy ?? '');
+        if (status) status.textContent = button.dataset.done ?? '';
+      } catch {
+        // No clipboard permission: the command stays on screen to select.
+      }
+    });
+  }
+</script>
+
+<style>
+  .hero {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 440px), 1fr));
+    gap: 56px;
+    align-items: center;
+    padding-block: 72px 64px;
+  }
+  .copy {
+    max-width: 600px;
+    min-width: 0;
+  }
+  h1 {
+    margin: 0;
+    font-size: clamp(40px, 5vw, 60px);
+    line-height: 1.06;
+    letter-spacing: -0.02em;
+    font-weight: 700;
+  }
+  .lead {
+    margin: 24px 0 0;
+    font-size: 19px;
+    line-height: 1.6;
+    color: var(--td-text);
+    max-width: 34em;
+  }
+  .actions {
+    margin-top: 32px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+  }
+  .button {
+    display: inline-flex;
+    align-items: center;
+    height: 48px;
+    padding: 0 22px;
+    border-radius: 6px;
+    border: 1px solid var(--td-line-strong);
+    background: var(--td-surface);
+    color: var(--td-ink);
+    font-weight: 600;
+    text-decoration: none;
+  }
+  .button:hover {
+    color: var(--td-ink);
+    border-color: var(--td-ink);
+  }
+  .button.primary {
+    background: var(--td-ink);
+    border-color: var(--td-ink);
+    color: var(--td-on-ink);
+  }
+  .button.primary:hover {
+    color: var(--td-on-ink);
+  }
+  .install {
+    margin-top: 28px;
+    display: inline-flex;
+    align-items: center;
+    gap: 12px;
+    max-width: 100%;
+    padding: 4px 4px 4px 16px;
+    background: var(--td-surface);
+    border: 1px solid var(--td-line);
+    border-radius: 6px;
+    font-family: var(--td-font-mono);
+    font-size: 14px;
+  }
+  .install code {
+    font-size: 14px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .prompt {
+    color: var(--td-faint);
+  }
+  .copy-button {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 40px;
+    height: 40px;
+    border: 0;
+    border-radius: 4px;
+    background: transparent;
+    color: var(--td-muted);
+    cursor: pointer;
+  }
+  .copy-button:hover {
+    color: var(--td-ink);
+  }
+</style>
