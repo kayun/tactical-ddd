@@ -77,6 +77,12 @@ function attributesEqual(a: unknown, b: unknown): boolean {
  *
  * @example
  * ```ts
+ * class InvalidPin extends DomainError {
+ *   constructor() {
+ *     super('InvalidPin', 'PIN must be at least four digits');
+ *   }
+ * }
+ *
  * class Pin extends ValueObject {
  *   private constructor(readonly value: string) {
  *     super();
@@ -84,7 +90,7 @@ function attributesEqual(a: unknown, b: unknown): boolean {
  *
  *   static create(raw: string): Pin {
  *     if (!/^\d{4,}$/.test(raw)) {
- *       throw new Error('PIN must be at least four digits');
+ *       throw new InvalidPin();
  *     }
  *
  *     return new Pin(raw);

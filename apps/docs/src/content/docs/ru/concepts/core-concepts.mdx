@@ -65,11 +65,17 @@ Shared Kernel никогда не импортирует код из бизне�
 
 - **`queries` (`Query<T>`):** Однократные асинхронные чтения, возвращающие `Promise<T>`.
 - **`watches` (`Watch<T>`):** Реактивные потоки (`Subscribable<Loadable<T>>`), объединяющие данные и их свежесть (`Loading`, `Ready`, `Failed` с сохранением устаревшего значения `stale`, TD-0008).
-- **`commands` (`Command<TOutcome>`):** Изменяющие состояние операции, возвращающие `Promise<void>` или `Promise<Outcome>` (`{ ok: boolean }` с примитивными полями деталей, но никогда — доменные сущности, TD-0010).
+- **`commands` (`Command<TOutcome>`):** Изменяющие состояние операции, возвращающие `Promise<void>` или `Promise<Outcome>`: статус с примитивными деталями, собранный через `outcome()`, но никогда не доменные данные (TD-0010).
 
 ```ts
 // libs/orders/contracts/src/lib/interfaces/orders-facade.interface.ts
-import type { Command, Facade, Query, Watch } from '@tactical-ddd/core';
+import type {
+  Command,
+  Facade,
+  Outcome,
+  Query,
+  Watch,
+} from '@tactical-ddd/core';
 import type { ServiceIdentifier } from 'inversify';
 
 export interface OrderSummaryDto {
@@ -77,19 +83,26 @@ export interface OrderSummaryDto {
   readonly totalCents: number;
 }
 
+export enum PlaceOrderStatus {
+  Placed = 'placed',
+  OutOfStock = 'out-of-stock',
+  LimitExceeded = 'limit-exceeded',
+}
+
 export type PlaceOrderOutcome =
-  | { readonly ok: true; readonly orderId: string }
-  | { readonly ok: false; readonly code: 'OUT_OF_STOCK' | 'LIMIT_EXCEEDED' };
+  | Outcome<PlaceOrderStatus.Placed>
+  | Outcome<PlaceOrderStatus.OutOfStock>
+  | Outcome<PlaceOrderStatus.LimitExceeded, { limit: number }>;
 
 export type OrdersFacade = Facade<{
   queries: {
-    getById: Query<OrderSummaryDto | null, [id: string]>;
+    getById(id: string): Query<OrderSummaryDto | null>;
   };
   watches: {
-    observeAll: Watch<readonly OrderSummaryDto[]>;
+    readonly orders$: Watch<readonly OrderSummaryDto[]>;
   };
   commands: {
-    placeOrder: Command<PlaceOrderOutcome, [sku: string, quantity: number]>;
+    placeOrder(sku: string, quantity: number): Command<PlaceOrderOutcome>;
   };
 }>;
 
@@ -97,6 +110,10 @@ export const OrdersFacade = {
   $: Symbol.for('OrdersFacade') as ServiceIdentifier<OrdersFacade>,
 };
 ```
+
+Use case собирает исход через `outcome()` из `@tactical-ddd/core` —
+`return outcome(PlaceOrderStatus.LimitExceeded, { limit: 10 })`, — а новый заказ
+читается через `orders$`, команда его не возвращает.
 
 ## 5. Сначала сохрани, затем оповести (`EventBus`, TD-0009, TD-0014, TD-0015)
 

@@ -65,11 +65,17 @@ A domain's only public operational interface is its `Facade<TSpec>`, declared in
 
 - **`queries` (`Query<T>`):** One-shot asynchronous reads returning `Promise<T>`.
 - **`watches` (`Watch<T>`):** Reactive streams (`Subscribable<Loadable<T>>`) uniting data and freshness (`Loading`, `Ready`, `Failed` with optional stale value, TD-0008).
-- **`commands` (`Command<TOutcome>`):** State-mutating writes returning `Promise<void>` or `Promise<Outcome>` (`{ ok: boolean }` plus primitive details, never domain entities, TD-0010).
+- **`commands` (`Command<TOutcome>`):** State-mutating writes returning `Promise<void>` or `Promise<Outcome>`: a status plus primitive detail, built by `outcome()` and never domain data (TD-0010).
 
 ```ts
 // libs/orders/contracts/src/lib/interfaces/orders-facade.interface.ts
-import type { Command, Facade, Query, Watch } from '@tactical-ddd/core';
+import type {
+  Command,
+  Facade,
+  Outcome,
+  Query,
+  Watch,
+} from '@tactical-ddd/core';
 import type { ServiceIdentifier } from 'inversify';
 
 export interface OrderSummaryDto {
@@ -77,19 +83,26 @@ export interface OrderSummaryDto {
   readonly totalCents: number;
 }
 
+export enum PlaceOrderStatus {
+  Placed = 'placed',
+  OutOfStock = 'out-of-stock',
+  LimitExceeded = 'limit-exceeded',
+}
+
 export type PlaceOrderOutcome =
-  | { readonly ok: true; readonly orderId: string }
-  | { readonly ok: false; readonly code: 'OUT_OF_STOCK' | 'LIMIT_EXCEEDED' };
+  | Outcome<PlaceOrderStatus.Placed>
+  | Outcome<PlaceOrderStatus.OutOfStock>
+  | Outcome<PlaceOrderStatus.LimitExceeded, { limit: number }>;
 
 export type OrdersFacade = Facade<{
   queries: {
-    getById: Query<OrderSummaryDto | null, [id: string]>;
+    getById(id: string): Query<OrderSummaryDto | null>;
   };
   watches: {
-    observeAll: Watch<readonly OrderSummaryDto[]>;
+    readonly orders$: Watch<readonly OrderSummaryDto[]>;
   };
   commands: {
-    placeOrder: Command<PlaceOrderOutcome, [sku: string, quantity: number]>;
+    placeOrder(sku: string, quantity: number): Command<PlaceOrderOutcome>;
   };
 }>;
 
@@ -97,6 +110,10 @@ export const OrdersFacade = {
   $: Symbol.for('OrdersFacade') as ServiceIdentifier<OrdersFacade>,
 };
 ```
+
+The use case builds the outcome with `outcome()` from `@tactical-ddd/core` —
+`return outcome(PlaceOrderStatus.LimitExceeded, { limit: 10 })` — and the new
+order is read back through `orders$`, never returned by the command.
 
 ## 5. Store First, Announce Second (`EventBus`, TD-0009, TD-0014, TD-0015)
 

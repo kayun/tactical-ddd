@@ -1,12 +1,13 @@
-import type {
-  Command,
-  CommandsOf,
-  Facade,
-  Outcome,
-  QueriesOf,
-  Query,
-  Watch,
-  WatchesOf,
+import {
+  type Command,
+  type CommandsOf,
+  type Facade,
+  type Outcome,
+  type QueriesOf,
+  type Query,
+  type Watch,
+  type WatchesOf,
+  outcome,
 } from './facade.js';
 import { type Loadable, LoadStatus } from './loadable.js';
 import type { Observer, Subscription } from './subscribable.js';
@@ -162,8 +163,8 @@ describe('Outcome', () => {
       rename: (_id, name) =>
         Promise.resolve(
           name.length > 0
-            ? { status: RenameStatus.Renamed }
-            : { status: RenameStatus.Rejected, attemptsRemaining: 2 },
+            ? outcome(RenameStatus.Renamed)
+            : outcome(RenameStatus.Rejected, { attemptsRemaining: 2 }),
         ),
     };
 
@@ -175,7 +176,53 @@ describe('Outcome', () => {
       attemptsRemaining: 2,
     });
   });
+
+  it('builds a frozen value with the status and the detail only', () => {
+    const rejected = outcome(RenameStatus.Rejected, { attemptsRemaining: 2 });
+
+    expect(rejected).toStrictEqual({
+      status: RenameStatus.Rejected,
+      attemptsRemaining: 2,
+    });
+    expect(Object.isFrozen(rejected)).toBe(true);
+    expect(Object.getOwnPropertySymbols(rejected)).toEqual([]);
+  });
+
+  it('narrows on status', () => {
+    const attempt = (left: number): Renamed | Rejected =>
+      left > 0
+        ? outcome(RenameStatus.Rejected, { attemptsRemaining: left })
+        : outcome(RenameStatus.Renamed);
+    const remaining = (result: Renamed | Rejected): number =>
+      result.status === RenameStatus.Rejected ? result.attemptsRemaining : 0;
+
+    expect(remaining(attempt(1))).toBe(1);
+    expect(remaining(attempt(0))).toBe(0);
+  });
 });
+
+// The helper's value is an outcome a command may resolve to.
+export const helperOutcome: Awaited<Command<Renamed>> = outcome(
+  RenameStatus.Renamed,
+);
+
+// @ts-expect-error — a literal with a `status` is not an outcome: only `outcome()` builds one
+export const literalOutcome: Renamed = { status: RenameStatus.Renamed };
+
+// @ts-expect-error — a DTO that happens to have a `status` is not an outcome
+export type DtoFromCommand = Command<Readonly<{ id: string; status: string }>>;
+
+// @ts-expect-error — nor is a read state, whose tag is also `status`
+export type LoadableFromCommand = Command<Loadable<Beneficiary>>;
+
+// @ts-expect-error — nor a bare `{ status }` shape
+export type StatusShapeFromCommand = Command<Readonly<{ status: 'done' }>>;
+
+export const detailWithStatus = outcome(
+  RenameStatus.Renamed,
+  // @ts-expect-error — the detail cannot replace the status
+  { status: 'other' },
+);
 
 // @ts-expect-error — a command may not resolve to an entity
 export type EntityFromCommand = Command<Beneficiary>;

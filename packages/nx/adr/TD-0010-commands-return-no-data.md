@@ -34,19 +34,30 @@ A command resolves to **nothing by default**, and otherwise to an **`Outcome`** 
 never to domain data:
 
 ```ts
-// @tactical-ddd/core — `OutcomeDetail` and `AnyOutcome` are the kernel's
-// internal bounds: primitive detail, and "an object with a string `status`"
+// @tactical-ddd/core — `OutcomeDetail` (primitive detail), `AnyOutcome` and the
+// brand are the kernel's internal bounds; only `outcome()` produces the brand
 export type Outcome<
   TStatus extends string,
   TDetail extends OutcomeDetail = Record<never, never>,
-> = Readonly<{ status: TStatus } & TDetail>;
+> = Readonly<{ status: TStatus; [outcomeBrand]: true } & TDetail>;
 
 export type Command<TOutcome extends AnyOutcome | void = void> =
   Promise<TOutcome>;
+
+export function outcome<TStatus extends string, TDetail extends OutcomeDetail>(
+  status: TStatus,
+  detail?: TDetail, // no `status` key
+): Outcome<TStatus, TDetail>; // frozen
 ```
 
-`OutcomeDetail` admits primitives only, so the rule is enforced by the compiler
-rather than by review:
+The rule is enforced by the compiler rather than by review. An outcome carries
+a brand that exists only in the type system and that only the kernel's
+`outcome(status, detail?)` puts on a value, so an object does not become an
+outcome by having a `status` field: a DTO, a `Loadable` and a `{ status }`
+literal are all rejected as a command's result. `OutcomeDetail` admits
+primitives only, so data cannot be wrapped in an outcome either. The value
+`outcome()` returns is frozen and holds the status and the detail, nothing
+else; the detail cannot carry a `status` of its own.
 
 ```ts
 enum VerifyStatus {
@@ -63,6 +74,11 @@ export type PinFacade = Facade<{
     verifyPin(sub: string, pin: string): Command<Verified | Rejected>;
   };
 }>;
+
+// in the use case
+return attemptsLeft > 0
+  ? outcome(VerifyStatus.Rejected, { attemptsRemaining: attemptsLeft })
+  : outcome(VerifyStatus.Verified);
 ```
 
 ```ts
@@ -72,8 +88,14 @@ type Bad = Command<Beneficiary>;
 // @ts-expect-error — nor to a bare value: a token, an id
 type AlsoBad = Command<string>;
 
+// @ts-expect-error — nor to a DTO or a read state that happens to have a `status`
+type Disguised = Command<Loadable<Beneficiary>>;
+
 // @ts-expect-error — nor to data wrapped in an outcome
 type StillBad = Outcome<VerifyStatus.Verified, { created: Beneficiary }>;
+
+// @ts-expect-error — an outcome is built by `outcome()`, not written as a literal
+const verified: Verified = { status: VerifyStatus.Verified };
 ```
 
 What the command changed is read back through a query or a watch, from the one
@@ -137,7 +159,7 @@ asked for.
 - A command that only changes state is `Command` — `Promise<void>`. This is the
   default and should stay the common case.
 - An outcome is a tag plus primitive detail, declared in `contracts` next to the
-  facade. Statuses are members of a string enum, so the caller can `switch`
+  facade, and the use case builds it with `outcome()` from `@tactical-ddd/core`. Statuses are members of a string enum, so the caller can `switch`
   exhaustively and a typo is a compile error rather than a branch that never
   runs.
 - A refusal that breaks an invariant is still thrown, as a `DomainError`.
@@ -164,6 +186,8 @@ asked for.
 - A screen or use case rendering, storing, or asserting on what a command
   resolved to, rather than re-reading it.
 - An `Outcome` whose detail holds an object — data laundered through a status.
+- An outcome written as a `{ status: … }` literal, or cast (`as Verified`) to
+  get past the brand, instead of built by `outcome()`.
 - `login(): Promise<TokenSetDto>`, or any command handing back state that another
   method already reads.
 - A status enum that grew a member meaning "here is the data".

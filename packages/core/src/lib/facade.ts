@@ -23,9 +23,17 @@ type OutcomeDetail = Readonly<
 >;
 
 /**
+ * The mark only {@link outcome} puts on a value. It exists in the type system
+ * alone — nothing at run time holds it — so no object becomes an outcome by
+ * having a `status` field: not a DTO, not a `Loadable`, not a literal.
+ */
+declare const outcomeBrand: unique symbol;
+
+/**
  * How a command went — a tag, optionally with primitive detail. It describes the
  * attempt ("wrong PIN, two tries left"), never the data the command touched:
  * that is read back through a query or a watch, from the one source of truth.
+ * A value of this type is built by {@link outcome} only.
  *
  * ```ts
  * export enum PinAttempt {
@@ -43,10 +51,32 @@ type OutcomeDetail = Readonly<
 export type Outcome<
   TStatus extends string,
   TDetail extends OutcomeDetail = Record<never, never>,
-> = Readonly<{ status: TStatus } & TDetail>;
+> = Readonly<{ status: TStatus; [outcomeBrand]: true } & TDetail>;
 
 /** The upper bound of every outcome — what makes a return value describable. */
-type AnyOutcome = Readonly<{ status: string }>;
+type AnyOutcome = Readonly<{ status: string; [outcomeBrand]: true }>;
+
+/**
+ * Builds an {@link Outcome}: the status, then the primitive detail, frozen.
+ * The detail cannot carry a `status` of its own.
+ *
+ * ```ts
+ * return outcome(PinAttempt.Rejected, { attemptsRemaining: 2 });
+ * ```
+ */
+export function outcome<const TStatus extends string>(
+  status: TStatus,
+): Outcome<TStatus>;
+export function outcome<
+  const TStatus extends string,
+  TDetail extends OutcomeDetail & Readonly<{ status?: never }>,
+>(status: TStatus, detail: TDetail): Outcome<TStatus, TDetail>;
+export function outcome(
+  status: string,
+  detail: OutcomeDetail = {},
+): Readonly<Record<string, unknown>> {
+  return Object.freeze({ ...detail, status });
+}
 
 /**
  * A write. It either happened or it did not, so by default it resolves to

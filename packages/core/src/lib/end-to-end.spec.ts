@@ -10,7 +10,14 @@
 import { AggregateRoot, type DomainEvent } from './aggregate-root.js';
 import { DomainError } from './domain-error.js';
 import { type EventBus, DomainEventBus } from './event-bus.js';
-import type { Command, Facade, Outcome, Query, Watch } from './facade.js';
+import {
+  type Command,
+  type Facade,
+  type Outcome,
+  type Query,
+  type Watch,
+  outcome,
+} from './facade.js';
 import { type Loadable, LoadStatus } from './loadable.js';
 import type { Repository } from './repository.js';
 import type { Observer, Subscribable, Subscription } from './subscribable.js';
@@ -197,7 +204,7 @@ class RenameBeneficiaryUseCase implements UseCase<
     const taken = await this.repository.findByName(wanted);
 
     if (taken !== null && !taken.equals(beneficiary)) {
-      return { status: RenameStatus.NameTaken, suggestion: `${name} (2)` };
+      return outcome(RenameStatus.NameTaken, { suggestion: `${name} (2)` });
     }
 
     beneficiary.rename(wanted);
@@ -205,7 +212,7 @@ class RenameBeneficiaryUseCase implements UseCase<
     await this.repository.save(beneficiary);
     this.bus.publishAll(beneficiary.pullEvents());
 
-    return { status: RenameStatus.Renamed };
+    return outcome(RenameStatus.Renamed);
   }
 }
 

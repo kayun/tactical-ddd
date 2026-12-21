@@ -103,7 +103,7 @@ describe('Loadable constructors', () => {
   });
 
   it('treats an explicit undefined as no value given', () => {
-    const state: Loadable<number> = failed(reason, undefined);
+    const state: Loadable<number> = failed<number>(reason, undefined);
 
     expect(state).toStrictEqual({ status: LoadStatus.Failed, reason });
     expect('value' in state).toBe(false);

@@ -234,7 +234,7 @@ async execute(id: string, name: string): Promise<RenameOutcome> {
   const taken = await this.repository.findByName(wanted);
 
   if (taken !== null && !taken.equals(beneficiary)) {
-    return { status: RenameStatus.NameTaken, suggestion: `${name} (2)` };  // expected: return
+    return outcome(RenameStatus.NameTaken, { suggestion: `${name} (2)` });  // expected: return
   }
 
   beneficiary.rename(wanted);
@@ -242,7 +242,7 @@ async execute(id: string, name: string): Promise<RenameOutcome> {
   await this.repository.save(beneficiary);
   this.bus.publishAll(beneficiary.pullEvents());
 
-  return { status: RenameStatus.Renamed };
+  return outcome(RenameStatus.Renamed);
 }
 ```
 

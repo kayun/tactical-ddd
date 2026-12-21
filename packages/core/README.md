@@ -479,6 +479,7 @@ Worth knowing:
 - **The result is an alias, not an interface.** There is no body to declare a fourth, ungrouped method in, and an invented group name (`events`) is rejected rather than silently dropped — notifications belong on an event bus, not on a facade.
 - **`QueriesOf`, `WatchesOf`, and `CommandsOf`** narrow a facade to one slice, so a component that must not write can be handed the reads alone.
 - **A command resolves to nothing, or to an `Outcome`** — never to domain data. `Command<Beneficiary>`, `Command<Beneficiary[]>`, and `Command<string>` are all compile errors, because what the command changed is read back through a query or a watch, from the one source of truth. Returning it as well would create a second, diverging path to the same data.
+- **An `Outcome` is built by `outcome()` only.** `return outcome(VerifyStatus.Rejected, { attemptsRemaining: 2 })` gives a frozen value with the status and the detail. An outcome carries a brand that exists only in the type system and only `outcome()` puts on a value, so a DTO, a `Loadable` or a `{ status }` literal does not pass as a command's result just because it has a `status` field.
 - **An `Outcome` is a tag plus primitive detail**, so wrapping data to sneak it out (`Outcome<Created, { created: Beneficiary }>`) does not compile either. Outcomes describe the attempt — "rejected, two tries left" — which is the one thing no query can answer, because it is about the call rather than about the domain.
 - **A command's refusal is still an exception.** `Outcome` is for expected results a caller must branch on; a broken invariant is a [`DomainError`](#domainerror).
 
@@ -695,10 +696,10 @@ protected override failure(error: unknown): unknown {
 // application/use-cases/sign-in.use-case.ts — an outcome, no status code, no HttpError
 try {
   await this.signIn.resolve(credentials);
-  return { status: SignInStatus.SignedIn };
+  return outcome(SignInStatus.SignedIn);
 } catch (error) {
   if (error instanceof SignInRejected) {
-    return { status: error.reason === SignInFailure.WrongCredentials ? SignInStatus.Rejected : SignInStatus.Unavailable };
+    return outcome(error.reason === SignInFailure.WrongCredentials ? SignInStatus.Rejected : SignInStatus.Unavailable);
   }
   throw error;
 }
