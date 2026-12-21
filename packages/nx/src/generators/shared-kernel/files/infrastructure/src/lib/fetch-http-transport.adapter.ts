@@ -81,7 +81,7 @@ export class FetchHttpTransport implements HttpTransport {
       headers.set(name, value);
     }
 
-    const response = await fetch(withQuery(address.href, request.query), {
+    const response = await fetch(withQuery(address, request.query), {
       method: request.method,
       headers,
       ...(hasBody ? { body: JSON.stringify(request.body) } : {}),
@@ -154,19 +154,21 @@ function outsideBase(url: string): TypeError {
   );
 }
 
-/** The url with its query string; `undefined` entries are dropped. */
-function withQuery(url: string, query: HttpQuery | undefined): string {
-  const params = new URLSearchParams();
+/**
+ * The address with `query` appended to the query string it already has;
+ * `undefined` entries are dropped. Appended through `searchParams`, so a url
+ * that carries its own `?a=1` gets `&b=2`, never a second `?`.
+ */
+function withQuery(address: URL, query: HttpQuery | undefined): string {
+  const result = new URL(address.href);
 
   for (const [name, value] of Object.entries(query ?? {})) {
     if (value !== undefined) {
-      params.append(name, String(value));
+      result.searchParams.append(name, String(value));
     }
   }
 
-  const search = params.toString();
-
-  return search === '' ? url : `${url}?${search}`;
+  return result.href;
 }
 
 /**

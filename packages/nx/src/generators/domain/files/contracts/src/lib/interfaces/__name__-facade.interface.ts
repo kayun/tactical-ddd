@@ -7,7 +7,9 @@ export type <%= interfaceName %> = Facade<{
     query(): Query<unknown>;
   };
   watches: {
-    watch(): Watch<unknown>;
+    // A watch with nothing to select is a `$` property (TD-0008); one that
+    // takes arguments is an `observe*(…)` method.
+    readonly state$: Watch<unknown>;
   };
   commands: {
     command(): Command;

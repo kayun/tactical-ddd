@@ -15,8 +15,9 @@ export class Core<%= interfaceName %> implements <%= interfaceName %> {
     throw new Error('Method not implemented.');
   }
 
-  watch(): Watch<unknown> {
-    throw new Error('Method not implemented.');
+  // Build the stream once and return the same source on every read (TD-0008).
+  get state$(): Watch<unknown> {
+    throw new Error('Watch not implemented.');
   }
 
   command(): Command {

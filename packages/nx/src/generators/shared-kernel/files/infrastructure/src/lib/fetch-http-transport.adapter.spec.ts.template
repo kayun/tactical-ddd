@@ -178,6 +178,16 @@ describe('FetchHttpTransport', () => {
       );
     });
 
+    it('appends the query to the one the url already carries', async () => {
+      await transport().send(
+        request({ url: 'accounts?sort=name', query: { page: 2 } }),
+      );
+
+      expect(lastCall().url).toBe(
+        'https://api.example.test/accounts?sort=name&page=2',
+      );
+    });
+
     it('adds no question mark when nothing is left of the query', async () => {
       await transport().send(request({ query: { cursor: undefined } }));
 

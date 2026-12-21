@@ -950,7 +950,11 @@ describe('shared-kernel generator', () => {
       expect(adapter).toContain('resolved.origin !== base.origin');
       expect(adapter).toContain('!resolved.pathname.startsWith(base.pathname)');
       // The query is appended as before; the error url carries none (TD-0027).
-      expect(adapter).toContain('withQuery(address.href, request.query)');
+      expect(adapter).toContain('withQuery(address, request.query)');
+      // Appended through `searchParams`, so a url's own query is kept.
+      expect(adapter).toContain(
+        'result.searchParams.append(name, String(value))',
+      );
       expect(adapter).toContain(
         'const errorUrl = `${address.origin}${address.pathname}`;',
       );
@@ -1774,6 +1778,14 @@ describe('shared-kernel generator', () => {
         expect(names).not.toMatch(/contracts|core|features/);
       });
 
+      it('lets jest compile the container and the kernel for its adapters (ADR-0008)', () => {
+        expect(
+          tree.read('libs/shared/infrastructure-node/jest.config.cts', 'utf-8'),
+        ).toContain(
+          "transformIgnorePatterns: ['node_modules/(?!(inversify|@inversifyjs|@tactical-ddd/core)/)']",
+        );
+      });
+
       it('writes no ui library for node', () => {
         expect(tree.exists('libs/shared/ui-node')).toBe(false);
         expect(getProjects(tree).has('shared-ui-node')).toBe(false);
@@ -2034,7 +2046,7 @@ describe('shared-kernel generator', () => {
       expect(platformConstraints()).toEqual([]);
     });
 
-    it('keeps a workspace platform:web entry as written and adds the missing ones', async () => {
+    it('extends a workspace platform:web entry, keeping its keys, and adds the missing ones', async () => {
       await sharedKernelGenerator(tree, baseOptions);
       const workspaceWeb = {
         sourceTag: 'platform:web',
@@ -2065,7 +2077,12 @@ describe('shared-kernel generator', () => {
       const constraints = rootDepConstraints();
       expect(
         constraints.filter((entry) => entry.sourceTag === 'platform:web'),
-      ).toEqual([workspaceWeb]);
+      ).toEqual([
+        {
+          ...workspaceWeb,
+          notDependOnLibsWithTags: ['platform:node', 'platform:native'],
+        },
+      ]);
       for (const entry of PLATFORM_DEP_CONSTRAINTS.filter(
         (constraint) => constraint.sourceTag !== 'platform:web',
       )) {

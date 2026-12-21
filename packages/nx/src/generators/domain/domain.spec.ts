@@ -283,6 +283,25 @@ describe('domain generator', () => {
       );
     });
 
+    it('brings contracts along when core is written without it, since the facade is declared there (TD-0002, TD-0007)', async () => {
+      await domainGenerator(tree, { ...baseOptions, layers: ['core'] });
+
+      expect(
+        tree.exists(
+          'libs/orders/contracts/src/lib/interfaces/orders-facade.interface.ts',
+        ),
+      ).toBe(true);
+      expect(readProjectConfiguration(tree, 'orders-contracts').tags).toEqual(
+        expect.arrayContaining([LibraryType.Contracts, 'domain:orders']),
+      );
+    });
+
+    it('writes no contracts for a ui-only run, which imports no facade', async () => {
+      await domainGenerator(tree, { ...baseOptions, layers: ['ui'] });
+
+      expect(tree.exists('libs/orders/contracts')).toBe(false);
+    });
+
     it('tags the features layer type:features, never type:ui', async () => {
       await domainGenerator(tree, { ...baseOptions, layers: ['features'] });
 
@@ -348,8 +367,13 @@ describe('domain generator', () => {
   const KERNEL_TYPES = ['Facade', 'Query', 'Watch', 'Command', 'Outcome'];
 
   /** Names of the zero-argument methods a generated facade declares. */
+  /** Members of a facade: methods `name():`, `readonly name$:` and `get name$():`. */
   const methodNames = (source: string): string[] =>
-    [...source.matchAll(/^\s*(\w+)\(\):/gm)].map(([, name]) => name);
+    [
+      ...source.matchAll(
+        /^\s*(?:readonly\s+|get\s+)?(?:(\w+)\(\)|(\w+\$)(?:\(\))?):/gm,
+      ),
+    ].map(([, method, property]) => method ?? property);
 
   /**
    * Kernel types a generated file references without importing them. Compares
@@ -417,7 +441,9 @@ describe('domain generator', () => {
       expect(iface).toContain('queries: {');
       expect(iface).toContain('query(): Query<unknown>;');
       expect(iface).toContain('watches: {');
-      expect(iface).toContain('watch(): Watch<unknown>;');
+      // A watch with nothing to select is a `$` property (TD-0008).
+      expect(iface).toContain('readonly state$: Watch<unknown>;');
+      expect(iface).not.toMatch(/\bwatch\(\): Watch/);
       expect(iface).toContain('commands: {');
       expect(iface).toContain('command(): Command;');
     });
@@ -743,21 +769,29 @@ describe('domain generator', () => {
       ).toBe('8.1.0');
     });
 
-    it('lets jest compile the container through the workspace preset, once', async () => {
+    it('lets jest compile the container through the workspace preset, once, and the kernel for core', async () => {
       await domainGenerator(tree, baseOptions);
 
-      // `@nx/jest` wrote the preset with the first jest library; the pattern
-      // lives there, so every library on the preset inherits it and the
-      // library's own config stays as `@nx/jest` wrote it.
+      // `@nx/jest` wrote the preset with the first jest library; the
+      // container's pattern lives there, so every library on the preset
+      // inherits it.
       expect(tree.read('jest.preset.js', 'utf-8')).toContain(
         "transformIgnorePatterns: ['node_modules/(?!(inversify|@inversifyjs)/)']",
       );
-      expect(tree.read('libs/orders/core/jest.config.cts', 'utf-8')).toContain(
-        "preset: '../../../jest.preset.js'",
+      expect(tree.read('jest.preset.js', 'utf-8')).not.toContain(
+        '@tactical-ddd/core',
       );
+      // `core` loads the kernel as a value (an entity, a resolver), and the
+      // kernel ships ESM only: its own config lets both through (ADR-0008).
+      const coreConfig = tree.read('libs/orders/core/jest.config.cts', 'utf-8');
+      expect(coreConfig).toContain("preset: '../../../jest.preset.js'");
+      expect(coreConfig).toContain(
+        "transformIgnorePatterns: ['node_modules/(?!(inversify|@inversifyjs|@tactical-ddd/core)/)']",
+      );
+      // `contracts` imports the kernel's types only.
       expect(
-        tree.read('libs/orders/core/jest.config.cts', 'utf-8'),
-      ).not.toContain('transformIgnorePatterns');
+        tree.read('libs/orders/contracts/jest.config.cts', 'utf-8') ?? '',
+      ).not.toContain('@tactical-ddd/core');
 
       // A second domain finds the preset already naming the container.
       const once = tree.read('jest.preset.js', 'utf-8');
@@ -1757,6 +1791,31 @@ describe('domain generator', () => {
       ).not.toHaveProperty('eslint-plugin-import');
     });
 
+    it.each([
+      ['web', true],
+      ['node', false],
+      ['native', false],
+      [undefined, false],
+    ] as const)(
+      'under the framework-agnostic preset with --platform=%s, compiles ui against the DOM lib: %s',
+      async (platform, dom) => {
+        await domainGenerator(tree, {
+          ...baseOptions,
+          preset: 'none',
+          layers: ['ui'],
+          ...(platform ? { platform } : {}),
+        });
+
+        const root = platform ? `libs/orders/ui-${platform}` : 'libs/orders/ui';
+        const lib: string[] =
+          readJson(tree, `${root}/tsconfig.lib.json`).compilerOptions?.lib ??
+          [];
+        expect(lib.map((entry) => entry.toLowerCase()).includes('dom')).toBe(
+          dom,
+        );
+      },
+    );
+
     it('writes no features scaffolding under the framework-agnostic preset', async () => {
       await domainGenerator(tree, {
         ...baseOptions,
@@ -1996,7 +2055,7 @@ describe('domain generator', () => {
       ).toEqual([]);
     });
 
-    it('keeps a workspace platform:web entry as written and adds the missing ones', async () => {
+    it('extends a workspace platform:web entry, keeping its keys, and adds the missing ones', async () => {
       const workspaceWeb = {
         sourceTag: 'platform:web',
         notDependOnLibsWithTags: ['platform:node'],
@@ -2019,7 +2078,12 @@ describe('domain generator', () => {
       const constraints = rootDepConstraints();
       expect(
         constraints.filter((entry) => entry.sourceTag === 'platform:web'),
-      ).toEqual([workspaceWeb]);
+      ).toEqual([
+        {
+          ...workspaceWeb,
+          notDependOnLibsWithTags: ['platform:node', 'platform:native'],
+        },
+      ]);
       for (const entry of PLATFORM_DEP_CONSTRAINTS.filter(
         (constraint) => constraint.sourceTag !== 'platform:web',
       )) {
@@ -2780,9 +2844,13 @@ describe('domain generator', () => {
       it('imports neither core nor the kernel in any written file', async () => {
         await domainGenerator(tree, nodeOptions);
 
-        for (const content of Object.values(filesUnder(infraRoot))) {
+        for (const [path, content] of Object.entries(filesUnder(infraRoot))) {
           expect(content).not.toMatch(/orders-core['"]/);
-          expect(content).not.toContain('@tactical-ddd/core');
+          // The jest config names the kernel as a package to compile, which
+          // imports nothing (ADR-0008).
+          if (!/jest\.config\./.test(path)) {
+            expect(content).not.toContain('@tactical-ddd/core');
+          }
         }
       });
 
@@ -2818,7 +2886,7 @@ describe('domain generator', () => {
         );
       });
 
-      it('turns on decorators and the container jest transform as for core', async () => {
+      it('turns on decorators and the container and kernel jest transform as for core', async () => {
         await domainGenerator(tree, nodeOptions);
 
         const { compilerOptions } = readJson(
@@ -2832,6 +2900,9 @@ describe('domain generator', () => {
         );
         expect(tree.read(`${infraRoot}/jest.config.cts`, 'utf-8')).toContain(
           "preset: '../../../jest.preset.js'",
+        );
+        expect(tree.read(`${infraRoot}/jest.config.cts`, 'utf-8')).toContain(
+          "transformIgnorePatterns: ['node_modules/(?!(inversify|@inversifyjs|@tactical-ddd/core)/)']",
         );
       });
 
@@ -2931,7 +3002,9 @@ describe('domain generator', () => {
           layers: ['infrastructure', 'features'],
         });
 
+        // The features hook imports the facade, so `contracts` comes along.
         expect(tree.children('libs/orders').sort()).toEqual([
+          'contracts',
           'features-native',
           'infrastructure-native',
           'ports',
@@ -3533,6 +3606,47 @@ describe('domain generator', () => {
         for (const entry of DEP_CONSTRAINTS) {
           expect(sourceEntries(entry.sourceTag)).toEqual([entry]);
         }
+      });
+
+      it('extends a domain:<name> row the workspace edited instead of overwriting it', async () => {
+        const edited = {
+          sourceTag: 'domain:orders',
+          onlyDependOnLibsWithTags: ['domain:orders', 'scope:vendor'],
+          bannedExternalImports: ['moment'],
+        };
+        tree.write(
+          ESLINT_CONFIG,
+          ROOT_ESLINT_WITH_RULE.replace(
+            'depConstraints: []',
+            `depConstraints: ${JSON.stringify([edited])}`,
+          ),
+        );
+
+        await domainGenerator(tree, baseOptions);
+        await domainGenerator(tree, baseOptions);
+
+        expect(sourceEntries('domain:orders')).toEqual([
+          {
+            ...edited,
+            onlyDependOnLibsWithTags: [
+              'domain:orders',
+              'scope:vendor',
+              LibraryScope.Shared,
+              LibraryType.Contracts,
+            ],
+          },
+        ]);
+      });
+
+      it('creates the boundary rule with the whole baseline table, not only its own rows', async () => {
+        tree.write(ESLINT_CONFIG, 'export default [];\n');
+
+        await domainGenerator(tree, baseOptions);
+
+        for (const entry of [...DEP_CONSTRAINTS, ...PLATFORM_DEP_CONSTRAINTS]) {
+          expect(sourceEntries(entry.sourceTag)).toEqual([entry]);
+        }
+        expect(sourceEntries('domain:orders')).toHaveLength(1);
       });
 
       it('creates the boundary rule with the type:ports entry when the root config has none, without a skip warning', async () => {

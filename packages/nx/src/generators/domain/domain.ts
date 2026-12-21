@@ -17,9 +17,7 @@ import { resolve } from 'path';
 import type { DomainGeneratorSchema } from './schema';
 import { libraryExists } from '../../utils/library-exist';
 import {
-  addMissingDepConstraints,
   applyCleanArchitectureBoundaries,
-  applyDepConstraints,
   applyNodeBuiltinsBlockOrWarn,
 } from '../../utils/eslint-module-boundaries';
 import { info, warning } from '../../utils/logger';
@@ -36,6 +34,7 @@ import { platformFromPreset } from '../../utils/classify-app-platform';
 import {
   applyPortsDepConstraints,
   PLATFORM_DEP_CONSTRAINTS,
+  extendBoundaryRule,
 } from '../init/module-boundaries';
 import { resolveLibraryModuleFormat } from '../../utils/resolve-module-format';
 import {
@@ -171,10 +170,25 @@ export async function domainGenerator(
   // libraries register via `addPlugin` get installed.
   const tasks: GeneratorCallback[] = [];
 
+  // `core` and the framework `features` scaffolding import the context's
+  // `<Name>Facade` from `contracts`, so a run that writes either brings the
+  // contracts library along when the context has none, as `infrastructure`
+  // brings `ports` (CLAUDE §3: a generator composes what it needs; TD-0007).
+  const writesFacadeConsumer =
+    (options.layers.includes('core') && !libraryExists(tree, coreRoot)) ||
+    (options.layers.includes('features') &&
+      featuresTemplateGroup(options) !== undefined &&
+      !libraryExists(tree, featuresRoot));
+
   if (
     !libraryExists(tree, contractsRoot) &&
-    options.layers.includes('contracts')
+    (options.layers.includes('contracts') || writesFacadeConsumer)
   ) {
+    if (!options.layers.includes('contracts')) {
+      info(
+        `Creating ${contractsRoot}: the ${options.name} context has no contracts library, and the facade the run writes is declared there (TD-0002).`,
+      );
+    }
     tasks.push(
       await jsLibraryGenerator(tree, {
         name: layerName(options, 'contracts'),
@@ -331,12 +345,17 @@ export async function domainGenerator(
       [INVERSIFY_PACKAGE]: inversifyVersion(tree),
     });
     applyDecoratorCompilerOptions(tree, coreRoot);
-    const installTransform = applyContainerJestTransform(tree, coreRoot);
+    // An entity, a resolver or an `instanceof HttpError` loads the kernel as a
+    // value, and the kernel ships ESM only like the container, so a spec of
+    // such a class needs both compiled (ADR-0008).
+    const installTransform = applyContainerJestTransform(tree, coreRoot, {
+      kernel: true,
+    });
     if (installTransform) {
       tasks.push(installTransform);
     }
 
-    applyCleanArchitectureBoundaries(tree, coreRoot, options.prefix);
+    applyCleanArchitectureBoundaries(tree, coreRoot);
     // TD-0021: `core` runs on every platform the context has, so it never
     // reaches for a Node.js built-in. After the layering overrides, which set
     // `no-restricted-imports` themselves and get `node:*` joined to their own
@@ -358,6 +377,7 @@ export async function domainGenerator(
         root: uiRoot,
         name: layerName(options, 'ui', options.platform),
         tags: `${LibraryScope.Domain},${domainTag},${LibraryType.Ui}${platformTagSuffix}`,
+        platform,
       }),
     );
     applyJestConfigNodeTypes(tree, uiRoot);
@@ -383,6 +403,7 @@ export async function domainGenerator(
         root: featuresRoot,
         name: layerName(options, 'features', options.platform),
         tags: `${LibraryScope.Domain},${domainTag},${LibraryType.Features}${platformTagSuffix}`,
+        platform,
       }),
     );
     applyJestConfigNodeTypes(tree, featuresRoot);
@@ -462,9 +483,12 @@ export async function domainGenerator(
       [INVERSIFY_PACKAGE]: inversifyVersion(tree),
     });
     applyDecoratorCompilerOptions(tree, infrastructureRoot);
+    // An adapter may load the kernel as a value (`HttpError`, a `Loadable`
+    // constructor), so its spec needs the kernel compiled too (ADR-0008).
     const installTransform = applyContainerJestTransform(
       tree,
       infrastructureRoot,
+      { kernel: true },
     );
     if (installTransform) {
       tasks.push(installTransform);
@@ -579,8 +603,12 @@ export async function domainGenerator(
   // published-language pattern: a domain depends on another domain's
   // abstraction, never its implementation (`core`/`ui`/`features`/
   // `infrastructure`), which stays hidden behind DI wired up in the composition
-  // root. No-op (with a warning) when there is no ESLint config.
-  const boundariesApplied = applyDepConstraints(tree, [
+  // root. TD-0021: a run that wrote a `platform:*` project also makes sure the
+  // three platform constraints exist. Only adds (ADR-0012): tags and keys the
+  // workspace put on these entries survive; a root config without the rule
+  // gets the full baseline table. No-op (with a warning) when there is no
+  // ESLint config.
+  const boundariesApplied = extendBoundaryRule(tree, [
     {
       sourceTag: domainTag,
       onlyDependOnLibsWithTags: [
@@ -589,15 +617,8 @@ export async function domainGenerator(
         LibraryType.Contracts,
       ],
     },
+    ...(wrotePlatformProject ? PLATFORM_DEP_CONSTRAINTS : []),
   ]);
-
-  // TD-0021: a run that wrote a `platform:*` project makes sure the three
-  // platform constraints exist. Added only when their source tag is missing,
-  // never through the replacing merge above, so a workspace's own extension of
-  // an entry (e.g. `bannedExternalImports`) survives.
-  if (wrotePlatformProject) {
-    addMissingDepConstraints(tree, PLATFORM_DEP_CONSTRAINTS);
-  }
 
   // TD-0024: a run that created the ports library makes sure the root config
   // lets `type:core`, `type:infrastructure`, `type:testing` and `type:app`
@@ -985,8 +1006,10 @@ function layerRoot(
  * - `vue`: `@nx/vue`'s generator (web — SFCs, Vitest).
  * - `lit`: `@nx/js` plus the DOM lib in the lib and spec `tsconfig`s (web
  *   components, Vitest in jsdom) — Nx ships no Lit plugin to delegate to.
- * - `none`: `@nx/js` plus the DOM lib in the library `tsconfig` so browser
- *   globals type-check.
+ * - `none`: `@nx/js`; with `--platform=web` also the DOM lib in the library
+ *   `tsconfig` so browser globals type-check. Under `node`, `native` or no
+ *   platform the library compiles without the DOM lib, so a browser global
+ *   there is a compile error, as in `shared-kernel`'s non-web libraries.
  *
  * Every path passes `addPlugin: true` so the library gets inferred tasks
  * (Project Crystal) rather than the deprecated executor targets the generators'
@@ -995,7 +1018,12 @@ function layerRoot(
 async function generateLayerLibrary(
   tree: Tree,
   options: NormalizedDomainOptions,
-  layer: { root: string; name: string; tags: string },
+  layer: {
+    root: string;
+    name: string;
+    tags: string;
+    platform: LibraryPlatform | undefined;
+  },
 ): Promise<GeneratorCallback> {
   if (options.preset === 'react') {
     const { libraryGenerator: reactLibraryGenerator } = ensurePackage<
@@ -1112,7 +1140,9 @@ async function generateLayerLibrary(
     linter: options.linter,
     tags: layer.tags,
   });
-  addDomLibToTsConfig(tree, layer.root);
+  if (layer.platform === LibraryPlatform.Web) {
+    addDomLibToTsConfig(tree, layer.root);
+  }
   return task;
 }
 

@@ -106,9 +106,12 @@ const babelEntry = (pattern: string): string => `
 /** What {@link applyContainerJestTransform} lets through besides the container. */
 export interface ContainerJestTransformOptions {
   /**
-   * Also lets `@tactical-ddd/core` through. For an application whose
-   * composition root creates the `DomainEventBus` (TD-0022): the kernel ships
-   * ESM only, like the container, and no library imports it as a value.
+   * Also lets `@tactical-ddd/core` through, for a project whose code may
+   * load the kernel as a value: a domain's `core` (an entity, a resolver, an
+   * `instanceof HttpError`), an infrastructure library (`HttpError`, a
+   * `Loadable` constructor) and an application whose composition root
+   * creates the `DomainEventBus` (TD-0022). The kernel ships ESM only, like
+   * the container (ADR-0008).
    */
   kernel?: boolean;
 }
@@ -211,11 +214,12 @@ ${content.slice(closing)}`,
  * a config that already names the container is left alone.
  *
  * With `kernel` the config also lets `@tactical-ddd/core` through, for the
- * spec of an application's composition root or of the `FetchHttpTransport`
- * that `shared-kernel` writes into a new `shared/infrastructure` (ADR-0008).
+ * spec of code that loads the kernel as a value: a domain's `core`, an
+ * infrastructure library, an application's composition root (ADR-0008).
  * The workspace preset keeps naming the container only, so the entry —
  * container and kernel, a superset of the preset's — is written into that
- * project's own config whatever the preset says. The cases reported without `kernel` are reported with it, and a config
+ * project's own config whatever the preset says. The cases reported without
+ * `kernel` are reported with it, and a config
  * that already names the kernel is left alone.
  */
 export function applyContainerJestTransform(

@@ -30,12 +30,12 @@ import {
 } from '../../utils/decorator-compiler-options';
 import { applyJestConfigNodeTypes } from '../../utils/jest-config-types';
 import { applyContainerJestTransform } from '../../utils/jest-container-transform';
-import {
-  addMissingDepConstraints,
-  applyNodeBuiltinsBlockOrWarn,
-} from '../../utils/eslint-module-boundaries';
+import { applyNodeBuiltinsBlockOrWarn } from '../../utils/eslint-module-boundaries';
 import { addDomLibToTsConfig } from '../../utils/dom-lib';
-import { PLATFORM_DEP_CONSTRAINTS } from '../init/module-boundaries';
+import {
+  PLATFORM_DEP_CONSTRAINTS,
+  extendBoundaryRule,
+} from '../init/module-boundaries';
 import {
   INVERSIFY_PACKAGE,
   inversifyRuntimeDependencies,
@@ -323,16 +323,14 @@ export async function sharedKernelGenerator(
     }
     // The same sequence a domain's `core` gets: `@injectable()`/`@inject()`
     // compile, the container's `exports`-only manifest resolves, and jest
-    // compiles the container for the adapter's spec (TD-0017). The adapter
-    // also loads the kernel as a value, so a jest library's own config lets
-    // `@tactical-ddd/core` through as well (ADR-0008, amended 2026-12-21;
-    // TD-0027) — only this library, created in this run; the workspace
-    // preset keeps naming the container only.
+    // compiles the container and the kernel, which the adapter loads as a
+    // value, for its spec (ADR-0008, ADR-0011, TD-0027). Only this library's
+    // own config names the kernel; the workspace preset names the container.
     applyDecoratorCompilerOptions(tree, infrastructureRoot);
     const installTransform = applyContainerJestTransform(
       tree,
       infrastructureRoot,
-      { kernel: options.unitTestRunner === 'jest' },
+      { kernel: true },
     );
     if (installTransform) {
       tasks.push(installTransform);
@@ -377,10 +375,10 @@ export async function sharedKernelGenerator(
   }
 
   // TD-0021: a run that wrote a `platform:*` project makes sure the three
-  // platform constraints exist — added only when their source tag is missing,
-  // so a workspace's own extension of an entry survives.
+  // platform constraints exist. Only adds, so a workspace's own extension of
+  // an entry survives (ADR-0012).
   if (wrotePlatformProject) {
-    addMissingDepConstraints(tree, PLATFORM_DEP_CONSTRAINTS);
+    extendBoundaryRule(tree, PLATFORM_DEP_CONSTRAINTS);
   }
 
   // The workspace needs the container the tokens are typed for and the kernel
@@ -475,7 +473,11 @@ async function generateInfrastructurePlatform(
     [INVERSIFY_PACKAGE]: inversifyVersion(tree),
   });
   applyDecoratorCompilerOptions(tree, root);
-  const installTransform = applyContainerJestTransform(tree, root);
+  // A platform adapter may load the kernel as a value (`HttpError`), so its
+  // spec needs the kernel compiled as well as the container (ADR-0008).
+  const installTransform = applyContainerJestTransform(tree, root, {
+    kernel: true,
+  });
   if (installTransform) {
     tasks.push(installTransform);
   }
