@@ -1,7 +1,7 @@
 import type { HttpNext, HttpRequest } from '<%= contractsPackage %>';
 import { HttpInterceptor } from '<%= contractsPackage %>';
 import { HttpError, HttpMethod } from '@tactical-ddd/core';
-import { Container } from 'inversify';
+import { Container, ContainerModule } from 'inversify';
 
 import { FetchHttpTransport } from './fetch-http-transport.adapter<% if (esm) { %>.js<% } %>';
 import {
@@ -73,6 +73,22 @@ describe('FetchHttpTransport', () => {
   const sentHeader = (name: string): string | null =>
     new Headers(lastCall().init?.headers).get(name);
 
+  /** An interceptor that writes its name to `log` on the way in and out. */
+  const logging =
+    (log: string[]) =>
+    (name: string): HttpInterceptor => ({
+      async intercept<TResponse>(
+        intercepted: HttpRequest,
+        next: HttpNext,
+      ): Promise<TResponse> {
+        log.push(`${name}>`);
+        const response = await next<TResponse>(intercepted);
+        log.push(`<${name}`);
+
+        return response;
+      },
+    });
+
   beforeEach(() => {
     calls = [];
     respond = () => new Response(null, { status: 204 });
@@ -88,21 +104,66 @@ describe('FetchHttpTransport', () => {
   });
 
   describe('url', () => {
-    it('joins the base url and the request url with one slash', async () => {
-      await transport({ baseUrl: 'https://api.example.test/v1/' }).send(
-        request({ url: '/accounts/42' }),
-      );
+    it.each([
+      ['https://api.example.test/v1', 'users', 'https://api.example.test/v1/users'],
+      ['https://api.example.test/v1', '/users', 'https://api.example.test/v1/users'],
+      ['https://api.example.test/v1', 'users/1?x', 'https://api.example.test/v1/users/1?x'],
+      ['https://api.example.test/v1/', 'users', 'https://api.example.test/v1/users'],
+      ['https://api.example.test/v1/', '/users', 'https://api.example.test/v1/users'],
+      ['https://api.example.test/v1/', 'users/1?x', 'https://api.example.test/v1/users/1?x'],
+      ['https://api.example.test', 'users', 'https://api.example.test/users'],
+      ['https://api.example.test', '/users', 'https://api.example.test/users'],
+      ['https://api.example.test', 'users/1?x', 'https://api.example.test/users/1?x'],
+    ])(
+      'resolves the request url against the base url %s as a directory: %s',
+      async (baseUrl, url, address) => {
+        await transport({ baseUrl }).send(request({ url }));
 
-      expect(lastCall().url).toBe('https://api.example.test/v1/accounts/42');
-      expect(lastCall().init?.method).toBe('GET');
-    });
+        expect(lastCall().url).toBe(address);
+        expect(lastCall().init?.method).toBe('GET');
+      },
+    );
 
-    it('adds the slash neither side brings', async () => {
-      await transport({ baseUrl: 'https://api.example.test/v1' }).send(
-        request({ url: 'accounts' }),
-      );
+    it.each([
+      '../admin',
+      'a/../../x',
+      '%2e%2e/admin',
+      '//evil.example/x',
+      '\\\\evil.example/x',
+      'https://evil.example/x',
+    ])(
+      'rejects %s with a TypeError before any interceptor and before fetch',
+      async (url) => {
+        const log: string[] = [];
 
-      expect(lastCall().url).toBe('https://api.example.test/v1/accounts');
+        const failure: unknown = await transport(
+          { baseUrl: 'https://api.example.test/v1/' },
+          [logging(log)('seen')],
+        )
+          .send(request({ url }))
+          .catch((error: unknown) => error);
+
+        expect(failure).toBeInstanceOf(TypeError);
+        expect(calls).toEqual([]);
+        expect(log).toEqual([]);
+      },
+    );
+
+    it('rejects a url an interceptor rewrote to leave the base, without fetching', async () => {
+      const escape: HttpInterceptor = {
+        intercept: (intercepted, next) =>
+          next({ ...intercepted, url: '../admin' }),
+      };
+
+      const failure: unknown = await transport(
+        { baseUrl: 'https://api.example.test/v1/' },
+        [escape],
+      )
+        .send(request())
+        .catch((error: unknown) => error);
+
+      expect(failure).toBeInstanceOf(TypeError);
+      expect(calls).toEqual([]);
     });
 
     it('serialises the query and drops its undefined entries', async () => {
@@ -265,6 +326,21 @@ describe('FetchHttpTransport', () => {
       });
     });
 
+    it('gives the HttpError the address without the query of the request url', async () => {
+      respond = () => new Response('gone', { status: 404 });
+
+      const failure: unknown = await transport({
+        baseUrl: 'https://api.example.test/v1',
+      })
+        .send(request({ url: 'users/1?x' }))
+        .catch((error: unknown) => error);
+
+      expect(failure).toBeInstanceOf(HttpError);
+      expect(failure).toMatchObject({
+        url: 'https://api.example.test/v1/users/1',
+      });
+    });
+
     it('rejects with the error fetch itself threw', async () => {
       const offline = new TypeError('fetch failed');
       globalThis.fetch = () => Promise.reject(offline);
@@ -288,27 +364,42 @@ describe('FetchHttpTransport', () => {
 
     it('runs every interceptor bound on HttpInterceptor.$, the first binding outermost', async () => {
       const log: string[] = [];
-      const logging = (name: string): HttpInterceptor => ({
-        async intercept<TResponse>(
-          intercepted: HttpRequest,
-          next: HttpNext,
-        ): Promise<TResponse> {
-          log.push(`${name}>`);
-          const response = await next<TResponse>(intercepted);
-          log.push(`<${name}`);
-
-          return response;
-        },
-      });
       respond = () => {
         log.push('fetch');
 
         return new Response(null, { status: 204 });
       };
 
-      await resolved(logging('a'), logging('b')).send(request());
+      await resolved(logging(log)('a'), logging(log)('b')).send(request());
 
       expect(log).toEqual(['a>', 'b>', 'fetch', '<b', '<a']);
+    });
+
+    it("runs interceptors bound from two container modules in load order, the root's binding outermost", async () => {
+      const log: string[] = [];
+      const named = logging(log);
+      const module = (name: string): ContainerModule =>
+        new ContainerModule((options) => {
+          options.bind(HttpInterceptor.$).toConstantValue(named(name));
+        });
+      respond = () => {
+        log.push('fetch');
+
+        return new Response(null, { status: 204 });
+      };
+      const container = new Container();
+      container.bind(FetchHttpTransportConfigPort.$).toConstantValue({
+        getFetchHttpTransportConfig: () => ({
+          baseUrl: 'https://api.example.test',
+        }),
+      });
+      container.bind(HttpInterceptor.$).toConstantValue(named('root'));
+      container.load(module('a'), module('b'));
+      container.bind(FetchHttpTransport).toSelf();
+
+      await container.get(FetchHttpTransport).send(request());
+
+      expect(log).toEqual(['root>', 'a>', 'b>', 'fetch', '<b', '<a', '<root']);
     });
 
     it('sends the request an interceptor passed on', async () => {

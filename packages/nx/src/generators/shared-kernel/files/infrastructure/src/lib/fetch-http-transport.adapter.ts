@@ -22,6 +22,11 @@ import { FetchHttpTransportConfigPort } from './fetch-http-transport-config.port
  *
  *   container.bind(HttpInterceptor.$).to(SessionInterceptor).inSingletonScope();
  *
+ * A request's url is resolved with `new URL` against `baseUrl`, the base taken
+ * as a directory. An absolute url, a `//` url, and one that resolves outside
+ * the base — another origin, a path above the base path — reject with a
+ * `TypeError` before any interceptor runs and before `fetch` (TD-0026).
+ *
  * A request's `meta` reaches the interceptors and is never sent. A response
  * outside 2xx, or a 2xx body that is not the JSON it claims to be, rejects
  * with the kernel's `HttpError`; only a resolver reads its status (TD-0016).
@@ -50,14 +55,20 @@ export class FetchHttpTransport implements HttpTransport {
     );
   }
 
-  send<TResponse>(request: HttpRequest): Promise<TResponse> {
+  async send<TResponse>(request: HttpRequest): Promise<TResponse> {
+    // A url that leaves the base is refused before any interceptor sees it.
+    resolveUrl(this.config.getFetchHttpTransportConfig().baseUrl, request.url);
+
     return this.chain.send<TResponse>(request);
   }
 
   /** One request over `fetch`, after every interceptor; `meta` is not read. */
   private async fetchOnce<TResponse>(request: HttpRequest): Promise<TResponse> {
     const config = this.config.getFetchHttpTransportConfig();
-    const endpoint = joinUrl(config.baseUrl, request.url);
+    // Resolved again: an interceptor may have passed on another url.
+    const address = resolveUrl(config.baseUrl, request.url);
+    // The address without a query: it may carry what a log must not.
+    const errorUrl = `${address.origin}${address.pathname}`;
     const hasBody = request.body !== undefined;
 
     // `Headers` compares names without their case, so a request's
@@ -70,7 +81,7 @@ export class FetchHttpTransport implements HttpTransport {
       headers.set(name, value);
     }
 
-    const response = await fetch(withQuery(endpoint, request.query), {
+    const response = await fetch(withQuery(address.href, request.query), {
       method: request.method,
       headers,
       ...(hasBody ? { body: JSON.stringify(request.body) } : {}),
@@ -79,12 +90,11 @@ export class FetchHttpTransport implements HttpTransport {
     const contentType = response.headers.get('content-type') ?? '';
 
     if (!response.ok) {
-      // The url without the query: it may carry what a log must not.
       throw new HttpError({
         status: response.status,
         body: parseErrorBody(text, contentType),
         method: request.method,
-        url: endpoint,
+        url: errorUrl,
       });
     }
 
@@ -99,7 +109,7 @@ export class FetchHttpTransport implements HttpTransport {
           status: response.status,
           body: text,
           method: request.method,
-          url: endpoint,
+          url: errorUrl,
         },
         { cause: error },
       );
@@ -107,12 +117,41 @@ export class FetchHttpTransport implements HttpTransport {
   }
 }
 
-/** `baseUrl` and `url` with exactly one slash between them. */
-function joinUrl(baseUrl: string, url: string): string {
-  const base = baseUrl.replace(/\/+$/, '');
-  const path = url.replace(/^\/+/, '');
+/**
+ * The address of `url` resolved against `baseUrl`, the base taken as a
+ * directory: `users`, `/users` and `users/1` all land under it. Throws a
+ * `TypeError` for an absolute url (one with a scheme), a network-path url
+ * (`//host`, `\\host`) and one that resolves outside the base — another origin
+ * or a path above the base path; `URL` has already resolved `..` and `%2e%2e`.
+ */
+function resolveUrl(baseUrl: string, url: string): URL {
+  const base = new URL(baseUrl);
+  if (!base.pathname.endsWith('/')) {
+    base.pathname = `${base.pathname}/`;
+  }
 
-  return path === '' ? base : `${base}/${path}`;
+  if (/^[a-z][a-z\d+.-]*:/i.test(url) || /^[/\\]{2}/.test(url)) {
+    throw outsideBase(url);
+  }
+
+  const resolved = new URL(url.replace(/^[/\\]+/, ''), base);
+  if (
+    resolved.origin !== base.origin ||
+    !resolved.pathname.startsWith(base.pathname)
+  ) {
+    throw outsideBase(url);
+  }
+
+  return resolved;
+}
+
+/** The refusal of a url; the message leaves out its query and fragment. */
+function outsideBase(url: string): TypeError {
+  const path = url.replace(/[?#][\s\S]*$/, '');
+
+  return new TypeError(
+    `FetchHttpTransport refuses the url "${path}": it does not resolve inside baseUrl.`,
+  );
 }
 
 /** The url with its query string; `undefined` entries are dropped. */

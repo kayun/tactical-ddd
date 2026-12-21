@@ -128,6 +128,31 @@ above change; the rest of this record stands.
 - `meta` reaches the interceptors and is never sent: not in the url, a header
   or the body.
 
+**Amended 2026-12-21 (the address).** The adapter no longer joins `baseUrl`
+and the request url as strings, which let `..` segments and a `//host` url
+leave the configured server (security review of M8-t3). It resolves the
+request url with `new URL` against `baseUrl`, the base taken as a directory
+(a trailing `/` is added to its path when missing). It rejects with a
+`TypeError` a request url that is absolute (has a scheme) or network-path
+(starts with `//`, or `\\` which http(s) reads the same), and only then drops
+the url's leading slashes, so `users` and `/users` land in the same place; it
+also rejects an address whose origin differs from the base's or whose path is
+not under the base path (`URL` has already resolved `..` and `%2e%2e`). The
+check runs in `send`, before any interceptor and before `fetch`, and again
+after the interceptors, which may pass on another url. A refused address is a
+caller's mistake found before any request, not a remote failure, so it is a
+`TypeError` and not the `HttpError` of TD-0027. The query handling is
+unchanged, and `HttpError.url` is the address's origin and path, without a
+query. `baseUrl` is therefore an absolute url: a relative one (`/api`) is
+refused by `new URL`, and the adapter does not read `globalThis.location`. A
+request url whose first segment holds a colon (`projects:list`) parses as a
+scheme and is refused; it is written `./projects:list`. The adapter relies
+on a spec-compliant WHATWG `URL` (`pathname` set and read, `origin` read):
+React Native's built-in `URL` does not implement them, so a React Native
+application installs a `URL` polyfill (for example
+`react-native-url-polyfill/auto`) in its entry; the library itself stays
+free of it.
+
 ## Rejected alternatives
 
 - **No adapter; the team writes the transport.** What TD-0016 left open.
@@ -159,8 +184,9 @@ above change; the rest of this record stands.
   the text forbade `@tactical-ddd/core`.)_
 - `FetchHttpTransportConfigPort` stays in
   `fetch-http-transport-config.port.ts` beside the adapter, exported from the
-  barrel; the application implements it and binds it with `HttpTransport.$`
-  in `src/composition-root.ts`.
+  barrel; the application implements it and binds it on
+  `FetchHttpTransportConfigPort.$` in `src/composition-root.ts`, beside
+  `HttpTransport.$` for the adapter (TD-0027).
 - `FetchHttpTransport` is imported only inside `libs/shared/infrastructure`
   and by an application's composition root; its rejection is the kernel's
   `HttpError`, and no `FetchHttpTransportError` exists. _(Amended 2026-12-21
@@ -168,6 +194,11 @@ above change; the rest of this record stands.
 - `libs/shared/infrastructure/package.json` declares `<prefix>/shared-contracts`,
   `inversify` and `@tactical-ddd/core`, and nothing the generated files do
   not import. _(Amended 2026-12-21 by TD-0027.)_
+- `fetch-http-transport.adapter.ts` builds every address with `new URL`
+  against `baseUrl` and rejects with a `TypeError`, before any interceptor
+  and before `fetch`, an absolute or `//` request url and one that resolves to
+  another origin or outside the base path; the spec covers `../`, `//host`
+  and an absolute url. _(Amended 2026-12-21.)_
 - A workspace created before this record adds the two files by hand, as the
   generator's hint says, or keeps the transport it has; re-running the
   generator does not overwrite either.
@@ -189,6 +220,8 @@ above change; the rest of this record stands.
   application's `src/composition-root.ts`.
 - `baseUrl` read from `process.env` or a literal inside
   `libs/shared/infrastructure/**`.
+- `baseUrl` and `request.url` concatenated into one string, or `fetch(` given
+  an address not built by `new URL` against `baseUrl`. _(Amended 2026-12-21.)_
 
 ## Related
 
@@ -196,7 +229,7 @@ above change; the rest of this record stands.
 - [TD-0005](./TD-0005-shared-kernel-stays-business-agnostic.md) — `shared/infrastructure` implements `shared/contracts`; a config port beside its adapter
 - [TD-0025](./TD-0025-a-port-and-its-adapter-have-one-placement-table.md) — rows 5 and 6: where the port, the adapter and its config port live and who binds them
 - [TD-0017](./TD-0017-inversify-is-the-container.md) — `@injectable()`, the token cast, the workspace protocol for a sibling library
-- [TD-0018](./TD-0018-only-the-composition-root-depends-on-core-and-infrastructure.md) — why only the application imports the adapter and its error
+- [TD-0018](./TD-0018-only-the-composition-root-depends-on-core-and-infrastructure.md) — why only the application imports the adapter
 - [TD-0020](./TD-0020-platform-specific-layers-are-separate-libraries.md), [TD-0021](./TD-0021-platform-boundaries-are-tag-rules.md) — why a `fetch` adapter stays in the platform-free library
 - [TD-0007](./TD-0007-generators-own-scaffolding.md) — the generator writes it; the team owns it afterwards
 - [TD-0027](./TD-0027-the-http-boundary-interceptors-by-multi-binding-and-one-http-error.md) — `HttpError`, the interceptor chain and `meta`; amends this record

@@ -16,8 +16,14 @@ the ports declared in `shared-contracts`, the same on every platform.
 - `FetchHttpTransport` (`src/lib/fetch-http-transport.adapter.ts`) — the
   workspace's one implementation of `HttpTransport`, the port `shared-contracts`
   declares and every resolver speaks to, over the global `fetch` (TD-0005,
-  TD-0016). It joins the base url with the request's url, serialises the query
-  and a JSON body and parses the response. It sends every request through the
+  TD-0016). It resolves the request's url against the base url with `new URL`,
+  the base treated as a directory, and rejects with a `TypeError` — before any
+  interceptor and before `fetch` — an absolute or `//` url and one that
+  resolves outside the base (another origin, a path above the base path). It
+relies on a spec-compliant WHATWG `URL`; a React Native application, whose
+built-in `URL` lacks `pathname` and `origin`, installs a `URL` polyfill (for
+example `react-native-url-polyfill/auto`) in its entry. It
+  serialises the query and a JSON body and parses the response. It sends every request through the
   interceptors bound on `HttpInterceptor.$`, in binding order — the first
   binding is the outermost — and hands them the request's `meta`, which is
   never sent (TD-0027). When the server answers outside 2xx, or with a body

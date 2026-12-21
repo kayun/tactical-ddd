@@ -895,7 +895,7 @@ describe('shared-kernel generator', () => {
         /this\.chain = interceptTransport\(\s*\{[^}]*this\.fetchOnce<TResponse>\(request\),?\s*\},\s*interceptors,?\s*\);/,
       );
       expect(adapter).toMatch(
-        /send<TResponse>\(request: HttpRequest\): Promise<TResponse> \{\s+return this\.chain\.send<TResponse>\(request\);\s+\}/,
+        /async send<TResponse>\(request: HttpRequest\): Promise<TResponse> \{[^}]*?resolveUrl\(this\.config\.getFetchHttpTransportConfig\(\)\.baseUrl, request\.url\);\s+return this\.chain\.send<TResponse>\(request\);\s+\}/,
       );
       // `meta` reaches the interceptors and is never read for the wire.
       expect(adapter).not.toMatch(/request\.meta|\bmeta\s*[:,}]/);
@@ -914,7 +914,7 @@ describe('shared-kernel generator', () => {
       await sharedKernelGenerator(tree, baseOptions);
 
       expect(read(ADAPTER)).toMatch(
-        /if \(!response\.ok\) \{[^}]*throw new HttpError\(\{\s+status: response\.status,\s+body: parseErrorBody\(text, contentType\),\s+method: request\.method,\s+url: endpoint,\s+\}\);/,
+        /if \(!response\.ok\) \{[^}]*throw new HttpError\(\{\s+status: response\.status,\s+body: parseErrorBody\(text, contentType\),\s+method: request\.method,\s+url: errorUrl,\s+\}\);/,
       );
       expect(read(SPEC)).toContain(
         "it('rejects on a status outside 2xx with the kernel HttpError'",
@@ -926,11 +926,45 @@ describe('shared-kernel generator', () => {
 
       // The success path does not let the bare `SyntaxError` out.
       expect(read(ADAPTER)).toMatch(
-        /try \{\s+return parseBody\(text, contentType\) as TResponse;\s+\} catch \(error\) \{[^]*?throw new HttpError\(\s+\{\s+status: response\.status,\s+body: text,\s+method: request\.method,\s+url: endpoint,\s+\},\s+\{ cause: error \},\s+\);/,
+        /try \{\s+return parseBody\(text, contentType\) as TResponse;\s+\} catch \(error\) \{[^]*?throw new HttpError\(\s+\{\s+status: response\.status,\s+body: text,\s+method: request\.method,\s+url: errorUrl,\s+\},\s+\{ cause: error \},\s+\);/,
       );
       expect(read(SPEC)).toContain(
         "it('rejects with an HttpError caused by the parse error when a 2xx response is not the JSON it claims to be'",
       );
+    });
+
+    it('resolves the address against baseUrl with new URL and rejects one that leaves it (TD-0026)', async () => {
+      await sharedKernelGenerator(tree, baseOptions);
+
+      const adapter = read(ADAPTER);
+      const spec = read(SPEC);
+
+      expect(adapter).toContain(
+        'function resolveUrl(baseUrl: string, url: string): URL {',
+      );
+      expect(adapter).not.toMatch(/export function resolveUrl/);
+      expect(adapter).toContain('new URL(baseUrl)');
+      expect(adapter).toMatch(/new URL\(url\.replace\([^)]*\), base\)/);
+      expect(adapter).toContain('throw outsideBase(url);');
+      expect(adapter).toContain('new TypeError(');
+      expect(adapter).toContain('resolved.origin !== base.origin');
+      expect(adapter).toContain('!resolved.pathname.startsWith(base.pathname)');
+      // The query is appended as before; the error url carries none (TD-0027).
+      expect(adapter).toContain('withQuery(address.href, request.query)');
+      expect(adapter).toContain(
+        'const errorUrl = `${address.origin}${address.pathname}`;',
+      );
+      expect(adapter).not.toContain('joinUrl');
+      for (const url of [
+        "'../admin'",
+        "'a/../../x'",
+        "'//evil.example/x'",
+        "'https://evil.example/x'",
+      ]) {
+        expect(spec).toContain(url);
+      }
+      expect(spec).toContain('expect(failure).toBeInstanceOf(TypeError);');
+      expect(spec).toContain('expect(calls).toEqual([]);');
     });
 
     it('leaves the reading of a status to a resolver, not to a use case (TD-0016)', async () => {
@@ -1042,9 +1076,17 @@ describe('shared-kernel generator', () => {
       );
       expect(read(SPEC)).not.toMatch(/FetchHttp\w*Error/);
       // Resolved from a real container, with no and with several interceptors.
-      expect(read(SPEC)).toContain("import { Container } from 'inversify';");
+      expect(read(SPEC)).toContain(
+        "import { Container, ContainerModule } from 'inversify';",
+      );
       expect(read(SPEC)).toContain(
         'container.bind(HttpInterceptor.$).toConstantValue(interceptor);',
+      );
+      // Binding order across container modules: the root's first (TD-0027).
+      expect(read(SPEC)).toContain('new ContainerModule((options) => {');
+      expect(read(SPEC)).toContain("container.load(module('a'), module('b'));");
+      expect(read(SPEC)).toContain(
+        "expect(log).toEqual(['root>', 'a>', 'b>', 'fetch', '<b', '<a', '<root']);",
       );
       // Hand-written doubles only, so the same file runs under both runners
       // (TD-0017).
@@ -1173,6 +1215,27 @@ describe('shared-kernel generator', () => {
         expect(adapterWarnings()).toHaveLength(1);
         expect(adapterWarnings()[0]).toContain(
           'imports HttpTransport from shared-contracts',
+        );
+        expect(adapterWarnings()[0]).toContain(HTTP_TRANSPORT);
+        expect(adapterWarnings()[0]).toContain('HttpInterceptor.$');
+      });
+
+      it('warns once that the adapter needs the interceptor a transport port of before TD-0027 lacks', async () => {
+        writeJson(tree, 'libs/shared/contracts/project.json', {
+          name: 'shared-contracts',
+          sourceRoot: 'libs/shared/contracts/src',
+          projectType: 'library',
+        });
+        const port = 'export type HttpTransport = unknown;\n';
+        tree.write(HTTP_TRANSPORT, port);
+
+        await sharedKernelGenerator(tree, baseOptions);
+
+        expect(tree.exists(ADAPTER)).toBe(true);
+        expect(tree.read(HTTP_TRANSPORT, 'utf-8')).toBe(port);
+        expect(adapterWarnings()).toHaveLength(1);
+        expect(adapterWarnings()[0]).toContain(
+          'imports HttpInterceptor from shared-contracts',
         );
         expect(adapterWarnings()[0]).toContain(HTTP_TRANSPORT);
         expect(adapterWarnings()[0]).toContain('HttpInterceptor.$');
@@ -1314,6 +1377,10 @@ describe('shared-kernel generator', () => {
         // A status is a resolver's to read, never a use case's (TD-0016).
         expect(readme).toMatch(/Only a\s+resolver/);
         expect(readme).toMatch(/not the JSON it claims to be/);
+        // The address is resolved inside the base url (TD-0026).
+        expect(readme).toContain('`new URL`');
+        expect(readme).toContain('`TypeError`');
+        expect(readme).not.toContain('joins the base url');
         expect(readme).not.toMatch(/HttpClient|\bStore\b|node:/);
         expect(readme).not.toContain('or `shared-utils`');
       });
@@ -1524,14 +1591,30 @@ describe('shared-kernel generator', () => {
       });
 
       it('says nothing once the file is there', async () => {
-        tree.write(HTTP_TRANSPORT, 'export type HttpTransport = unknown;\n');
+        const port =
+          'export type HttpTransport = unknown;\nexport type HttpInterceptor = unknown;\n';
+        tree.write(HTTP_TRANSPORT, port);
 
         await sharedKernelGenerator(tree, baseOptions);
 
         expect(transportLines()).toEqual([]);
-        expect(tree.read(HTTP_TRANSPORT, 'utf-8')).toBe(
-          'export type HttpTransport = unknown;\n',
-        );
+        expect(tree.read(HTTP_TRANSPORT, 'utf-8')).toBe(port);
+      });
+
+      it('names what an older port lacks of TD-0027 and leaves the file as it is', async () => {
+        const port = 'export type HttpTransport = unknown;\n';
+        tree.write(HTTP_TRANSPORT, port);
+
+        await sharedKernelGenerator(tree, baseOptions);
+
+        expect(transportLines()).toHaveLength(1);
+        expect(transportLines()[0]).toContain(HTTP_TRANSPORT);
+        expect(transportLines()[0]).toContain('by hand');
+        expect(transportLines()[0]).toContain('HttpInterceptor.$');
+        expect(transportLines()[0]).toContain('HttpNext');
+        expect(transportLines()[0]).toContain('HttpError');
+        expect(transportLines()[0]).toContain('TD-0027');
+        expect(tree.read(HTTP_TRANSPORT, 'utf-8')).toBe(port);
       });
 
       it('changes nothing on a further run', async () => {

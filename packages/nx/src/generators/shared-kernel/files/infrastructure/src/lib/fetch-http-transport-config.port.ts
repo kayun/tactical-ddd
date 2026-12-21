@@ -2,8 +2,9 @@ import type { ServiceIdentifier } from 'inversify';
 
 /**
  * What `FetchHttpTransport` needs to know about the server it speaks to:
- * `baseUrl` is joined with the url of every request, and `headers` go out with
- * each of them — a request's own header of the same name wins.
+ * `baseUrl`, an absolute url taken as a directory, is what the url of every
+ * request is resolved against, and `headers` go out with each of them — a
+ * request's own header of the same name wins.
  */
 export type FetchHttpTransportConfig = Readonly<{
   baseUrl: string;
