@@ -12,6 +12,14 @@ import { createHash } from 'crypto';
 import { join, normalize, resolve } from 'path';
 
 import { CONTEXT_MAP_PATH, ensureContextMap } from '../../utils/context-map';
+import {
+  GUIDE_HEADING,
+  POINTER_END,
+  POINTER_START,
+  createCanonicalize,
+  matchLegacyGuide,
+  type LegacyTemplate,
+} from './legacy-guide';
 import type { AgentsContextSyncGeneratorSchema } from './schema';
 
 const DEFAULT_ADR_DIRECTORY = 'docs/adr/td';
@@ -30,9 +38,6 @@ const GUIDE_CANDIDATES = ['AGENTS.md', 'CLAUDE.md'] as const;
 
 const DEFAULT_GUIDE = GUIDE_CANDIDATES[0];
 
-const POINTER_START = '<!-- tactical-ddd:adr-index:start -->';
-const POINTER_END = '<!-- tactical-ddd:adr-index:end -->';
-
 /**
  * The guide's generated part sits between these markers. The start marker is a
  * whole line that carries the plugin version, a digest of the rendered body and
@@ -41,9 +46,6 @@ const POINTER_END = '<!-- tactical-ddd:adr-index:end -->';
  */
 const GUIDE_START = '<!-- tactical-ddd:guide:start';
 const GUIDE_END = '<!-- tactical-ddd:guide:end -->';
-
-/** The heading every guide this plugin has ever generated starts with. */
-const GUIDE_HEADING = '# Architecture Guide for AI Agents';
 
 const PACKAGE_NAME = '@tactical-ddd/nx';
 
@@ -73,8 +75,11 @@ const ADR_SOURCE_CANDIDATES = ['../../adr', '../../../adr'] as const;
  * Ownership is split by markers. The **guide** file belongs to the workspace,
  * which extends it with its own rules; only its generated part, between the
  * `tactical-ddd:guide` markers, belongs to the plugin and is re-rendered on every
- * run, stamped like the records. A guide without the markers (one written before
- * they existed, or one the workspace wrote itself) is never rewritten. The
+ * run, stamped like the records. A guide written before the markers existed is
+ * brought under them once: replaced when it is exactly a guide an earlier
+ * release shipped, or, when the team appended its own sections, only its
+ * generated part is replaced and the team's sections are kept verbatim after
+ * it. Any other guide without the markers is never rewritten. The
  * **records** belong to the plugin: each copy carries the plugin version and a
  * digest of its source, `{@link AgentsContextSyncGeneratorSchema.adrDirectory}`
  * is owned wholesale, and `check` mode turns both into a CI guard.
@@ -131,7 +136,7 @@ export async function agentsContextSyncGenerator(
     tree.delete(path);
   }
 
-  const guide = ensureGuide(tree, version, options);
+  const guide = await ensureGuide(tree, version, options);
 
   writePointer(tree, guide, directory);
   rememberChoices(tree, directory, guide);
@@ -154,11 +159,11 @@ export async function agentsContextSyncGenerator(
  * none and re-rendering the generated part of one that carries the markers.
  * Text outside the markers is the workspace's and is kept as it is.
  */
-function ensureGuide(
+async function ensureGuide(
   tree: Tree,
   version: string,
   options: AgentsContextSyncGeneratorSchema,
-): string {
+): Promise<string> {
   const existing = resolveGuide(tree, options);
 
   if (!existing) {
@@ -189,12 +194,98 @@ function ensureGuide(
       );
     }
   } else if (current.includes(GUIDE_HEADING)) {
-    logger.info(
-      `[tactical-ddd] ${existing} has no generated section (${GUIDE_START} … ${GUIDE_END}), so its guide text is not refreshed. To receive the current guide, move your own rules out of it, delete it and run "nx g @tactical-ddd/nx:agents-context-sync" again (add them back outside the markers), or wrap the generated part in the two markers.`,
-    );
+    await adoptLegacyGuide(tree, existing, current, version, options);
   }
 
   return existing;
+}
+
+/**
+ * Brings a guide an earlier release wrote, without markers, under them. Only a
+ * guide whose generated sections are all there, unedited and in order, is
+ * rewritten; anything else gets the hint and stays as it is.
+ */
+async function adoptLegacyGuide(
+  tree: Tree,
+  guide: string,
+  current: string,
+  version: string,
+  options: AgentsContextSyncGeneratorSchema,
+): Promise<void> {
+  const match = await matchLegacyGuide(
+    current,
+    legacyTemplates(),
+    createCanonicalize(await loadMarkdownFormatter()),
+    options.prefix,
+  );
+
+  if (match?.kind === 'legacy') {
+    const section = guideSection(version, options.prefix ?? match.prefix);
+    const rest = match.rest.trim();
+
+    // The pointer goes right after the generated part, as in a new guide;
+    // writePointer fills the empty block.
+    tree.write(
+      guide,
+      rest === ''
+        ? `${section}\n`
+        : `${section}\n\n---\n\n${POINTER_START}\n${POINTER_END}\n\n${rest}\n`,
+    );
+    logger.info(
+      rest === ''
+        ? `[tactical-ddd] ${guide} was the guide @tactical-ddd/nx ${match.releases} wrote; replaced it with the current one between ${GUIDE_START} … ${GUIDE_END}.`
+        : `[tactical-ddd] ${guide} held the guide @tactical-ddd/nx ${match.releases} wrote, followed by your own sections; replaced the generated part with the current one between ${GUIDE_START} … ${GUIDE_END} and kept your sections after it.`,
+    );
+    return;
+  }
+
+  logger.info(
+    `[tactical-ddd] ${guide} has no generated section (${GUIDE_START} … ${GUIDE_END}) and was edited inside the generated text${match?.kind === 'edited' ? ` (${match.detail})` : ''}, so it is not refreshed. To receive the current guide, move your own rules out of it, delete it and run "nx g @tactical-ddd/nx:agents-context-sync" again (add them back outside the markers), or wrap the generated part in the two markers.`,
+  );
+}
+
+/**
+ * The guide templates earlier releases shipped, newest first, each kept under
+ * the first version that shipped it and rendered with the one substitution
+ * those releases used, `prefix`. `init` wrote the 0.1.2–0.1.5 guide; it is the
+ * 0.2.0 text without the decision-record pointer, which the comparison leaves
+ * out, so the 0.2.0 template stands for both.
+ */
+function legacyTemplates(): LegacyTemplate[] {
+  const root = resolve(__dirname, 'legacy-guides');
+
+  return LEGACY_GUIDES.map(({ directory, releases }) => ({
+    releases,
+    render: (prefix: string) =>
+      readShippedFiles(resolve(root, directory), { prefix }).get('AGENTS.md') ??
+      '',
+  }));
+}
+
+const LEGACY_GUIDES = [
+  { directory: '0.4.1', releases: '0.4.1–0.5.0' },
+  { directory: '0.2.1', releases: '0.2.1–0.4.0' },
+  { directory: '0.2.0', releases: '0.1.2–0.2.0' },
+] as const;
+
+/**
+ * Prettier's markdown formatter when the workspace has Prettier, so a guide
+ * its formatter rewrote is still recognised. Nothing reads the workspace's
+ * Prettier config: both sides are formatted with the same options.
+ */
+async function loadMarkdownFormatter(): Promise<
+  ((text: string) => Promise<string>) | undefined
+> {
+  try {
+    const prettier = await import('prettier');
+
+    // `proseWrap: 'never'` joins every paragraph into one line, so a guide a
+    // workspace formatter re-wrapped compares equal to the template.
+    return async (text) =>
+      prettier.format(text, { parser: 'markdown', proseWrap: 'never' });
+  } catch {
+    return undefined;
+  }
 }
 
 /** The guide template rendered for `prefix` and wrapped in stamped markers. */

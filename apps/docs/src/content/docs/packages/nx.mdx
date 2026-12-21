@@ -129,7 +129,7 @@ npx nx g @tactical-ddd/nx:agents-context-sync --prefix=@my-org
 npx nx g @tactical-ddd/nx:agents-context-sync --check
 ```
 
-Each record copy and the guide's generated section — between the `<!-- tactical-ddd:guide:start … -->` and `<!-- tactical-ddd:guide:end -->` markers of `AGENTS.md` — carry the plugin version and a digest. A rerun, or `nx migrate` to a new release, rewrites both; text outside the markers is yours and is kept. `--prefix` may be omitted on a rerun: the prefix recorded in the section is reused. A guide written before the markers existed is left as it is, with a hint on how to refresh it.
+Each record copy and the guide's generated section — between the `<!-- tactical-ddd:guide:start … -->` and `<!-- tactical-ddd:guide:end -->` markers of `AGENTS.md` — carry the plugin version and a digest. A rerun, or `nx migrate` to a new release, rewrites both; text outside the markers is yours and is kept. `--prefix` may be omitted on a rerun: the prefix recorded in the section is reused. A guide written by an earlier release, before the markers existed, is brought under them once: an unedited one is replaced; one where you only appended your own sections after the generated text gets the generated part replaced and your sections kept verbatim after it. A guide edited inside the generated text is left as it is, with a hint naming the section and how to refresh it.
 
 ---
 

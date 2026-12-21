@@ -9,3 +9,7 @@
 # Generator templates: EJS files (`<%= %>` placeholders) are not valid TS/JS,
 # so Prettier cannot parse them. Mirrors the eslint/tsconfig `files/` excludes.
 **/src/generators/**/files/
+
+# Guide templates of earlier releases, kept byte for byte so an unmarked guide
+# can be recognised (agents-context-sync); they are EJS like `files/`.
+**/src/generators/**/legacy-guides/

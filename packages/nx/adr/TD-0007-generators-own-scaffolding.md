@@ -60,7 +60,11 @@ Files _inside_ generated layers are written by hand, following
   markers, carries the plugin version and a digest;
   `nx g @tactical-ddd/nx:agents-context-sync` (and `nx migrate` to a release)
   rewrites both, `--check` fails on a stale one in CI, and the guide's text
-  outside the markers is the team's and is never rewritten.
+  outside the markers is the team's and is never rewritten. A guide an earlier
+  release wrote without the markers is brought under them once: replaced when
+  it is that guide unedited, or, when the team only appended sections after
+  it, the generated part is replaced and those sections are kept verbatim; a
+  guide edited inside the generated text is left as it is, with a hint.
 - Generators use the Nx `Tree` for all file operations and call `formatFiles`
   last, so a generator run is reviewable as a single diff.
 - A generator writes what its output imports: a `domain` run that writes

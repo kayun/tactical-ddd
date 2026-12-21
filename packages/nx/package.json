@@ -122,6 +122,14 @@
     "@nx/js": "^22.0.0 || ^23.0.0 || ^24.0.0",
     "@swc/helpers": "~0.5.18"
   },
+  "peerDependencies": {
+    "prettier": "^2.0.0 || ^3.0.0"
+  },
+  "peerDependenciesMeta": {
+    "prettier": {
+      "optional": true
+    }
+  },
   "generators": "./generators.json",
   "nx-migrations": {
     "migrations": "./migrations.json"

@@ -12,6 +12,17 @@ jest.mock('@nx/devkit', () => ({
   formatFiles: jest.fn(async () => undefined),
 }));
 
+/**
+ * Prettier 3 loads itself through a dynamic import jest cannot run, so the
+ * markdown formatter is replaced by one rewrite Prettier makes: `*x*` → `_x_`.
+ */
+const emphasisAsPrettierWritesIt = (text: string) =>
+  text.replace(/(^|[^*\w])\*([^*\n]+)\*(?![*\w])/gm, '$1_$2_');
+
+jest.mock('prettier', () => ({
+  format: jest.fn(async (text: string) => emphasisAsPrettierWritesIt(text)),
+}));
+
 const formatFiles = devkit.formatFiles as jest.MockedFunction<
   typeof devkit.formatFiles
 >;
@@ -208,6 +219,182 @@ describe('agentsContextSyncGenerator', () => {
         ),
       ).toBe(true);
       info.mockRestore();
+    });
+
+    describe('written by a release before the markers existed', () => {
+      const PREFIX_TAG = "<%= prefix ? prefix + '/' : '' %>";
+      const TEAM = '## Our rules\n\nKeep  me *exactly*.\n\n- one\n- two\n';
+
+      /** What that release wrote: its template, rendered for `prefix`. */
+      const legacyGuide = (version: string, prefix: string) =>
+        readFileSync(
+          resolve(__dirname, 'legacy-guides', version, 'AGENTS.md'),
+          'utf-8',
+        )
+          .split(PREFIX_TAG)
+          .join(prefix ? `${prefix}/` : '');
+
+      const freshGuide = async (prefix: string) => {
+        const fresh = createTreeWithEmptyWorkspace();
+        await agentsContextSyncGenerator(fresh, { prefix });
+        return fresh.read('AGENTS.md', 'utf-8');
+      };
+
+      let info: jest.SpyInstance;
+
+      beforeEach(() => {
+        info = jest.spyOn(logger, 'info').mockImplementation(() => undefined);
+      });
+
+      afterEach(() => info.mockRestore());
+
+      const logged = (text: string) =>
+        info.mock.calls.some(([message]) => String(message).includes(text));
+
+      it.each([
+        ['0.4.1', '0.4.1–0.5.0'],
+        ['0.2.1', '0.2.1–0.4.0'],
+        ['0.2.0', '0.1.2–0.2.0'],
+      ])(
+        'replaces the unedited guide of %s with the current one, reading the prefix back',
+        async (version, releases) => {
+          tree.write('AGENTS.md', legacyGuide(version, '@acme'));
+
+          await agentsContextSyncGenerator(tree);
+
+          expect(tree.read('AGENTS.md', 'utf-8')).toBe(
+            await freshGuide('@acme'),
+          );
+          expect(logged(`guide @tactical-ddd/nx ${releases} wrote;`)).toBe(
+            true,
+          );
+        },
+      );
+
+      it('replaces the 0.1.x guide, written without a pointer, and the one the 0.2.0 migration appended a pointer to', async () => {
+        // `init` 0.1.2–0.1.5 wrote the 0.2.0 text without its pointer block.
+        const template = legacyGuide('0.2.0', '');
+        const old = template.slice(
+          0,
+          template.indexOf('\n---\n\n<!-- tactical-ddd:adr-index:start'),
+        );
+        tree.write('AGENTS.md', old);
+        await agentsContextSyncGenerator(tree);
+        const migrated = tree.read('AGENTS.md', 'utf-8');
+
+        const appended = createTreeWithEmptyWorkspace();
+        appended.write(
+          'AGENTS.md',
+          `${old.trimEnd()}\n\n---\n\n<!-- tactical-ddd:adr-index:start -->\n## Architecture decisions\n\nOld pointer.\n<!-- tactical-ddd:adr-index:end -->\n`,
+        );
+        await agentsContextSyncGenerator(appended);
+
+        expect(appended.read('AGENTS.md', 'utf-8')).toBe(migrated);
+        expect(migrated).toBe(await freshGuide(''));
+      });
+
+      it('recognises a guide the workspace formatter rewrote', async () => {
+        const rewritten = emphasisAsPrettierWritesIt(
+          legacyGuide('0.4.1', '@acme'),
+        );
+        expect(rewritten).not.toBe(legacyGuide('0.4.1', '@acme'));
+        tree.write('AGENTS.md', rewritten);
+
+        await agentsContextSyncGenerator(tree);
+
+        expect(tree.read('AGENTS.md', 'utf-8')).toBe(await freshGuide('@acme'));
+      });
+
+      it('keeps the sections the team appended byte-identical after the regenerated part', async () => {
+        tree.write('AGENTS.md', `${legacyGuide('0.4.1', '@acme')}\n${TEAM}`);
+
+        await agentsContextSyncGenerator(tree);
+
+        const guide = tree.read('AGENTS.md', 'utf-8') ?? '';
+        const fresh = (await freshGuide('@acme')) ?? '';
+
+        expect(guide.endsWith(`\n\n${TEAM}`)).toBe(true);
+        expect(guide.slice(0, guide.length - TEAM.length).trimEnd()).toBe(
+          fresh.trimEnd(),
+        );
+        expect(guide.split('tactical-ddd:adr-index:start').length - 1).toBe(1);
+        expect(logged('kept your sections after it')).toBe(true);
+      });
+
+      it('keeps team sections written before the pointer too', async () => {
+        const old = legacyGuide('0.4.1', '');
+        const at = old.indexOf('\n---\n\n<!-- tactical-ddd:adr-index:start');
+        tree.write('AGENTS.md', `${old.slice(0, at)}\n${TEAM}${old.slice(at)}`);
+
+        await agentsContextSyncGenerator(tree);
+
+        const guide = tree.read('AGENTS.md', 'utf-8') ?? '';
+
+        expect(guide).toContain('<!-- tactical-ddd:guide:start');
+        expect(guide.endsWith(`\n\n${TEAM}`)).toBe(true);
+      });
+
+      it('leaves a guide edited inside a generated section alone and says where', async () => {
+        const edited = legacyGuide('0.4.1', '').replace(
+          '## 1. Philosophy\n',
+          '## 1. Philosophy\n\nOur own note.\n',
+        );
+        tree.write('AGENTS.md', `${edited}\n${TEAM}`);
+
+        await agentsContextSyncGenerator(tree);
+
+        const guide = tree.read('AGENTS.md', 'utf-8') ?? '';
+
+        expect(guide).not.toContain('tactical-ddd:guide:start');
+        expect(guide).toContain('Our own note.');
+        expect(logged('has no generated section')).toBe(true);
+        expect(logged('"## 1. Philosophy" differs')).toBe(true);
+      });
+
+      it('leaves a guide whose extra section repeats a generated heading alone', async () => {
+        tree.write(
+          'AGENTS.md',
+          `${legacyGuide('0.4.1', '')}\n## 9. Conventions\n\nMore.\n`,
+        );
+
+        await agentsContextSyncGenerator(tree);
+
+        expect(tree.read('AGENTS.md', 'utf-8')).not.toContain(
+          'tactical-ddd:guide:start',
+        );
+        expect(logged('repeats a generated heading')).toBe(true);
+      });
+
+      it('changes nothing on a second run', async () => {
+        tree.write('AGENTS.md', `${legacyGuide('0.4.1', '@acme')}\n${TEAM}`);
+
+        await agentsContextSyncGenerator(tree);
+        const first = tree.read('AGENTS.md', 'utf-8');
+        await agentsContextSyncGenerator(tree);
+
+        expect(tree.read('AGENTS.md', 'utf-8')).toBe(first);
+      });
+
+      it('leaves a guide that does not start with the generated heading alone', async () => {
+        const own = `# Our guide\n\n${legacyGuide('0.4.1', '')}`;
+        tree.write('AGENTS.md', own);
+
+        await agentsContextSyncGenerator(tree);
+
+        const guide = tree.read('AGENTS.md', 'utf-8') ?? '';
+
+        expect(guide).not.toContain('tactical-ddd:guide:start');
+        expect(guide.startsWith('# Our guide\n')).toBe(true);
+      });
+
+      it('adopts a CLAUDE.md written by an earlier release', async () => {
+        tree.write('CLAUDE.md', legacyGuide('0.4.1', ''));
+
+        await agentsContextSyncGenerator(tree);
+
+        expect(tree.exists('AGENTS.md')).toBe(false);
+        expect(tree.read('CLAUDE.md', 'utf-8')).toBe(await freshGuide(''));
+      });
     });
 
     it('is never replaced once the workspace has customized it', async () => {
