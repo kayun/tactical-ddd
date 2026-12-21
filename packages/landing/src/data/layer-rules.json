@@ -1,0 +1,28 @@
+{
+  "contracts": ["contracts"],
+  "ports": ["contracts", "ports"],
+  "utils": ["contracts", "utils"],
+  "core": ["contracts", "utils", "ports", "core"],
+  "infrastructure": ["contracts", "utils", "ports", "infrastructure"],
+  "ui": ["contracts", "utils", "ui"],
+  "features": ["contracts", "utils", "ui", "testing", "features"],
+  "testing": [
+    "contracts",
+    "utils",
+    "ports",
+    "infrastructure",
+    "core",
+    "ui",
+    "testing"
+  ],
+  "app": [
+    "contracts",
+    "utils",
+    "ports",
+    "infrastructure",
+    "core",
+    "ui",
+    "features",
+    "testing"
+  ]
+}

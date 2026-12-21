@@ -1,23 +1,11 @@
 import { DOCS_SITE } from 'astro:env/server';
+import { docsHref, type Lang } from './urls';
 
-export type Lang = 'en' | 'ru';
+export { otherLang, type Lang } from './urls';
 
 /** A page of the documentation site in the language of the landing page. */
 export function docsUrl(lang: Lang, slug = ''): string {
-  const base = DOCS_SITE.replace(/\/+$/, '');
-  const prefix = lang === 'ru' ? '/ru' : '';
-  return `${base}${prefix}/${slug}`;
-}
-
-/** The landing page in the other language. */
-export function otherLang(lang: Lang): {
-  lang: Lang;
-  href: string;
-  label: string;
-} {
-  return lang === 'ru'
-    ? { lang: 'en', href: '/', label: 'EN' }
-    : { lang: 'ru', href: '/ru/', label: 'RU' };
+  return docsHref(DOCS_SITE, lang, slug);
 }
 
 interface Layer {
@@ -56,6 +44,7 @@ export interface Strings {
     why: string;
     copy: string;
     copied: string;
+    copyFailed: string;
   };
   matrix: {
     title: string;
@@ -123,6 +112,7 @@ export const STRINGS: Record<Lang, Strings> = {
       why: 'Why not FSD',
       copy: 'Copy the command',
       copied: 'Copied',
+      copyFailed: 'Could not copy; select the command by hand',
     },
     matrix: {
       title: 'Who may import whom',
@@ -238,6 +228,7 @@ export const STRINGS: Record<Lang, Strings> = {
       why: 'Почему не FSD',
       copy: 'Скопировать команду',
       copied: 'Скопировано',
+      copyFailed: 'Не удалось скопировать; выделите команду вручную',
     },
     matrix: {
       title: 'Кто кого может импортировать',

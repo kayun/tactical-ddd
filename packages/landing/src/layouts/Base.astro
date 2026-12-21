@@ -40,7 +40,10 @@ const alternates = [
         let stored = null;
         try {
           stored = localStorage.getItem('starlight-theme');
-        } catch {}
+        } catch (error) {
+          // Storage may be blocked; fall back to the system preference.
+          console.warn('Could not read the stored theme:', error);
+        }
         const theme =
           stored === 'light' || stored === 'dark'
             ? stored

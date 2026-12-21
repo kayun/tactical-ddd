@@ -1,8 +1,8 @@
 /**
  * The import matrix of the landing page: which `type:*` library may import
  * which. The rows mirror `DEP_CONSTRAINTS` and `APP_DEP_CONSTRAINT` of
- * `packages/nx/src/generators/init/module-boundaries.ts`; `landing.spec.ts`
- * fails when they drift apart.
+ * `packages/nx/src/generators/init/module-boundaries.ts`; the specs on both
+ * sides fail when they drift apart (see `LAYER_RULES`).
  */
 export const LAYER_COLUMNS = [
   'contracts',
@@ -18,6 +18,13 @@ export const LAYER_COLUMNS = [
 export type LayerColumn = (typeof LAYER_COLUMNS)[number];
 export type LayerRow = LayerColumn | 'app';
 
+/**
+ * Which columns each row may import. `layer-rules.json` holds the same table
+ * as data: `landing.spec.ts` checks it against this object, and the spec of
+ * `module-boundaries.ts` in `packages/nx` reads it from disk and checks it
+ * against the `depConstraints` that `init` writes, so neither project imports
+ * the other's source.
+ */
 export const LAYER_RULES: Record<LayerRow, readonly LayerColumn[]> = {
   contracts: ['contracts'],
   ports: ['contracts', 'ports'],

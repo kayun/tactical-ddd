@@ -57,8 +57,9 @@ const other = otherLang(lang);
     root.dataset.theme = next;
     try {
       localStorage.setItem('starlight-theme', next);
-    } catch {
+    } catch (error) {
       // Storage may be blocked; the choice then lasts for this page only.
+      console.warn('Could not store the theme:', error);
     }
     sync();
   });

@@ -2,15 +2,7 @@ import { readFileSync } from 'node:fs';
 import * as path from 'node:path';
 import { describe, expect, it } from 'vitest';
 
-// The matrix on the page must match what `init` writes, and that table is not
-// part of the published API of @tactical-ddd/nx, so this spec (and nothing the
-// site ships) reads it from the source.
-// eslint-disable-next-line @nx/enforce-module-boundaries
-import {
-  APP_DEP_CONSTRAINT,
-  DEP_CONSTRAINTS,
-} from '../../nx/src/generators/init/module-boundaries';
-import { LAYER_COLUMNS, LAYER_ROWS, LAYER_RULES } from './data/layers';
+import { LAYER_ROWS, LAYER_RULES } from './data/layers';
 
 const landingRoot = path.resolve(import.meta.dirname, '..');
 const workspaceRoot = path.resolve(landingRoot, '../..');
@@ -44,21 +36,16 @@ describe('@tactical-ddd/landing', () => {
     );
   });
 
-  it('draws the import matrix from the depConstraints that init writes', () => {
-    const byTag = new Map(
-      [...DEP_CONSTRAINTS, APP_DEP_CONSTRAINT].map((c) => [c.sourceTag, c]),
+  it('keeps layer-rules.json, which the init spec in packages/nx checks, equal to the matrix on the page', () => {
+    // The depConstraints of `init` are not part of the published API of
+    // @tactical-ddd/nx, so the two projects meet in this data file instead of
+    // importing each other's source.
+    const rules = readJson<Record<string, string[]>>(
+      path.join(landingRoot, 'src/data/layer-rules.json'),
     );
-    const columnTags = new Set(LAYER_COLUMNS.map((c) => `type:${c}`));
-
+    expect(Object.keys(rules)).toEqual(LAYER_ROWS);
     for (const row of LAYER_ROWS) {
-      const constraint = byTag.get(`type:${row}`);
-      expect(constraint, `no depConstraint for type:${row}`).toBeDefined();
-
-      const expected = (constraint?.onlyDependOnLibsWithTags ?? [])
-        .filter((tag) => columnTags.has(tag))
-        .map((tag) => tag.replace(/^type:/, ''))
-        .sort();
-      expect([...LAYER_RULES[row]].sort(), `type:${row}`).toEqual(expected);
+      expect(rules[row], row).toEqual(LAYER_RULES[row]);
     }
   });
 });
