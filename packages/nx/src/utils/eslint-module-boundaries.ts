@@ -70,21 +70,64 @@ const DEFAULT_RULE_OPTIONS = {
   allow: ['^.*/eslint(\\.base)?\\.config\\.[cm]?[jt]s$'],
 };
 
+/** The two tag lists of a constraint a generator extends. */
+const CONSTRAINT_TAG_LISTS = [
+  'onlyDependOnLibsWithTags',
+  'notDependOnLibsWithTags',
+] as const;
+
 /**
- * Merges `incoming` constraints into `existing`, keyed by `sourceTag`: an
- * incoming constraint replaces any existing one with the same `sourceTag`,
- * otherwise it is appended. Order of first appearance is preserved so the
- * config stays stable across re-runs (idempotent).
+ * `existing` extended by the tags of `incoming` (same source tag): each tag
+ * list gains the tags it lacks, appended after the ones it has; every other
+ * key and tag of `existing` is kept. An `existing` entry without an
+ * `onlyDependOnLibsWithTags` list allows every tag already, so it gets none —
+ * giving it one would narrow it. A missing `notDependOnLibsWithTags` list is
+ * an empty one and gains the incoming tags. Returns `existing` itself when it
+ * lacks nothing, so an unchanged config is not rewritten.
  */
-function mergeConstraints(
+function extendConstraint(
+  existing: DepConstraint,
+  incoming: DepConstraint,
+): DepConstraint {
+  let next = existing;
+  for (const key of CONSTRAINT_TAG_LISTS) {
+    const wanted = incoming[key];
+    const current = existing[key];
+    if (!wanted || (key === 'onlyDependOnLibsWithTags' && !current)) {
+      continue;
+    }
+    const list = Array.isArray(current) ? current : [];
+    const missing = wanted.filter((tag) => !list.includes(tag));
+    if (missing.length > 0) {
+      next = { ...next, [key]: [...list, ...missing] };
+    }
+  }
+  return next;
+}
+
+/**
+ * Merges `incoming` into `existing`, keyed by `sourceTag`, without removing
+ * anything: an entry whose source tag exists extends that entry
+ * ({@link extendConstraint}), any other is appended as a copy. The order of
+ * `existing` is kept, so a rerun changes nothing (idempotent). Entries without
+ * a `sourceTag` (combo constraints) are never matched.
+ */
+function extendConstraints(
   existing: DepConstraint[],
   incoming: DepConstraint[],
 ): DepConstraint[] {
-  const bySource = new Map<string, DepConstraint>();
-  for (const constraint of [...existing, ...incoming]) {
-    bySource.set(constraint.sourceTag, constraint);
+  const next = [...existing];
+  for (const entry of incoming) {
+    const index = next.findIndex(
+      (candidate) => candidate.sourceTag === entry.sourceTag,
+    );
+    if (index === -1) {
+      next.push(structuredClone(entry));
+    } else {
+      next[index] = extendConstraint(next[index], entry);
+    }
   }
-  return [...bySource.values()];
+  return next;
 }
 
 /** The boundary rule as stored in a config, split into its parts. */
@@ -122,10 +165,12 @@ const hasBoundaryRule = (override: LintOverride): boolean =>
   Boolean(override.rules?.[MODULE_BOUNDARIES_RULE]);
 
 interface EditOptions {
-  /** Add the rule (baseline options + `edit([])`) when the config lacks it. */
-  createRule: boolean;
-  /** Leave the config untouched when `edit` returns an equal list. */
-  skipUnchanged: boolean;
+  /**
+   * The list a new rule starts from when the config lacks one: the rule is
+   * then added with the baseline options and `edit(seed)`. Without it, a
+   * config without the rule is skipped with a warning.
+   */
+  seed?: DepConstraint[];
 }
 
 /**
@@ -133,13 +178,15 @@ interface EditOptions {
  * the root `@nx/enforce-module-boundaries` rule, passes it to `edit` and writes
  * the result back through the `@nx/eslint` AST utilities.
  *
+ * A config whose every block `edit` leaves equal is not rewritten.
+ *
  * Returns `false` (and warns) when there is no supported ESLint config at the
- * root, or — without `createRule` — when the config has no boundary rule.
+ * root, or — without a `seed` — when the config has no boundary rule.
  */
 function editDepConstraints(
   tree: Tree,
   edit: (current: DepConstraint[]) => DepConstraint[],
-  { createRule, skipUnchanged }: EditOptions,
+  { seed }: EditOptions,
 ): boolean {
   if (!isEslintConfigSupported(tree)) {
     warning(
@@ -159,7 +206,7 @@ function editDepConstraints(
   });
 
   if (blocks.length === 0) {
-    if (!createRule) {
+    if (!seed) {
       warning(
         `No ${MODULE_BOUNDARIES_RULE} rule in the root ESLint config — skipping module boundary rules.`,
       );
@@ -170,7 +217,7 @@ function editDepConstraints(
       rules: {
         [MODULE_BOUNDARIES_RULE]: [
           'error',
-          { ...DEFAULT_RULE_OPTIONS, depConstraints: edit([]) },
+          { ...DEFAULT_RULE_OPTIONS, depConstraints: edit(seed) },
         ],
       },
     });
@@ -178,7 +225,6 @@ function editDepConstraints(
   }
 
   if (
-    skipUnchanged &&
     blocks.every(
       ({ constraints }) =>
         JSON.stringify(edit(constraints)) === JSON.stringify(constraints),
@@ -208,49 +254,29 @@ function editDepConstraints(
 }
 
 /**
- * Ensures the root `@nx/enforce-module-boundaries` rule exists and that every
- * constraint in `constraints` is present in its `depConstraints` (merged by
- * `sourceTag`). Existing rule options are preserved; the baseline options are
- * filled in for any that are missing.
+ * Extends the root `@nx/enforce-module-boundaries` rule with `constraints`
+ * (ADR-0012): an entry whose source tag the rule has gains the tags it lacks,
+ * any other is appended. Nothing is removed or replaced, so the tags and keys
+ * a workspace added to an entry (`bannedExternalImports`, …) survive every
+ * run. Existing rule options are kept; the baseline options are filled in for
+ * any that are missing. A call that adds nothing leaves the config as it is.
  *
- * Returns `false` (and warns) when there is no ESLint config to update — e.g.
- * the workspace was set up with `linter: none`.
- */
-export function applyDepConstraints(
-  tree: Tree,
-  constraints: DepConstraint[],
-): boolean {
-  return editDepConstraints(
-    tree,
-    (current) => mergeConstraints(current, constraints),
-    { createRule: true, skipUnchanged: false },
-  );
-}
-
-/**
- * Adds each constraint whose `sourceTag` has no entry in the root
- * `@nx/enforce-module-boundaries` rule yet, creating the rule when it is
- * missing. An existing entry with the same `sourceTag` is left untouched, with
- * any keys the workspace added to it — never replaced (TD-0018, TD-0021). A
- * call that adds nothing leaves the config as it is.
+ * When the root config has no boundary rule, it is created from `seed`
+ * extended by `constraints` — the caller passes the full baseline table, so a
+ * rule a generator creates is never a partial one.
  *
  * Returns `false` (and warns) when there is no supported ESLint config at the
- * workspace root.
+ * workspace root — e.g. the workspace was set up with `linter: none`.
  */
-export function addMissingDepConstraints(
+export function extendDepConstraints(
   tree: Tree,
   constraints: DepConstraint[],
+  seed: DepConstraint[],
 ): boolean {
   return editDepConstraints(
     tree,
-    (current) => [
-      ...current,
-      ...constraints.filter(
-        (constraint) =>
-          !current.some((entry) => entry.sourceTag === constraint.sourceTag),
-      ),
-    ],
-    { createRule: true, skipUnchanged: true },
+    (current) => extendConstraints(current, constraints),
+    { seed },
   );
 }
 
@@ -269,82 +295,94 @@ export function updateDepConstraints(
   tree: Tree,
   edit: (current: DepConstraint[]) => DepConstraint[],
 ): boolean {
-  return editDepConstraints(tree, edit, {
-    createRule: false,
-    skipUnchanged: true,
-  });
+  return editDepConstraints(tree, edit, {});
 }
 
 /**
  * The `no-restricted-imports` patterns enforcing Clean Architecture layering
- * *inside* a domain's `core` library: `domain` may not reach into `application`
- * or `infrastructure`, and `application` may not reach into `infrastructure`.
+ * *inside* a domain's `core` library (TD-0004): `domain` may not reach into
+ * `application` or `infrastructure`, and `application` may not reach into
+ * `infrastructure`.
  *
- * Each layer gets a relative-path rule and, when an organization `prefix` is
- * known, an absolute-path rule that closes the loophole of bypassing the
- * relative rule through a workspace alias.
+ * The patterns are written as `../**\/<layer>` rather than `../<layer>`, so
+ * they also catch a file in a nested folder climbing two or more levels
+ * (`../../application/x` from `domain/entities/`). `**` matches an empty span
+ * too, so this one form covers the sibling case as well. The leading `../` is
+ * what keeps the pattern relative: without it, an unrelated package whose path
+ * happens to contain an `infrastructure` segment would be blocked.
  *
- * The relative patterns are written as `../**\/<layer>` rather than
- * `../<layer>`, so they also catch a file in a nested folder climbing two or
- * more levels (`../../application/x` from `domain/entities/`). `**` matches an
- * empty span too, so this one form covers the sibling case as well. The leading
- * `../` is what keeps the pattern relative: without it, an unrelated package
- * whose path happens to contain an `infrastructure` segment would be blocked.
+ * There is no absolute-path pattern: a file of the library that imports the
+ * library through its own alias (`<prefix>/<name>-core`, deep path or not) is
+ * already reported by `@nx/enforce-module-boundaries`
+ * (`noSelfCircularDependencies`), and an alias never names a layer folder.
  */
-function domainLayerPatterns(prefix?: string): RestrictedImportPattern[] {
-  const patterns: RestrictedImportPattern[] = [
+const DOMAIN_LAYER_PATTERNS: RestrictedImportPattern[] = [
+  {
+    group: [
+      '../**/application/*',
+      '../**/application',
+      '../**/infrastructure/*',
+      '../**/infrastructure',
+    ],
+    message:
+      'Clean Architecture violation: Domain layer must be independent and cannot import from Application or Infrastructure layers.',
+  },
+];
+
+const APPLICATION_LAYER_PATTERNS: RestrictedImportPattern[] = [
+  {
+    group: ['../**/infrastructure/*', '../**/infrastructure'],
+    message:
+      'Clean Architecture violation: Application layer cannot import from Infrastructure layer.',
+  },
+];
+
+/** The spec and test files of a layer folder: they run in Node (TD-0021). */
+const layerSpecs = (layer: string): string[] => [
+  `src/lib/${layer}/**/*.spec.ts`,
+  `src/lib/${layer}/**/*.test.ts`,
+];
+
+/**
+ * The two blocks of one layer: its sources, specs and tests excepted — the
+ * block TD-0021 joins `node:*` to — and its specs and tests, with the same
+ * layering and no `node:*` (a specs-only block is never joined). In flat
+ * config the source block's `ignores` keeps it off the specs, so a spec gets
+ * only the second block's options; a legacy `.eslintrc*` gets the same shape
+ * through `excludedFiles`.
+ */
+function layerBlocks(
+  layer: string,
+  patterns: RestrictedImportPattern[],
+): Parameters<typeof addOverrideToLintConfig>[2][] {
+  const rules = {
+    'no-restricted-imports': ['error', { patterns }] as Linter.RuleEntry,
+  };
+  return [
     {
-      group: [
-        '../**/application/*',
-        '../**/application',
-        '../**/infrastructure/*',
-        '../**/infrastructure',
-      ],
-      message:
-        'Clean Architecture violation: Domain layer must be independent and cannot import from Application or Infrastructure layers.',
+      files: [`src/lib/${layer}/**/*.ts`],
+      excludedFiles: layerSpecs(layer),
+      rules,
     },
+    { files: layerSpecs(layer), rules },
   ];
-
-  if (prefix) {
-    patterns.push({
-      group: [
-        `${prefix}/*/core/infrastructure/*`,
-        `${prefix}/*/core/application/*`,
-      ],
-      message:
-        'Clean Architecture violation: Domain layer cannot import upper layers via absolute paths.',
-    });
-  }
-
-  return patterns;
 }
 
-function applicationLayerPatterns(prefix?: string): RestrictedImportPattern[] {
-  const patterns: RestrictedImportPattern[] = [
-    {
-      group: ['../**/infrastructure/*', '../**/infrastructure'],
-      message:
-        'Clean Architecture violation: Application layer cannot import from Infrastructure layer.',
-    },
-  ];
-
-  if (prefix) {
-    patterns.push({
-      group: [`${prefix}/*/core/infrastructure/*`],
-      message:
-        'Clean Architecture violation: Application layer cannot import Infrastructure via absolute paths.',
-    });
-  }
-
-  return patterns;
-}
+/** The four layering blocks of a `core` library, in the order they are written. */
+export const coreLayerBlocks = (): Parameters<
+  typeof addOverrideToLintConfig
+>[2][] => [
+  ...layerBlocks('domain', DOMAIN_LAYER_PATTERNS),
+  ...layerBlocks('application', APPLICATION_LAYER_PATTERNS),
+];
 
 /**
  * Adds Clean Architecture import boundaries to a `core` library's own ESLint
- * config (`<libraryRoot>/eslint.config.*`) via `no-restricted-imports` overrides
- * scoped to the `domain` and `application` layer folders. `@nx/enforce-module-
- * boundaries` guards dependencies *between* projects; these rules guard the
- * layering *within* the core library.
+ * config (`<libraryRoot>/eslint.config.*` or `.eslintrc*`) via
+ * `no-restricted-imports` blocks scoped to the `domain` and `application`
+ * layer folders, sources and specs apart (see {@link layerBlocks}).
+ * `@nx/enforce-module-boundaries` guards dependencies *between* projects;
+ * these rules guard the layering *within* the core library.
  *
  * No-op (returning `false`) when the library has no ESLint config — e.g. it was
  * generated with `linter: none`.
@@ -352,33 +390,150 @@ function applicationLayerPatterns(prefix?: string): RestrictedImportPattern[] {
 export function applyCleanArchitectureBoundaries(
   tree: Tree,
   libraryRoot: string,
-  prefix?: string,
 ): boolean {
   if (!isEslintConfigSupported(tree, libraryRoot)) {
     return false;
   }
 
-  addOverrideToLintConfig(tree, libraryRoot, {
-    files: ['src/lib/domain/**/*.ts'],
-    rules: {
-      'no-restricted-imports': [
-        'error',
-        { patterns: domainLayerPatterns(prefix) },
-      ],
-    },
-  });
-
-  addOverrideToLintConfig(tree, libraryRoot, {
-    files: ['src/lib/application/**/*.ts'],
-    rules: {
-      'no-restricted-imports': [
-        'error',
-        { patterns: applicationLayerPatterns(prefix) },
-      ],
-    },
-  });
+  for (const block of coreLayerBlocks()) {
+    addOverrideToLintConfig(tree, libraryRoot, block);
+  }
 
   return true;
+}
+
+/** The message prefix of every layering pattern the generators write. */
+const LAYER_MESSAGE_PREFIX = 'Clean Architecture violation:';
+
+const LAYER_PATTERNS: Readonly<Record<string, RestrictedImportPattern[]>> = {
+  domain: DOMAIN_LAYER_PATTERNS,
+  application: APPLICATION_LAYER_PATTERNS,
+};
+
+const sameGlobs = (value: unknown, globs: readonly string[]): boolean => {
+  const list = asList(value);
+  return (
+    list.length === globs.length && globs.every((glob) => list.includes(glob))
+  );
+};
+
+/** Whether `override` is a generator-written layering block of `layer`'s sources. */
+const isLayerSourceBlock =
+  (layer: string) =>
+  (override: LintOverride): boolean =>
+    sameGlobs(override.files, [`src/lib/${layer}/**/*.ts`]) &&
+    hasActiveRestrictedImports(override);
+
+/**
+ * The layering patterns of `rule` replaced by the current ones of `layer`:
+ * every object pattern whose message starts with "Clean Architecture
+ * violation:" — the relative `../<layer>` forms and the absolute-path forms
+ * older versions wrote — gives way to the current set, placed first; every
+ * other pattern (`node:*`, the workspace's own) is kept after it.
+ */
+function withCurrentLayerPatterns(rule: unknown, layer: string): unknown {
+  if (!Array.isArray(rule) || !isRecord(rule[1])) {
+    return rule;
+  }
+  const options = rule[1];
+  const patterns: unknown[] = Array.isArray(options.patterns)
+    ? options.patterns
+    : [];
+  const kept = patterns.filter(
+    (pattern) =>
+      !(
+        isRecord(pattern) &&
+        typeof pattern.message === 'string' &&
+        pattern.message.startsWith(LAYER_MESSAGE_PREFIX)
+      ),
+  );
+  return [
+    rule[0],
+    { ...options, patterns: [...LAYER_PATTERNS[layer], ...kept] },
+    ...rule.slice(2),
+  ];
+}
+
+/**
+ * Brings the TD-0004 layering blocks of an existing `core` library to the
+ * shape {@link applyCleanArchitectureBoundaries} writes today, through the
+ * `@nx/eslint` AST helpers — for the 0.6.0 migration:
+ *
+ * - the source block of `src/lib/domain/**` and `src/lib/application/**`
+ *   gets the current patterns (the `../**\/<layer>` forms, no absolute-path
+ *   forms), keeping every other pattern of its rule, and leaves specs and
+ *   tests out (`ignores` in a flat config, `excludedFiles` in a legacy one);
+ * - the specs-only block of each layer is added when missing.
+ *
+ * Only blocks whose `files` are exactly the generated glob are touched, so a
+ * hand-written block is left alone. Idempotent: a library already in shape is
+ * not rewritten. Returns `false` when the library has no supported ESLint
+ * config or no generated layering block — nothing to bring up to date.
+ */
+export function upgradeCoreLayerBlocks(
+  tree: Tree,
+  libraryRoot: string,
+): boolean {
+  if (!isEslintConfigSupported(tree, libraryRoot)) {
+    return false;
+  }
+  const flat = tree
+    .children(libraryRoot)
+    .some((file) => file.startsWith('eslint.config.'));
+  const ignoresKey = flat ? 'ignores' : 'excludedFiles';
+  let found = false;
+
+  for (const [index, layer] of ['domain', 'application'].entries()) {
+    const isSource = isLayerSourceBlock(layer);
+    if (!lintConfigHasOverride(tree, libraryRoot, isSource)) {
+      continue;
+    }
+    found = true;
+
+    const needsUpgrade = (override: LintOverride): boolean => {
+      if (!isSource(override)) {
+        return false;
+      }
+      const rule = override.rules?.[RESTRICTED_IMPORTS_RULE];
+      const ignores = (override as unknown as Record<string, unknown>)[
+        ignoresKey
+      ];
+      return (
+        !sameGlobs(ignores, layerSpecs(layer)) ||
+        JSON.stringify(withCurrentLayerPatterns(rule, layer)) !==
+          JSON.stringify(rule)
+      );
+    };
+    if (lintConfigHasOverride(tree, libraryRoot, needsUpgrade)) {
+      updateOverrideInLintConfig(
+        tree,
+        libraryRoot,
+        needsUpgrade,
+        (override) => ({
+          ...override,
+          [ignoresKey]: layerSpecs(layer),
+          rules: {
+            ...override.rules,
+            [RESTRICTED_IMPORTS_RULE]: withCurrentLayerPatterns(
+              override.rules?.[RESTRICTED_IMPORTS_RULE],
+              layer,
+            ) as Linter.RuleEntry,
+          },
+        }),
+      );
+    }
+
+    const specBlock = coreLayerBlocks()[index * 2 + 1];
+    if (
+      !lintConfigHasOverride(tree, libraryRoot, (override) =>
+        sameGlobs(override.files, layerSpecs(layer)),
+      )
+    ) {
+      addOverrideToLintConfig(tree, libraryRoot, specBlock);
+    }
+  }
+
+  return found;
 }
 
 /** The ESLint core rule that carries the TD-0021 Node built-ins block. */

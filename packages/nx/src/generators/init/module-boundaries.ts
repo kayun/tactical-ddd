@@ -12,17 +12,19 @@
  *   3. The absence of circular dependencies between projects — this is built
  *      into `@nx/enforce-module-boundaries` and needs no extra option.
  *
- * The platform entries live in {@link PLATFORM_DEP_CONSTRAINTS}, kept out of
- * {@link DEP_CONSTRAINTS} on purpose: `DEP_CONSTRAINTS` is merged by replacing
- * the entry with the same source tag, while a platform entry is added only
- * when its source tag is missing, so a workspace's own extension of it (e.g.
- * `bannedExternalImports`) survives every later run (TD-0021).
+ * The platform entries live in {@link PLATFORM_DEP_CONSTRAINTS}: a `domain` or
+ * `shared-kernel` run writes them only when it wrote a platform project.
+ *
+ * Every generator writes its entries through {@link extendBoundaryRule}, which
+ * only adds: a workspace's own tags and keys on an entry (e.g.
+ * `bannedExternalImports`) survive every later run (ADR-0012).
  */
 
 import type { Tree } from '@nx/devkit';
 
 import { LibraryPlatform, LibraryScope, LibraryType } from '../../types';
 import {
+  extendDepConstraints,
   updateDepConstraints,
   type DepConstraint,
 } from '../../utils/eslint-module-boundaries';
@@ -209,6 +211,33 @@ export const PLATFORM_DEP_CONSTRAINTS: DepConstraint[] = [
     notDependOnLibsWithTags: [LibraryPlatform.Web, LibraryPlatform.Native],
   },
 ];
+
+/**
+ * The whole table `init` writes: a boundary rule a generator creates starts
+ * from it, never from the generator's own entries alone (ADR-0012).
+ */
+export const BASELINE_DEP_CONSTRAINTS: readonly DepConstraint[] = [
+  ...DEP_CONSTRAINTS,
+  ...PLATFORM_DEP_CONSTRAINTS,
+];
+
+/**
+ * Extends the root boundary rule with `constraints` — adding missing entries
+ * and missing tags, never removing or replacing anything — and creates the
+ * rule from {@link BASELINE_DEP_CONSTRAINTS} plus `constraints` when the root
+ * config has none (ADR-0012). Returns `false` (with a warning) when the
+ * workspace has no supported root ESLint config.
+ */
+export function extendBoundaryRule(
+  tree: Tree,
+  constraints: readonly DepConstraint[],
+): boolean {
+  return extendDepConstraints(
+    tree,
+    [...constraints],
+    structuredClone([...BASELINE_DEP_CONSTRAINTS]),
+  );
+}
 
 /**
  * The source tags whose list names `type:ports` (TD-0024): the two sides of a

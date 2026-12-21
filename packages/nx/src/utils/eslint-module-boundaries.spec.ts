@@ -4,13 +4,13 @@ import { lintConfigHasOverride } from '@nx/eslint/internal';
 import { Linter } from 'eslint';
 
 import {
-  addMissingDepConstraints,
   applyCleanArchitectureBoundaries,
-  applyDepConstraints,
   applyNodeBuiltinsBlock,
   applyNodeBuiltinsBlockOrWarn,
+  extendDepConstraints,
   MODULE_BOUNDARIES_RULE,
   updateDepConstraints,
+  upgradeCoreLayerBlocks,
   type DepConstraint,
 } from './eslint-module-boundaries';
 
@@ -128,7 +128,7 @@ const compact = (text: string): string => text.replace(/\s/g, '');
 const spyOnWarn = () =>
   jest.spyOn(console, 'warn').mockImplementation(() => undefined);
 
-describe('applyDepConstraints', () => {
+describe('extendDepConstraints', () => {
   let tree: Tree;
   const originalFlatConfig = process.env.ESLINT_USE_FLAT_CONFIG;
 
@@ -136,15 +136,9 @@ describe('applyDepConstraints', () => {
     tree = createTreeWithEmptyWorkspace();
   });
 
-  afterEach(() => {
-    // `@nx/eslint`'s utils pick the flat vs legacy code path from this env var;
-    // each suite pins it, so restore it between tests.
-    if (originalFlatConfig === undefined) {
-      delete process.env.ESLINT_USE_FLAT_CONFIG;
-    } else {
-      process.env.ESLINT_USE_FLAT_CONFIG = originalFlatConfig;
-    }
-  });
+  // `@nx/eslint`'s utils pick the flat vs legacy code path from this env var;
+  // each suite pins it, so restore it between tests.
+  afterEach(() => restoreFlatConfigEnv(originalFlatConfig));
 
   // Reads the boundary rule's options object from a legacy `.eslintrc.json`.
   const readRuleOptions = (): Record<string, unknown> => {
@@ -156,8 +150,6 @@ describe('applyDepConstraints', () => {
       override?.rules?.[MODULE_BOUNDARIES_RULE] as [string, object]
     )[1] as Record<string, unknown>;
   };
-  const readConstraints = (): DepConstraint[] =>
-    readRuleOptions().depConstraints as DepConstraint[];
 
   const seedLegacyConfig = (rule: unknown) =>
     writeJson(tree, '.eslintrc.json', {
@@ -167,130 +159,10 @@ describe('applyDepConstraints', () => {
       ],
     });
 
-  describe('when no ESLint config is present', () => {
-    it('returns false and warns rather than throwing', () => {
-      const warn = jest
-        .spyOn(console, 'warn')
-        .mockImplementation(() => undefined);
-
-      expect(applyDepConstraints(tree, [SHARED])).toBe(false);
-      expect(warn).toHaveBeenCalledWith(
-        expect.stringContaining('No supported ESLint config'),
-      );
-
-      warn.mockRestore();
-    });
-  });
-
-  // Pin the legacy (`.eslintrc.json`) code path so the rule can be read back as
-  // JSON and asserted on exactly, independent of the host ESLint version.
-  describe('legacy .eslintrc.json — existing empty rule', () => {
-    beforeEach(() => {
-      process.env.ESLINT_USE_FLAT_CONFIG = 'false';
-      seedLegacyConfig([
-        'error',
-        { enforceBuildableLibDependency: true, depConstraints: [] },
-      ]);
-    });
-
-    it('returns true and populates the empty depConstraints', () => {
-      expect(applyDepConstraints(tree, [SHARED, DOMAIN])).toBe(true);
-      expect(readConstraints()).toEqual([SHARED, DOMAIN]);
-    });
-
-    it('preserves the existing rule options', () => {
-      applyDepConstraints(tree, [SHARED]);
-
-      expect(readRuleOptions().enforceBuildableLibDependency).toBe(true);
-    });
-
-    it('merges by sourceTag — replacing a same-tag constraint, appending new ones', () => {
-      applyDepConstraints(tree, [SHARED]);
-
-      const sharedUpdated: DepConstraint = {
-        sourceTag: 'scope:shared',
-        onlyDependOnLibsWithTags: ['scope:shared', 'type:contracts'],
-      };
-      applyDepConstraints(tree, [sharedUpdated, DOMAIN]);
-
-      const constraints = readConstraints();
-      expect(constraints).toContainEqual(sharedUpdated);
-      expect(constraints).toContainEqual(DOMAIN);
-      // The same sourceTag is replaced in place, never duplicated.
-      expect(
-        constraints.filter((c) => c.sourceTag === 'scope:shared'),
-      ).toHaveLength(1);
-    });
-
-    it('is idempotent — re-applying the same constraints does not duplicate', () => {
-      applyDepConstraints(tree, [SHARED, DOMAIN]);
-      applyDepConstraints(tree, [SHARED, DOMAIN]);
-
-      expect(readConstraints()).toEqual([SHARED, DOMAIN]);
-    });
-  });
-
-  describe('legacy .eslintrc.json — rule stored as a bare severity string', () => {
-    beforeEach(() => {
-      process.env.ESLINT_USE_FLAT_CONFIG = 'false';
-      seedLegacyConfig('error');
-    });
-
-    it('rebuilds the rule with baseline options instead of dropping them', () => {
-      applyDepConstraints(tree, [SHARED]);
-
-      const options = readRuleOptions();
-      expect(options.enforceBuildableLibDependency).toBe(true);
-      expect(options.allow).toBeDefined();
-      expect(options.depConstraints).toEqual([SHARED]);
-    });
-  });
-
-  describe('flat config without a boundary rule yet', () => {
-    beforeEach(() => {
-      process.env.ESLINT_USE_FLAT_CONFIG = 'true';
-    });
-
-    it('appends an override carrying the rule, baseline options and constraints', () => {
-      tree.write('eslint.config.mjs', 'export default [];\n');
-
-      expect(applyDepConstraints(tree, [SHARED])).toBe(true);
-
-      const config = tree.read('eslint.config.mjs', 'utf-8') ?? '';
-      expect(config).toContain(MODULE_BOUNDARIES_RULE);
-      expect(config).toContain('onlyDependOnLibsWithTags');
-      expect(config).toContain('enforceBuildableLibDependency');
-      expect(config).toContain('scope:shared');
-    });
-
-    it('writes a notDependOnLibsWithTags constraint into the config AST', () => {
-      tree.write('eslint.config.mjs', 'export default [];\n');
-
-      expect(applyDepConstraints(tree, [PLATFORM_WEB])).toBe(true);
-
-      const config = tree.read('eslint.config.mjs', 'utf-8') ?? '';
-      expect(config).toContain('notDependOnLibsWithTags');
-      expect(config).toContain('platform:web');
-      expect(config).toContain('platform:node');
-      expect(config).toContain('platform:native');
-    });
-  });
-});
-
-describe('addMissingDepConstraints', () => {
-  let tree: Tree;
-  const originalFlatConfig = process.env.ESLINT_USE_FLAT_CONFIG;
-
-  beforeEach(() => {
-    tree = createTreeWithEmptyWorkspace();
-  });
-
-  afterEach(() => restoreFlatConfigEnv(originalFlatConfig));
-
   it('returns false and warns when no ESLint config is present', () => {
     const warn = spyOnWarn();
 
-    expect(addMissingDepConstraints(tree, [PLATFORM_WEB])).toBe(false);
+    expect(extendDepConstraints(tree, [SHARED], [])).toBe(false);
     expect(warn).toHaveBeenCalledWith(
       expect.stringContaining('No supported ESLint config'),
     );
@@ -301,33 +173,110 @@ describe('addMissingDepConstraints', () => {
   describe('legacy .eslintrc.json', () => {
     beforeEach(() => {
       process.env.ESLINT_USE_FLAT_CONFIG = 'false';
+    });
+
+    it('populates an empty depConstraints and keeps the rule options', () => {
+      seedLegacyConstraints(tree, []);
+
+      expect(extendDepConstraints(tree, [SHARED, DOMAIN], [])).toBe(true);
+
+      expect(readLegacyConstraints(tree)).toEqual([SHARED, DOMAIN]);
+      expect(readRuleOptions().enforceBuildableLibDependency).toBe(true);
+    });
+
+    it('appends the missing tags of a same-tag entry after its own, never replacing it', () => {
+      const workspaceShared = {
+        sourceTag: 'scope:shared',
+        onlyDependOnLibsWithTags: ['scope:shared', 'scope:vendor'],
+        bannedExternalImports: ['lodash'],
+      };
+      seedLegacyConstraints(tree, [workspaceShared]);
+
+      extendDepConstraints(
+        tree,
+        [
+          {
+            sourceTag: 'scope:shared',
+            onlyDependOnLibsWithTags: ['scope:shared', 'type:contracts'],
+          },
+        ],
+        [],
+      );
+
+      expect(readLegacyConstraints(tree)).toStrictEqual([
+        {
+          ...workspaceShared,
+          onlyDependOnLibsWithTags: [
+            'scope:shared',
+            'scope:vendor',
+            'type:contracts',
+          ],
+        },
+      ]);
+    });
+
+    it('extends a workspace platform entry with the tags it lacks and keeps its keys', () => {
       seedLegacyConstraints(tree, [SHARED, WORKSPACE_WEB]);
+
+      extendDepConstraints(tree, [PLATFORM_WEB, PLATFORM_NODE], []);
+
+      expect(readLegacyConstraints(tree)).toStrictEqual([
+        SHARED,
+        {
+          ...WORKSPACE_WEB,
+          notDependOnLibsWithTags: ['platform:node', 'platform:native'],
+        },
+        PLATFORM_NODE,
+      ]);
     });
 
-    it('appends a missing source tag and leaves an existing entry as it is', () => {
-      expect(
-        addMissingDepConstraints(tree, [PLATFORM_WEB, PLATFORM_NODE]),
-      ).toBe(true);
+    it('gives no onlyDependOnLibsWithTags list to an entry that has none', () => {
+      const unrestricted = {
+        sourceTag: 'type:core',
+        bannedExternalImports: ['axios'],
+      };
+      seedLegacyConstraints(tree, [unrestricted]);
 
-      const constraints = readLegacyConstraints(tree);
-      expect(constraints).toStrictEqual([SHARED, WORKSPACE_WEB, PLATFORM_NODE]);
+      extendDepConstraints(
+        tree,
+        [{ sourceTag: 'type:core', onlyDependOnLibsWithTags: ['type:core'] }],
+        [],
+      );
+
+      expect(readLegacyConstraints(tree)).toStrictEqual([unrestricted]);
     });
 
-    it('changes nothing on a second call', () => {
-      addMissingDepConstraints(tree, [PLATFORM_WEB, PLATFORM_NODE]);
+    it('adds a notDependOnLibsWithTags list to an entry that has none', () => {
+      seedLegacyConstraints(tree, [
+        { sourceTag: 'platform:web', bannedExternalImports: ['fs-extra'] },
+      ]);
+
+      extendDepConstraints(tree, [PLATFORM_WEB], []);
+
+      expect(readLegacyConstraints(tree)).toStrictEqual([
+        { ...PLATFORM_WEB, bannedExternalImports: ['fs-extra'] },
+      ]);
+    });
+
+    it('leaves the config untouched when nothing is missing, and on a second call', () => {
+      seedLegacyConstraints(tree, [SHARED, WORKSPACE_WEB]);
+      extendDepConstraints(tree, [PLATFORM_WEB, PLATFORM_NODE], []);
       const afterFirst = tree.read('.eslintrc.json', 'utf-8');
 
-      addMissingDepConstraints(tree, [PLATFORM_WEB, PLATFORM_NODE]);
+      extendDepConstraints(tree, [PLATFORM_WEB, PLATFORM_NODE], []);
 
       expect(tree.read('.eslintrc.json', 'utf-8')).toBe(afterFirst);
     });
 
-    it('leaves the config untouched when every source tag is present', () => {
-      const before = tree.read('.eslintrc.json', 'utf-8');
+    it('rebuilds a bare severity with the baseline options', () => {
+      seedLegacyConfig('error');
 
-      expect(addMissingDepConstraints(tree, [PLATFORM_WEB])).toBe(true);
+      extendDepConstraints(tree, [SHARED], []);
 
-      expect(tree.read('.eslintrc.json', 'utf-8')).toBe(before);
+      const options = readRuleOptions();
+      expect(options.enforceBuildableLibDependency).toBe(true);
+      expect(options.allow).toBeDefined();
+      expect(options.depConstraints).toEqual([SHARED]);
     });
   });
 
@@ -336,37 +285,48 @@ describe('addMissingDepConstraints', () => {
       process.env.ESLINT_USE_FLAT_CONFIG = 'true';
     });
 
-    it('creates the rule when the config has none', () => {
+    it('creates the rule from the seed extended by the entries when the config has none', () => {
       tree.write('eslint.config.mjs', 'export default [];\n');
 
-      expect(addMissingDepConstraints(tree, [PLATFORM_WEB])).toBe(true);
+      expect(
+        extendDepConstraints(tree, [PLATFORM_NODE], [SHARED, PLATFORM_WEB]),
+      ).toBe(true);
 
-      const config = tree.read('eslint.config.mjs', 'utf-8') ?? '';
+      // A new block is serialised with bare keys: compare without quotes.
+      const unquoted = (text: string): string =>
+        compact(text).replace(/"/g, '');
+      const config = unquoted(tree.read('eslint.config.mjs', 'utf-8') ?? '');
       expect(config).toContain(MODULE_BOUNDARIES_RULE);
-      expect(config).toContain('notDependOnLibsWithTags');
+      expect(config).toContain('enforceBuildableLibDependency');
+      expect(config).toContain(
+        unquoted(JSON.stringify([SHARED, PLATFORM_WEB, PLATFORM_NODE])),
+      );
     });
 
-    it('appends a missing source tag and keeps the existing entry with its extra keys', () => {
+    it('extends the existing entry in place with its extra keys', () => {
       tree.write('eslint.config.mjs', flatConfigWith([SHARED, WORKSPACE_WEB]));
 
       expect(
-        addMissingDepConstraints(tree, [PLATFORM_WEB, PLATFORM_NODE]),
+        extendDepConstraints(tree, [PLATFORM_WEB, PLATFORM_NODE], []),
       ).toBe(true);
 
       const config = compact(tree.read('eslint.config.mjs', 'utf-8') ?? '');
-      // The seeded entry, extra key included, is still there verbatim…
-      expect(config).toContain(JSON.stringify(WORKSPACE_WEB));
-      // …and is not replaced by, or doubled with, the incoming one.
+      expect(config).toContain(
+        JSON.stringify({
+          ...WORKSPACE_WEB,
+          notDependOnLibsWithTags: ['platform:node', 'platform:native'],
+        }),
+      );
       expect(config.match(/"sourceTag":"platform:web"/g)).toHaveLength(1);
       expect(config).toContain(JSON.stringify(PLATFORM_NODE));
     });
 
     it('changes nothing on a second call', () => {
       tree.write('eslint.config.mjs', flatConfigWith([SHARED, WORKSPACE_WEB]));
-      addMissingDepConstraints(tree, [PLATFORM_WEB, PLATFORM_NODE]);
+      extendDepConstraints(tree, [PLATFORM_WEB, PLATFORM_NODE], []);
       const afterFirst = tree.read('eslint.config.mjs', 'utf-8');
 
-      addMissingDepConstraints(tree, [PLATFORM_WEB, PLATFORM_NODE]);
+      extendDepConstraints(tree, [PLATFORM_WEB, PLATFORM_NODE], []);
 
       expect(tree.read('eslint.config.mjs', 'utf-8')).toBe(afterFirst);
     });
@@ -374,37 +334,20 @@ describe('addMissingDepConstraints', () => {
     it('edits each boundary block from its own list', () => {
       tree.write(
         'eslint.config.mjs',
-        flatConfigWithTwoBlocks([SHARED, WORKSPACE_WEB], [DOMAIN]),
+        flatConfigWithTwoBlocks([SHARED, PLATFORM_WEB], [DOMAIN]),
       );
 
-      expect(addMissingDepConstraints(tree, [PLATFORM_NODE])).toBe(true);
+      expect(extendDepConstraints(tree, [PLATFORM_NODE], [])).toBe(true);
 
       const config = compact(tree.read('eslint.config.mjs', 'utf-8') ?? '');
       const [tsBlock, jsBlock] = config.split(`files:['**/*.js']`);
       expect(tsBlock).toContain(
-        compact(
-          JSON.stringify([SHARED, WORKSPACE_WEB, PLATFORM_NODE], null, 2),
-        ),
+        compact(JSON.stringify([SHARED, PLATFORM_WEB, PLATFORM_NODE], null, 2)),
       );
       expect(jsBlock).toContain(
         compact(JSON.stringify([DOMAIN, PLATFORM_NODE], null, 2)),
       );
       expect(jsBlock).not.toContain('"sourceTag":"scope:shared"');
-    });
-
-    it('updates a later block when only that block is missing the entry', () => {
-      tree.write(
-        'eslint.config.mjs',
-        flatConfigWithTwoBlocks([PLATFORM_NODE], [DOMAIN]),
-      );
-
-      expect(addMissingDepConstraints(tree, [PLATFORM_NODE])).toBe(true);
-
-      const config = compact(tree.read('eslint.config.mjs', 'utf-8') ?? '');
-      const [, jsBlock] = config.split(`files:['**/*.js']`);
-      expect(jsBlock).toContain(
-        compact(JSON.stringify([DOMAIN, PLATFORM_NODE], null, 2)),
-      );
     });
   });
 });
@@ -590,13 +533,13 @@ describe('applyCleanArchitectureBoundaries', () => {
     tree.read(`${LIB}/eslint.config.mjs`, 'utf-8') ?? '';
 
   it('returns false when the library has no ESLint config', () => {
-    expect(
-      applyCleanArchitectureBoundaries(tree, 'libs/other/core', '@my-org'),
-    ).toBe(false);
+    expect(applyCleanArchitectureBoundaries(tree, 'libs/other/core')).toBe(
+      false,
+    );
   });
 
   it('restricts the domain layer from importing application or infrastructure', () => {
-    expect(applyCleanArchitectureBoundaries(tree, LIB, '@my-org')).toBe(true);
+    expect(applyCleanArchitectureBoundaries(tree, LIB)).toBe(true);
 
     const config = readConfig();
     expect(config).toContain('src/lib/domain/**/*.ts');
@@ -607,7 +550,7 @@ describe('applyCleanArchitectureBoundaries', () => {
   });
 
   it('restricts the application layer from importing infrastructure', () => {
-    applyCleanArchitectureBoundaries(tree, LIB, '@my-org');
+    applyCleanArchitectureBoundaries(tree, LIB);
 
     const config = readConfig();
     expect(config).toContain('src/lib/application/**/*.ts');
@@ -616,20 +559,63 @@ describe('applyCleanArchitectureBoundaries', () => {
     );
   });
 
-  it('adds absolute-path guards scoped to the organization prefix', () => {
-    applyCleanArchitectureBoundaries(tree, LIB, '@my-org');
-
-    expect(readConfig()).toContain('@my-org/*/core/infrastructure/*');
-  });
-
-  it('omits the absolute-path guards when no prefix is given', () => {
+  it('writes no absolute-path pattern: an alias never names a layer folder', () => {
     applyCleanArchitectureBoundaries(tree, LIB);
 
     const config = readConfig();
-    // Relative-path rules still apply…
     expect(config).toContain('../**/infrastructure');
-    // …but there is no absolute alias rule to anchor on.
-    expect(config).not.toContain('/core/infrastructure/*');
+    expect(config).not.toContain('/core/infrastructure');
+    expect(config).not.toContain('absolute paths');
+  });
+
+  /** The blocks of the library config, as the AST helpers read them back. */
+  const blocks = (): Array<Record<string, unknown>> => {
+    const found: Array<Record<string, unknown>> = [];
+    lintConfigHasOverride(tree, LIB, (override) => {
+      found.push(override as unknown as Record<string, unknown>);
+      return false;
+    });
+    return found;
+  };
+  const blockWithFiles = (files: string[]) =>
+    blocks().find(
+      (block) => JSON.stringify(block.files) === JSON.stringify(files),
+    );
+
+  it.each(['domain', 'application'])(
+    'keeps the specs of %s/ out of the source block and gives them a layering block of their own',
+    (layer) => {
+      applyCleanArchitectureBoundaries(tree, LIB);
+      const specs = [
+        `src/lib/${layer}/**/*.spec.ts`,
+        `src/lib/${layer}/**/*.test.ts`,
+      ];
+
+      const source = blockWithFiles([`src/lib/${layer}/**/*.ts`]);
+      expect(source?.ignores).toEqual(specs);
+      const specBlock = blockWithFiles(specs);
+      expect(JSON.stringify(specBlock?.rules)).toContain(
+        'Clean Architecture violation',
+      );
+    },
+  );
+
+  it('lets the node:* block join the source blocks only, never a spec block (TD-0021)', () => {
+    applyCleanArchitectureBoundaries(tree, LIB);
+    applyNodeBuiltinsBlock(tree, LIB);
+
+    for (const layer of ['domain', 'application']) {
+      const source = blockWithFiles([`src/lib/${layer}/**/*.ts`]);
+      expect(JSON.stringify(source?.rules)).toContain('node:*');
+      expect(JSON.stringify(source?.rules)).toContain(
+        'Clean Architecture violation',
+      );
+      const specBlock = blockWithFiles([
+        `src/lib/${layer}/**/*.spec.ts`,
+        `src/lib/${layer}/**/*.test.ts`,
+      ]);
+      expect(JSON.stringify(specBlock?.rules)).not.toContain('node:*');
+    }
   });
 
   /**
@@ -669,7 +655,7 @@ describe('applyCleanArchitectureBoundaries', () => {
         .some((message) => message.ruleId === 'no-restricted-imports');
 
     beforeEach(() => {
-      applyCleanArchitectureBoundaries(tree, LIB, '@my-org');
+      applyCleanArchitectureBoundaries(tree, LIB);
     });
 
     describe('in the domain layer', () => {
@@ -682,10 +668,6 @@ describe('applyCleanArchitectureBoundaries', () => {
         ],
         ['../../../infrastructure/repo', 'a layer three levels up'],
         ['../../infrastructure', 'a layer folder itself, from a nested folder'],
-        [
-          '@my-org/auth/core/infrastructure/repo',
-          'the same folder via a workspace alias',
-        ],
       ])('blocks %s (%s)', (specifier) => {
         expect(isBlocked(groupsFor('domain'), specifier)).toBe(true);
       });
@@ -726,6 +708,181 @@ describe('applyCleanArchitectureBoundaries', () => {
       ])('leaves %s alone (%s)', (specifier) => {
         expect(isBlocked(groupsFor('application'), specifier)).toBe(false);
       });
+    });
+  });
+});
+
+describe('upgradeCoreLayerBlocks', () => {
+  let tree: Tree;
+  const originalFlatConfig = process.env.ESLINT_USE_FLAT_CONFIG;
+  const LIB = 'libs/payments/core';
+  const DOMAIN_SPECS = [
+    'src/lib/domain/**/*.spec.ts',
+    'src/lib/domain/**/*.test.ts',
+  ];
+
+  /** The layering blocks a `core` library got before 0.2.0, with a prefix. */
+  const OLD_DOMAIN_RULE = [
+    'error',
+    {
+      patterns: [
+        {
+          group: [
+            '../application/*',
+            '../application',
+            '../infrastructure/*',
+            '../infrastructure',
+          ],
+          message:
+            'Clean Architecture violation: Domain layer must be independent and cannot import from Application or Infrastructure layers.',
+        },
+        {
+          group: [
+            '@my-org/*/core/infrastructure/*',
+            '@my-org/*/core/application/*',
+          ],
+          message:
+            'Clean Architecture violation: Domain layer cannot import upper layers via absolute paths.',
+        },
+        { group: ['lodash'], message: 'A pattern of the workspace.' },
+      ],
+    },
+  ];
+  const OLD_APPLICATION_RULE = [
+    'error',
+    {
+      patterns: [
+        {
+          group: ['../infrastructure/*', '../infrastructure'],
+          message:
+            'Clean Architecture violation: Application layer cannot import from Infrastructure layer.',
+        },
+      ],
+    },
+  ];
+
+  afterEach(() => restoreFlatConfigEnv(originalFlatConfig));
+
+  const blocks = (): Array<Record<string, unknown>> => {
+    const found: Array<Record<string, unknown>> = [];
+    lintConfigHasOverride(tree, LIB, (override) => {
+      found.push(override as unknown as Record<string, unknown>);
+      return false;
+    });
+    return found;
+  };
+  const blockWithFiles = (files: string[]) =>
+    blocks().find(
+      (block) => JSON.stringify(block.files) === JSON.stringify(files),
+    );
+
+  describe('flat config', () => {
+    beforeEach(() => {
+      tree = createTreeWithEmptyWorkspace();
+      process.env.ESLINT_USE_FLAT_CONFIG = 'true';
+      tree.write(
+        `${LIB}/eslint.config.mjs`,
+        `import baseConfig from '../../../eslint.config.mjs';
+
+export default [
+  ...baseConfig,
+  {
+    files: ['src/lib/domain/**/*.ts'],
+    rules: { 'no-restricted-imports': ${JSON.stringify(OLD_DOMAIN_RULE)} },
+  },
+  {
+    files: ['src/lib/application/**/*.ts'],
+    rules: { 'no-restricted-imports': ${JSON.stringify(OLD_APPLICATION_RULE)} },
+  },
+];
+`,
+      );
+    });
+
+    it('brings the source blocks to the current patterns, keeping the workspace pattern', () => {
+      expect(upgradeCoreLayerBlocks(tree, LIB)).toBe(true);
+
+      const rule = JSON.stringify(
+        blockWithFiles(['src/lib/domain/**/*.ts'])?.rules,
+      );
+      expect(rule).toContain('../**/application');
+      expect(rule).not.toContain('"../application"');
+      expect(rule).not.toContain('absolute paths');
+      expect(rule).toContain('lodash');
+      expect(blockWithFiles(['src/lib/domain/**/*.ts'])?.ignores).toEqual(
+        DOMAIN_SPECS,
+      );
+    });
+
+    it('adds the specs-only block of each layer', () => {
+      upgradeCoreLayerBlocks(tree, LIB);
+
+      expect(blockWithFiles(DOMAIN_SPECS)).toBeDefined();
+      expect(
+        blockWithFiles([
+          'src/lib/application/**/*.spec.ts',
+          'src/lib/application/**/*.test.ts',
+        ]),
+      ).toBeDefined();
+    });
+
+    it('changes nothing on a second call, nor on a library the generator wrote today', () => {
+      upgradeCoreLayerBlocks(tree, LIB);
+      const afterFirst = tree.read(`${LIB}/eslint.config.mjs`, 'utf-8');
+
+      upgradeCoreLayerBlocks(tree, LIB);
+      expect(tree.read(`${LIB}/eslint.config.mjs`, 'utf-8')).toBe(afterFirst);
+
+      const fresh = 'libs/orders/core';
+      tree.write(
+        `${fresh}/eslint.config.mjs`,
+        "import baseConfig from '../../../eslint.config.mjs';\n\nexport default [...baseConfig];\n",
+      );
+      applyCleanArchitectureBoundaries(tree, fresh);
+      const written = tree.read(`${fresh}/eslint.config.mjs`, 'utf-8');
+      upgradeCoreLayerBlocks(tree, fresh);
+      expect(tree.read(`${fresh}/eslint.config.mjs`, 'utf-8')).toBe(written);
+    });
+
+    it('returns false for a library without layering blocks', () => {
+      tree.write('libs/orders/core/eslint.config.mjs', 'export default [];\n');
+
+      expect(upgradeCoreLayerBlocks(tree, 'libs/orders/core')).toBe(false);
+      expect(tree.read('libs/orders/core/eslint.config.mjs', 'utf-8')).toBe(
+        'export default [];\n',
+      );
+    });
+  });
+
+  describe('legacy .eslintrc.json', () => {
+    beforeEach(() => {
+      tree = createTreeWithEmptyWorkspace();
+      process.env.ESLINT_USE_FLAT_CONFIG = 'false';
+      writeJson(tree, `${LIB}/.eslintrc.json`, {
+        extends: ['../../../.eslintrc.json'],
+        overrides: [
+          {
+            files: ['src/lib/domain/**/*.ts'],
+            rules: { 'no-restricted-imports': OLD_DOMAIN_RULE },
+          },
+        ],
+      });
+    });
+
+    it('leaves specs out through excludedFiles and adds the spec block', () => {
+      expect(upgradeCoreLayerBlocks(tree, LIB)).toBe(true);
+
+      const { overrides } = readJson(tree, `${LIB}/.eslintrc.json`);
+      const source = overrides.find(
+        (o: { files: string[] }) => o.files[0] === 'src/lib/domain/**/*.ts',
+      );
+      expect(source.excludedFiles).toEqual(DOMAIN_SPECS);
+      expect(
+        overrides.some(
+          (o: { files: string[] }) =>
+            JSON.stringify(o.files) === JSON.stringify(DOMAIN_SPECS),
+        ),
+      ).toBe(true);
     });
   });
 });

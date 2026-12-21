@@ -230,6 +230,23 @@ describe('0-6-0-boundaries-by-tags', () => {
       expect(output).toContain(LINT_HINT);
     });
 
+    it('finds the composition root in the source root the project declares', async () => {
+      addProjectConfiguration(tree, 'api', {
+        root: 'apps/api',
+        sourceRoot: 'apps/api/source',
+        projectType: 'application',
+        tags: [],
+      });
+      tree.write(
+        'apps/api/source/composition-root.ts',
+        'export const container = {};\n',
+      );
+
+      await boundariesByTags(tree);
+
+      expect(tagsOf('apps/api')).toEqual(['type:app']);
+    });
+
     it('does not tag an app without a composition root, nor a library', async () => {
       addApp('web-e2e', false, ['scope:e2e']);
       addProjectConfiguration(tree, 'orders-core', {
@@ -245,7 +262,7 @@ describe('0-6-0-boundaries-by-tags', () => {
       expect(tree.read('apps/web-e2e/project.json', 'utf-8')).toBe(e2eBefore);
       expect(tagsOf('libs/orders/core')).toEqual(['type:core']);
       expect(logs.join('\n')).toMatch(
-        /Not tagged \(no src\/composition-root\.ts\): web-e2e\./,
+        /Not tagged \(no composition-root\.ts in the source root\): web-e2e\./,
       );
     });
 
@@ -258,7 +275,7 @@ describe('0-6-0-boundaries-by-tags', () => {
       const output = logs.join('\n');
       expect(output).toMatch(/Tagged type:app: none\./);
       expect(output).toMatch(
-        /Not tagged \(no src\/composition-root\.ts\): none\./,
+        /Not tagged \(no composition-root\.ts in the source root\): none\./,
       );
     });
 
@@ -1143,6 +1160,67 @@ export default [
         // The TD-0021 block and the layering block both carry node:*.
         expect(text.match(NODE_GROUP)).toHaveLength(2);
         expect(output()).toContain('node:* block added: orders-core.');
+      });
+
+      it('brings an old core layering block to the current shape and keeps node:* off its specs', async () => {
+        addLibWithConfig(
+          'billing-core',
+          'libs/billing/core',
+          `import baseConfig from '../../../eslint.config.mjs';
+
+export default [
+  ...baseConfig,
+  {
+    files: ['src/lib/domain/**/*.ts'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            {
+              group: ['../application/*', '../application', '../infrastructure/*', '../infrastructure'],
+              message: 'Clean Architecture violation: Domain layer must be independent and cannot import from Application or Infrastructure layers.',
+            },
+            {
+              group: ['@acme/*/core/infrastructure/*', '@acme/*/core/application/*'],
+              message: 'Clean Architecture violation: Domain layer cannot import upper layers via absolute paths.',
+            },
+          ],
+        },
+      ],
+    },
+  },
+];
+`,
+          ['scope:domain', 'domain:billing', 'type:core'],
+        );
+
+        await boundariesByTags(tree);
+
+        const text = normaliseEslintConfig(ownConfig('libs/billing/core'));
+        expect(text).toContain('../**/application/*');
+        expect(text).not.toContain('@acme/');
+        expect(text).toContain(
+          '"ignores":["src/lib/domain/**/*.spec.ts","src/lib/domain/**/*.test.ts"]',
+        );
+        // The specs-only block carries the layering and no node:* pattern.
+        const specBlock = text.slice(
+          text.indexOf(
+            '"files":["src/lib/domain/**/*.spec.ts","src/lib/domain/**/*.test.ts"]',
+          ),
+        );
+        // (`normaliseEslintConfig` drops whitespace, messages included.)
+        expect(specBlock).toContain('CleanArchitectureviolation');
+        expect(specBlock.slice(0, specBlock.indexOf('}]}'))).not.toContain(
+          'node:*',
+        );
+        expect(output()).toContain(
+          '[TD-0004] Layering blocks brought up to date: billing-core.',
+        );
+
+        const afterFirst = ownConfig('libs/billing/core');
+        await boundariesByTags(tree);
+        expect(ownConfig('libs/billing/core')).toBe(afterFirst);
       });
 
       it('creates no config for a contracts library without one and lists it', async () => {

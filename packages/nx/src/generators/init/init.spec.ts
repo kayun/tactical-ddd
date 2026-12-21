@@ -492,6 +492,40 @@ describe('init generator', () => {
       expect(config.match(sourceTagPattern('platform:native'))).toHaveLength(1);
     });
 
+    it('extends a type row the workspace edited instead of overwriting it (ADR-0012)', async () => {
+      tree.write(
+        ESLINT_CONFIG,
+        ROOT_ESLINT_WITH_RULE.replace(
+          'depConstraints: [],',
+          `depConstraints: [
+            {
+              sourceTag: 'type:ui',
+              onlyDependOnLibsWithTags: ['type:ui', 'type:design-tokens'],
+              bannedExternalImports: ['lodash'],
+            },
+          ],`,
+        ),
+      );
+
+      await initGenerator(tree, baseOptions);
+      await initGenerator(tree, baseOptions);
+
+      const config = compact(tree.read(ESLINT_CONFIG, 'utf-8') ?? '');
+      expect(config.match(sourceTagPattern('type:ui'))).toHaveLength(1);
+      expect(
+        depConstraintsOf(tree.read(ESLINT_CONFIG, 'utf-8') ?? '', 'type:ui')[0]
+          ?.onlyDependOnLibsWithTags,
+      ).toEqual([
+        'type:ui',
+        'type:design-tokens',
+        'type:contracts',
+        'type:utils',
+      ]);
+      expect(config).toMatch(
+        /["']?bannedExternalImports["']?:\[["']lodash["']\]/,
+      );
+    });
+
     it('produces the same config on a second run', async () => {
       await initGenerator(tree, baseOptions);
       const once = tree.read(ESLINT_CONFIG, 'utf-8');
@@ -990,6 +1024,11 @@ describe('init generator', () => {
         >;
 
         expect(generators['@tactical-ddd/nx']['domain']['preset']).toBe('lit');
+        // The composition root classifies an app by the preset when its
+        // configuration does not (TD-0021); it takes no prefix or tooling.
+        expect(generators['@tactical-ddd/nx']['composition-root']).toEqual({
+          preset: 'lit',
+        });
       });
 
       it('does not pull in Lit without the lit preset', async () => {

@@ -15,10 +15,12 @@ import {
 } from '../../generators/init/module-boundaries';
 import { LibraryPlatform, LibraryScope, LibraryType } from '../../types';
 import { classifyAppPlatform } from '../../utils/classify-app-platform';
+import { compositionRootPath } from '../../utils/composition-root-path';
 import { declaredPackages } from '../../utils/declared-packages';
 import {
   applyNodeBuiltinsBlock,
   updateDepConstraints,
+  upgradeCoreLayerBlocks,
   type DepConstraint,
 } from '../../utils/eslint-module-boundaries';
 import { info, warning } from '../../utils/logger';
@@ -68,7 +70,8 @@ function editTd0018Constraints(current: DepConstraint[]): DepConstraint[] {
 }
 
 /**
- * Tags `type:app` on every application that owns `src/composition-root.ts`
+ * Tags `type:app` on every application that owns a composition root
+ * (`composition-root.ts` in its source root)
  * and on no other project. An application that already carries the tag is in
  * neither returned list.
  */
@@ -83,9 +86,7 @@ function tagCompositionRootApps(tree: Tree): {
     if (project.projectType !== 'application') {
       continue;
     }
-    if (
-      !tree.exists(joinPathFragments(project.root, 'src/composition-root.ts'))
-    ) {
+    if (!tree.exists(compositionRootPath(project))) {
       notTagged.push(name);
       continue;
     }
@@ -140,7 +141,7 @@ function applyCompositionRootBoundaries(tree: Tree): boolean {
     `${TD_0018} Tagged ${LibraryType.App}: ${tagged.length > 0 ? tagged.join(', ') : 'none'}.`,
   );
   info(
-    `${TD_0018} Not tagged (no src/composition-root.ts): ${notTagged.length > 0 ? notTagged.join(', ') : 'none'}.`,
+    `${TD_0018} Not tagged (no composition-root.ts in the source root): ${notTagged.length > 0 ? notTagged.join(', ') : 'none'}.`,
   );
 
   return true;
@@ -180,7 +181,7 @@ const TD_0021 = '[TD-0021]';
 
 /**
  * The library types that carry no platform tag and import no Node built-in
- * (TD-0021, amended): each gets the `node:*` block in its own ESLint config.
+ * (TD-0021): each gets the `node:*` block in its own ESLint config.
  */
 const PLATFORM_FREE_TYPES: readonly string[] = [
   LibraryType.Core,
@@ -309,9 +310,7 @@ function platformOf(
   const tags = project.tags ?? [];
 
   if (project.projectType === 'application') {
-    if (
-      !tree.exists(joinPathFragments(project.root, 'src/composition-root.ts'))
-    ) {
+    if (!tree.exists(compositionRootPath(project))) {
       return undefined;
     }
     const classified = classifyAppPlatform(tree, project, preset);
@@ -504,6 +503,43 @@ function addNodeBuiltinsBlock(
   );
 }
 
+const TD_0004 = '[TD-0004]';
+
+/**
+ * The TD-0004 step: the layering blocks of every `type:core` library's own
+ * ESLint config get the shape the `domain` generator writes today — the
+ * patterns that catch a nested folder (`../**\/<layer>`), no absolute-path
+ * patterns, and specs and tests in a block of their own, so the `node:*`
+ * pattern joined to the source blocks never reaches a spec (TD-0021). Runs
+ * before the `node:*` step. Logs the libraries it changed. Returns whether
+ * any changed.
+ */
+function upgradeCoreLayers(tree: Tree): boolean {
+  const upgraded: string[] = [];
+
+  for (const [name, project] of getProjects(tree)) {
+    if (!(project.tags ?? []).includes(LibraryType.Core)) {
+      continue;
+    }
+    const before = ownEslintConfigs(tree, project.root);
+    upgradeCoreLayerBlocks(tree, project.root);
+    const after = ownEslintConfigs(tree, project.root);
+    if (
+      before.length !== after.length ||
+      before.some((text, index) => text !== after[index])
+    ) {
+      upgraded.push(name);
+    }
+  }
+
+  if (upgraded.length > 0) {
+    info(
+      `${TD_0004} Layering blocks brought up to date: ${upgraded.join(', ')}.`,
+    );
+  }
+  return upgraded.length > 0;
+}
+
 /**
  * Brings the module boundaries of a workspace initialised before 0.6.0 in line
  * with the tag-based records, one step per record:
@@ -515,6 +551,9 @@ function addNodeBuiltinsBlock(
  *   `type:testing` and `type:app` lists (`applyPortsBoundaries`); no list is
  *   replaced, no library is created and no port is moved — the log says where
  *   TD-0024 puts them.
+ * - TD-0004: the layering blocks of every `core` library take the current
+ *   shape (`upgradeCoreLayers`): nested-folder patterns, no absolute-path
+ *   patterns, specs and tests in a block of their own.
  * - TD-0021: platform boundaries are tag rules (`applyPlatformBoundaries`),
  *   and every project in its `nodeBuiltinsProjects` — the web and native
  *   projects and the `type:core`, `type:contracts` and `type:ports` libraries
@@ -525,17 +564,19 @@ function addNodeBuiltinsBlock(
  *
  * Each step decides on skipping by itself. The TD-0024 step runs after the
  * TD-0018 one, so the `type:app` entry that step adds is already there; the
- * TD-0021 step runs after both, so applications already carry `type:app`. The
+ * TD-0004 step runs before the `node:*` block is joined to the layering
+ * blocks; the TD-0021 step runs after the root-rule steps, so applications already carry `type:app`. The
  * lint hint is printed once, and only when a step ran.
  */
 export default async function boundariesByTags(tree: Tree): Promise<void> {
   const compositionRoot = applyCompositionRootBoundaries(tree);
   const ports = applyPortsBoundaries(tree, compositionRoot);
+  const layers = upgradeCoreLayers(tree);
   const platform = applyPlatformBoundaries(tree);
   if (platform !== undefined) {
     addNodeBuiltinsBlock(tree, platform.nodeBuiltinsProjects);
   }
-  const ran = [compositionRoot, ports, platform !== undefined];
+  const ran = [compositionRoot, ports, layers, platform !== undefined];
 
   if (ran.some(Boolean)) {
     info(

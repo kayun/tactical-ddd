@@ -11,11 +11,10 @@ import {
 } from '@nx/devkit';
 
 import type { InitGeneratorSchema } from './schema';
-import { DEP_CONSTRAINTS, PLATFORM_DEP_CONSTRAINTS } from './module-boundaries';
 import {
-  addMissingDepConstraints,
-  applyDepConstraints,
-} from '../../utils/eslint-module-boundaries';
+  BASELINE_DEP_CONSTRAINTS,
+  extendBoundaryRule,
+} from './module-boundaries';
 import {
   reactNativeRuntimeDependencies,
   reactRuntimeDependencies,
@@ -69,7 +68,7 @@ export async function initGenerator(
 
   // Generate the shared kernel first: in a fresh workspace the root ESLint
   // config does not exist until the first library is generated, so this is what
-  // establishes the config that `applyDepConstraints` then tunes.
+  // establishes the config that `extendBoundaryRule` then extends.
   const installKernel = await sharedKernelGenerator(tree, {
     directory: options.sharedDirectory,
     prefix: options.prefix,
@@ -79,15 +78,12 @@ export async function initGenerator(
   });
 
   // Populate the root ESLint config with the Tactical DDD dependency graph so
-  // the architecture is enforced at lint time. Skipped (with a warning) when
-  // the workspace has no ESLint config — e.g. `linter: none`.
-  applyDepConstraints(tree, DEP_CONSTRAINTS);
-
-  // The platform exclusions (TD-0021) are added only when their source tag is
-  // missing: an entry the workspace extended (e.g. with
-  // `bannedExternalImports`) is never replaced. Skipped with the same warning
-  // when there is no ESLint config.
-  addMissingDepConstraints(tree, PLATFORM_DEP_CONSTRAINTS);
+  // the architecture is enforced at lint time, platform exclusions (TD-0021)
+  // included. Only adds: an entry the workspace extended (e.g. with
+  // `bannedExternalImports` or a tag of its own) keeps what it has (ADR-0012).
+  // Skipped (with a warning) when the workspace has no ESLint config — e.g.
+  // `linter: none`.
+  extendBoundaryRule(tree, BASELINE_DEP_CONSTRAINTS);
 
   // The workspace jest preset exists once the first jest library is generated
   // (the shared kernel above); it carries the `transformIgnorePatterns` that
@@ -215,7 +211,8 @@ function ensureGeneratorDependencies(
  *   "generators": {
  *     // 1. Our own collection — inherit the prefix and linting/testing choices.
  *     "@tactical-ddd/nx": {
- *       "shared-kernel": { "prefix": "@my-org", "linter": "eslint", "unitTestRunner": "jest" }
+ *       "shared-kernel": { "prefix": "@my-org", "linter": "eslint", "unitTestRunner": "jest" },
+ *       "composition-root": { "preset": "react" }
  *     },
  *     // 2. The built-in library generators — so hand-rolled libs match conventions.
  *     "@nx/js:library":    { "bundler": "none", "linter": "eslint", "unitTestRunner": "jest" },
@@ -252,6 +249,13 @@ function setGeneratorDefaults(tree: Tree, options: InitGeneratorSchema) {
       preset: options.preset,
     };
   }
+
+  // `composition-root` takes no prefix and no tooling, but its preset decides
+  // the application's platform when its configuration does not (TD-0021).
+  collectionDefaults['composition-root'] = {
+    ...collectionDefaults['composition-root'],
+    preset: options.preset,
+  };
 
   // 2. The built-in library generators get the same workspace-wide build/lint/
   // test defaults, so a plain `nx g @nx/js:library` (or the framework library

@@ -132,14 +132,14 @@ describe('DEP_CONSTRAINTS (TD-0018)', () => {
     ).toEqual([]);
   });
 
-  it('matches the import matrix of the landing page (packages/landing/src/data/layer-rules.json)', () => {
+  it('matches the import matrix of the landing page (apps/landing/src/data/layer-rules.json)', () => {
     // The landing page draws this table; it is read as data so that neither
     // project imports the other's source.
     const rules = JSON.parse(
       readFileSync(
         path.resolve(
           __dirname,
-          '../../../../landing/src/data/layer-rules.json',
+          '../../../../../apps/landing/src/data/layer-rules.json',
         ),
         'utf-8',
       ),
