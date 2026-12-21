@@ -254,7 +254,7 @@ core/src/lib/
   barrel, and is bound by `<name>CoreModule` with
   `bind(HttpInterceptor.$).to(X).inSingletonScope()` — not by `start<Name>`.
   Interceptors run in binding order; that order changes by reordering
-  bindings, never by a priority field (TD-0027). No generator writes one.
+  bindings, never by a priority field (TD-0027).
 - **`Loadable` has one owner.** A value that must stay fresh is owned by a state
   or query port; that port's adapter in `core/src/lib/infrastructure/` creates
   every `Loadable`, in one mapping function, with `loading()`,
@@ -411,7 +411,7 @@ display it? Subscribe to the event.
 | A repository/gateway **port** `core` needs | `<domain>/core` → `src/lib/application/ports/<x>.port.ts` | With its `$` token; the adapter goes to `infrastructure`. |
 | A resolver/repository/adapter using only ports and pure JS | `<domain>/core` → `src/lib/infrastructure/{resolvers,repositories,adapters}/` | `<x>.resolver.ts`, `<x>.repository.ts`, `<x>.adapter.ts`; wired via DI. |
 | A remote call (one endpoint) | `<domain>/core` → `src/lib/infrastructure/resolvers/<x>.resolver.ts` | `extends HttpResolver` from `@tactical-ddd/core`, `@inject(HttpTransport.$)`; its port is `type XPort = Resolver<In, Out>` in `application/ports/<x>.port.ts` (TD-0016). A failure that callers tell apart comes from `failure(error, input)` as a failure the port declares; the use case names no status code (TD-0027). |
-| An HTTP interceptor that needs the domain's state | `<domain>/core` → `src/lib/infrastructure/interceptors/<x>.interceptor.ts` | `@injectable()`, no session state, not exported; bound by `<name>CoreModule` on `HttpInterceptor.$`, not by `start<Name>`. No generator writes one (TD-0027). |
+| An HTTP interceptor that needs the domain's state | `<domain>/core` → `src/lib/infrastructure/interceptors/<x>.interceptor.ts` | `@injectable()`, no session state, not exported; bound by `<name>CoreModule` on `HttpInterceptor.$`, not by `start<Name>` (TD-0027). |
 | A value that must stay fresh (a watch of `Loadable`) | `<domain>/core` → a state or query port in `src/lib/application/ports`, its adapter in `src/lib/infrastructure/` | The adapter creates `Loadable` with `loading()`/`ready()`/`failed()`; the facade returns the watch unchanged (TD-0008). |
 | A **port** a platform adapter implements | `<domain>/ports` → `src/lib/<x>.port.ts` | With its `$` token, types only; `core` injects it. Never a `contracts` interface (TD-0024). |
 | An adapter that needs a platform SDK | `<domain>/infrastructure-<platform>` | Its port is `libs/<context>/ports/src/lib/<x>.port.ts` (TD-0025); bound by `<name><Platform>InfrastructureModule`; imports no `core`. |
@@ -420,7 +420,7 @@ display it? Subscribe to the event.
 | A global DTO / API shape / interface | `shared/contracts` | Reused across domains. |
 | A pure helper (format/parse/transform) | `shared/utils` | Or a domain-local helper inside `core` if domain-specific. |
 | A global HTTP/WS adapter (no platform SDK) | `shared/infrastructure` | Implements a `shared/contracts` interface: the `HttpTransport` adapter (`FetchHttpTransport` when the shared kernel scaffolded it) implements `HttpTransport`; the composition root binds `HttpTransport.$` to it. |
-| A business-agnostic HTTP interceptor | `shared/infrastructure` → `src/lib/<x>.interceptor.ts` | Implements `HttpInterceptor`; bound on `HttpInterceptor.$` by the composition root, before the domain modules load. No generator writes one (TD-0027). |
+| A business-agnostic HTTP interceptor | `shared/infrastructure` → `src/lib/<x>.interceptor.ts` | Implements `HttpInterceptor`; bound on `HttpInterceptor.$` by the composition root, before the domain modules load (TD-0027). |
 | A shared adapter's config **port** | beside the adapter, `<x>-config.port.ts`, exported from that library's `src/index.ts` | `FetchHttpTransportConfigPort` is one, when the shared kernel scaffolded `FetchHttpTransport`; implemented and bound by the application (TD-0025). |
 | A global adapter that needs a platform SDK | `shared/infrastructure-<platform>` | Implements a `shared/contracts` interface; tagged `platform:<p>`. |
 | A presentational component / hook | `<domain>/ui` | No business logic. |
@@ -461,7 +461,7 @@ nx g @tactical-ddd/nx:shared-kernel --platforms=web
 nx g @tactical-ddd/nx:composition-root <app> --preset=react
 ```
 
-Add files *within* the generated layers by hand, following [§7](#7-where-do-i-put-).
+Add files *within* the generated layers by hand or with an element generator, following [§7](#7-where-do-i-put-). A generator adds files and never rewrites one you own.
 
 ---
 

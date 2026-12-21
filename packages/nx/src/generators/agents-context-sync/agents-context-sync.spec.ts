@@ -540,6 +540,18 @@ describe('agentsContextSyncGenerator', () => {
       expect(guide).not.toContain('FetchHttpTransportError');
       expect(guide).not.toContain('attaches policies');
       expect(guide).not.toContain('attached by `start<Name>`');
+      expect(guide).not.toContain('No generator writes');
+    });
+
+    it('lets files inside a layer come from an element generator or by hand (TD-0007)', async () => {
+      const guide = await createdGuide();
+
+      expect(guide.replace(/\s+/g, ' ')).toContain(
+        'by hand or with an element generator',
+      );
+      expect(guide.replace(/\s+/g, ' ')).toContain(
+        'never rewrites one you own',
+      );
     });
 
     it('says where Loadable is created', async () => {

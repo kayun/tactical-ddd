@@ -201,8 +201,10 @@ interceptor that must be outermost among them (one that refreshes a session
 and retries) says so in a comment on its class, and the root loads its
 domain's module first.
 
-**No generator writes an interceptor file.** A template could implement no
-real policy.
+**An interceptor file comes from an element generator or is written by hand;
+either way it is bound on `HttpInterceptor.$` by its module**:
+`<name>CoreModule` for a domain's, the composition root for a shared one. A
+generated interceptor holds no policy until the team writes it.
 
 ## Rejected alternatives
 
@@ -223,9 +225,9 @@ real policy.
   builds.
 - **A priority field on interceptors.** A second ordering beside the one the
   composition root already writes down.
-- **A template interceptor written by a generator.** No template could
-  implement a real policy; it would be an empty class every workspace deletes
-  or ships.
+- **A template interceptor that carries a policy.** No template could
+  implement a real policy. A generated interceptor is a skeleton whose
+  `intercept` the team writes, bound like any other.
 
 ## Consequences for code
 
@@ -255,7 +257,9 @@ real policy.
   application's composition root before the domain modules are loaded.
 - The order of interceptors is changed by changing the order of bindings and
   module loads in the composition root.
-- No generator writes a `*.interceptor.ts`.
+- A `*.interceptor.ts` comes from an element generator or is written by hand.
+  Either way it is bound on `HttpInterceptor.$` in `<name>-core.module.ts` or
+  in the composition root.
 
 ## Signals you are violating it
 
