@@ -47,12 +47,18 @@ whether the rule can decide from the file it is linting — its AST and its path
 Lint never needs type information or the project graph; a fact that does is
 the check's.
 
-**A rule is named after what it enforces and cites exactly one record.** Its
-id is `@tactical-ddd/<what-it-enforces>`, in kebab-case: for example
-`@tactical-ddd/contracts-types-only`, which cites
-[TD-0001](./TD-0001-contracts-contain-types-only.md). The Signals bullet of
-the cited record is the rule's specification; a rule that reports more than
-its record states is a change to the record first. The appendix lists every
+**A rule is named after what it enforces and cites Signals bullets, not
+whole records.** Its id is `@tactical-ddd/<what-it-enforces>`, in kebab-case:
+for example `@tactical-ddd/contracts-types-only`, which cites bullets 1–4 of
+[TD-0001](./TD-0001-contracts-contain-types-only.md). Several rules may cite
+the same record, each through different bullets of it; one rule may cite
+bullets of more than one record when they guard the same thing. Each cited
+bullet is a message of its own, so a report is never ambiguous: it names the
+one record that is violated and states why, in that record's terms — which
+construct, in which layer, breaks which rule. A message that names two
+records, or a record without the reason, is a defect of the rule. The cited
+bullets are the rule's specification; a rule that reports more than its
+bullets state is a change to the record first. The appendix lists every
 signal of TD-0001 … TD-0028 with the column it falls in, and is the
 authoritative list of rules.
 

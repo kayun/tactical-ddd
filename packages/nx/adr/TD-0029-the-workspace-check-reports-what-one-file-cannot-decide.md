@@ -62,7 +62,9 @@ type Finding = {
 };
 ```
 
-**A finding is named after what it enforces and cites exactly one record.**
+**A finding is named after what it enforces and cites Signals bullets, as a
+lint rule does (TD-0028): several findings may cite different bullets of one
+record, and each report names the record of the bullet it reports.**
 Its message has the shape TD-0028 gives a lint message — `<record id>: <what is
 wrong> — <where the code goes instead, or which generator writes it>` — for
 example `TD-0007: libs/orders/core has a facade implementation but
