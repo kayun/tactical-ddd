@@ -1,5 +1,7 @@
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import { readNxJson, updateNxJson, type Tree } from '@nx/devkit';
+import { readFileSync } from 'fs';
+import { resolve } from 'path';
 
 import syncAgentsContext from './sync-agents-context';
 import agentsContextSyncGenerator from '../../generators/agents-context-sync/agents-context-sync';
@@ -31,6 +33,34 @@ describe('0-2-0-sync-agents-context', () => {
       expect(tree.read(`${TARGET}/${first}`, 'utf-8')).not.toContain(
         'sha256:000000000000',
       );
+    });
+
+    it('re-renders the generated section of the guide and keeps the team text', async () => {
+      const guide = (tree.read('AGENTS.md', 'utf-8') ?? '')
+        .replace(
+          / v[\d.]+(-\w+)? sha256:[0-9a-f]+ /,
+          ' v0.0.1 sha256:000000000000 ',
+        )
+        .replace('# Architecture Guide for AI Agents', '# Stale guide');
+      tree.write('AGENTS.md', `${guide}\n## Team rules\n`);
+
+      await syncAgentsContext(tree);
+
+      const refreshed = tree.read('AGENTS.md', 'utf-8') ?? '';
+      expect(refreshed).toContain('# Architecture Guide for AI Agents');
+      expect(refreshed).not.toContain('sha256:000000000000');
+      expect(refreshed).toContain('## Team rules');
+    });
+
+    it('runs again for 0.6.0, from the same factory', () => {
+      const { generators } = JSON.parse(
+        readFileSync(resolve(__dirname, '../../../migrations.json'), 'utf-8'),
+      );
+
+      expect(generators['0-6-0-sync-agents-context']).toMatchObject({
+        version: '0.6.0',
+        factory: generators['0-2-0-sync-agents-context'].factory,
+      });
     });
 
     it('restores a pointer someone removed from the guide', async () => {

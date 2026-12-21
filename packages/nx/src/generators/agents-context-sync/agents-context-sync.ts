@@ -1,15 +1,15 @@
 import {
+  formatFiles,
   generateFiles,
   logger,
-  OverwriteStrategy,
+  readJsonFile,
   readNxJson,
   updateNxJson,
   type NxJsonConfiguration,
   type Tree,
 } from '@nx/devkit';
 import { createHash } from 'crypto';
-import { existsSync, readFileSync, readdirSync } from 'fs';
-import { join, resolve } from 'path';
+import { join, normalize, resolve } from 'path';
 
 import { CONTEXT_MAP_PATH, ensureContextMap } from '../../utils/context-map';
 import type { AgentsContextSyncGeneratorSchema } from './schema';
@@ -34,6 +34,20 @@ const POINTER_START = '<!-- tactical-ddd:adr-index:start -->';
 const POINTER_END = '<!-- tactical-ddd:adr-index:end -->';
 
 /**
+ * The guide's generated part sits between these markers. The start marker is a
+ * whole line that carries the plugin version, a digest of the rendered body and
+ * the prefix it was rendered with, so a re-run (or the migration, which has no
+ * `--prefix`) renders the same examples again.
+ */
+const GUIDE_START = '<!-- tactical-ddd:guide:start';
+const GUIDE_END = '<!-- tactical-ddd:guide:end -->';
+
+/** The heading every guide this plugin has ever generated starts with. */
+const GUIDE_HEADING = '# Architecture Guide for AI Agents';
+
+const PACKAGE_NAME = '@tactical-ddd/nx';
+
+/**
  * Candidate locations of the ADR sources shipped with this package, relative to
  * the compiled/source location of this generator:
  *
@@ -56,12 +70,14 @@ const ADR_SOURCE_CANDIDATES = ['../../adr', '../../../adr'] as const;
  * honour `.gitignore`, and `node_modules` is absent from a fresh clone, missing
  * entirely under Yarn PnP, and laid out differently by pnpm.
  *
- * The two artifacts have deliberately different ownership. The **guide** belongs
- * to the workspace — it is written once and never overwritten, because projects
- * extend it with their own rules. The **records** belong to the plugin: each copy
- * carries the plugin version and a digest of its source,
- * `{@link AgentsContextSyncGeneratorSchema.adrDirectory}` is owned wholesale, and
- * `check` mode turns that into a CI guard.
+ * Ownership is split by markers. The **guide** file belongs to the workspace,
+ * which extends it with its own rules; only its generated part, between the
+ * `tactical-ddd:guide` markers, belongs to the plugin and is re-rendered on every
+ * run, stamped like the records. A guide without the markers (one written before
+ * they existed, or one the workspace wrote itself) is never rewritten. The
+ * **records** belong to the plugin: each copy carries the plugin version and a
+ * digest of its source, `{@link AgentsContextSyncGeneratorSchema.adrDirectory}`
+ * is owned wholesale, and `check` mode turns both into a CI guard.
  *
  * The **context map** (`docs/context-map.md`) belongs to the workspace like the
  * guide: when it is missing it is created once with its header (a title, a
@@ -69,23 +85,21 @@ const ADR_SOURCE_CANDIDATES = ['../../adr', '../../../adr'] as const;
  * header), and a map that exists is never rewritten. `check` mode neither
  * creates nor reports it.
  *
- * Note this generator does *not* call `formatFiles`: the record bodies are copied
- * verbatim from the package, and reformatting them here would only add churn to
- * files nobody edits. They are already formatted in the library repository. A
- * newly created context map is written unformatted as well; the callers (`init`
- * and the 0.2.0 migration) run `formatFiles` after this generator.
+ * The package's own files (records, guide template) are read through
+ * `generateFiles` into a scratch tree, never with `fs`. `formatFiles` runs last,
+ * as in every generator: a workspace formatter may reflow a record body, which is
+ * why the stamps carry a digest of the source and `check` compares only them.
  */
 export async function agentsContextSyncGenerator(
   tree: Tree,
   options: AgentsContextSyncGeneratorSchema = {},
 ): Promise<void> {
-  const source = resolveAdrSource();
-  const version = readPluginVersion(source);
+  const { source, version } = resolveAdrSource();
   const directory = options.adrDirectory ?? DEFAULT_ADR_DIRECTORY;
 
-  const records = readdirSync(source)
-    .filter((file) => file.endsWith('.md'))
-    .sort();
+  const records = [...readShippedFiles(source, {})]
+    .filter(([file]) => file.endsWith('.md') && !file.includes('/'))
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
 
   if (records.length === 0) {
     throw new Error(
@@ -94,9 +108,9 @@ export async function agentsContextSyncGenerator(
   }
 
   const expected = new Map(
-    records.map((file) => [
+    records.map(([file, body]) => [
       join(directory, file),
-      stampedRecord(readFileSync(join(source, file), 'utf-8'), file, version),
+      stampedRecord(body, file, version),
     ]),
   );
 
@@ -105,7 +119,7 @@ export async function agentsContextSyncGenerator(
   );
 
   if (options.check) {
-    reportDrift(tree, expected, stale, directory, options);
+    reportDrift(tree, expected, stale, directory, version, options);
     return;
   }
 
@@ -117,7 +131,7 @@ export async function agentsContextSyncGenerator(
     tree.delete(path);
   }
 
-  const guide = ensureGuide(tree, options);
+  const guide = ensureGuide(tree, version, options);
 
   writePointer(tree, guide, directory);
   rememberChoices(tree, directory, guide);
@@ -131,41 +145,86 @@ export async function agentsContextSyncGenerator(
   logger.info(
     `[tactical-ddd] synced ${expected.size} decision record(s) into ${directory} and pointed ${guide} at them (v${version}).`,
   );
+
+  await formatFiles(tree);
 }
 
 /**
- * Returns the guide to point at, creating `AGENTS.md` from the template when the
- * workspace has none.
- *
- * `OverwriteStrategy.KeepExisting` is what makes a re-run safe: a guide the
- * workspace has customized is never replaced, only the pointer block inside it is
- * refreshed.
+ * Returns the guide to point at, creating `AGENTS.md` when the workspace has
+ * none and re-rendering the generated part of one that carries the markers.
+ * Text outside the markers is the workspace's and is kept as it is.
  */
 function ensureGuide(
   tree: Tree,
+  version: string,
   options: AgentsContextSyncGeneratorSchema,
 ): string {
   const existing = resolveGuide(tree, options);
 
-  if (existing) {
-    return existing;
+  if (!existing) {
+    if (options.guide) {
+      throw new Error(
+        `[tactical-ddd] guide '${options.guide}' does not exist. Omit --guide to have AGENTS.md generated, or point it at a file that is already there.`,
+      );
+    }
+
+    tree.write(
+      DEFAULT_GUIDE,
+      `${guideSection(version, options.prefix ?? '')}\n`,
+    );
+    return DEFAULT_GUIDE;
   }
 
-  if (options.guide) {
-    throw new Error(
-      `[tactical-ddd] guide '${options.guide}' does not exist. Omit --guide to have AGENTS.md generated, or point it at a file that is already there.`,
+  const current = tree.read(existing, 'utf-8') ?? '';
+  const section = findGuideSection(current);
+
+  if (section) {
+    const prefix = options.prefix ?? section.prefix;
+    const next = guideSection(version, prefix);
+
+    if (current.slice(section.start, section.end) !== next) {
+      tree.write(
+        existing,
+        current.slice(0, section.start) + next + current.slice(section.end),
+      );
+    }
+  } else if (current.includes(GUIDE_HEADING)) {
+    logger.info(
+      `[tactical-ddd] ${existing} has no generated section (${GUIDE_START} … ${GUIDE_END}), so its guide text is not refreshed. To receive the current guide, move your own rules out of it, delete it and run "nx g @tactical-ddd/nx:agents-context-sync" again (add them back outside the markers), or wrap the generated part in the two markers.`,
     );
   }
 
-  generateFiles(
-    tree,
-    resolve(__dirname, 'files'),
-    '.',
-    { prefix: options.prefix ?? '' },
-    { overwriteStrategy: OverwriteStrategy.KeepExisting },
-  );
+  return existing;
+}
 
-  return DEFAULT_GUIDE;
+/** The guide template rendered for `prefix` and wrapped in stamped markers. */
+function guideSection(version: string, prefix: string): string {
+  const rendered = readShippedFiles(resolve(__dirname, 'files'), { prefix });
+  const body = (rendered.get('AGENTS.md') ?? '').trim();
+
+  return [
+    `${GUIDE_START} v${version} ${digest(body)} prefix=${prefix} — generated by ${PACKAGE_NAME}; edit outside this block, refresh: nx g ${PACKAGE_NAME}:agents-context-sync -->`,
+    body,
+    GUIDE_END,
+  ].join('\n');
+}
+
+/** Where the generated section of a guide starts and ends, with its prefix. */
+function findGuideSection(
+  content: string,
+): { start: number; end: number; header: string; prefix: string } | null {
+  const start = content.indexOf(GUIDE_START);
+  const close = content.indexOf(GUIDE_END, start);
+
+  if (start === -1 || close === -1) {
+    return null;
+  }
+
+  const lineEnd = content.indexOf('\n', start);
+  const header = content.slice(start, lineEnd === -1 ? close : lineEnd);
+  const prefix = /\sprefix=(\S*)/.exec(header)?.[1] ?? '';
+
+  return { start, end: close + GUIDE_END.length, header, prefix };
 }
 
 /**
@@ -294,6 +353,7 @@ function reportDrift(
   expected: Map<string, string>,
   stale: string[],
   directory: string,
+  version: string,
   options: AgentsContextSyncGeneratorSchema,
 ): void {
   const problems: string[] = [];
@@ -303,8 +363,21 @@ function reportDrift(
     problems.push(
       `missing guide: ${options.guide ?? GUIDE_CANDIDATES.join(' or ')}`,
     );
-  } else if (!(tree.read(guide, 'utf-8') ?? '').includes(POINTER_START)) {
-    problems.push(`missing decision pointer: ${guide}`);
+  } else {
+    const content = tree.read(guide, 'utf-8') ?? '';
+    const section = findGuideSection(content);
+
+    if (!content.includes(POINTER_START)) {
+      problems.push(`missing decision pointer: ${guide}`);
+    }
+
+    if (section) {
+      const wanted = guideSection(version, section.prefix).split('\n', 1)[0];
+
+      if (section.header !== wanted) {
+        problems.push(`out of date: generated section of ${guide}`);
+      }
+    }
   }
 
   for (const [path, content] of expected) {
@@ -392,12 +465,18 @@ without the \`TD-\` prefix, and may be revisited without touching the library.
 ${POINTER_END}`;
 }
 
-function resolveAdrSource(): string {
+/**
+ * The records shipped with this plugin and the version of the package that
+ * ships them. A candidate counts when the manifest beside it is this package's,
+ * so a stray `adr` folder elsewhere is never picked up.
+ */
+function resolveAdrSource(): { source: string; version: string } {
   for (const candidate of ADR_SOURCE_CANDIDATES) {
-    const directory = resolve(__dirname, candidate);
+    const source = resolve(__dirname, candidate);
+    const manifest = readManifest(resolve(source, '../package.json'));
 
-    if (existsSync(directory)) {
-      return directory;
+    if (manifest?.name === PACKAGE_NAME && manifest.version) {
+      return { source, version: manifest.version };
     }
   }
 
@@ -406,11 +485,106 @@ function resolveAdrSource(): string {
   );
 }
 
-/** Read from the manifest next to the records, so both come from one package. */
-function readPluginVersion(source: string): string {
-  const manifest = resolve(source, '../package.json');
+function readManifest(
+  path: string,
+): { name?: string; version?: string } | null {
+  try {
+    return readJsonFile<{ name?: string; version?: string }>(path);
+  } catch {
+    return null;
+  }
+}
 
-  return JSON.parse(readFileSync(manifest, 'utf-8')).version as string;
+/**
+ * Reads files shipped with this package through `generateFiles`, which renders
+ * them with `substitutions`, into a scratch tree, and returns them by path
+ * relative to `source`. A shipped file therefore must not contain an EJS tag it
+ * does not mean; the records contain none, and the spec renders every one of
+ * them.
+ */
+function readShippedFiles(
+  source: string,
+  substitutions: Record<string, unknown>,
+): Map<string, string> {
+  const scratch = new ScratchTree();
+
+  generateFiles(scratch, source, '.', substitutions);
+
+  return scratch.files;
+}
+
+/**
+ * The smallest `Tree` `generateFiles` can write into: an empty, in-memory
+ * folder. It never touches the workspace or the disk.
+ */
+class ScratchTree implements Tree {
+  readonly root = '/';
+  readonly files = new Map<string, string>();
+
+  read(filePath: string): Buffer | null;
+  read(filePath: string, encoding: BufferEncoding): string | null;
+  read(filePath: string, encoding?: BufferEncoding): Buffer | string | null {
+    const content = this.files.get(this.key(filePath));
+
+    if (content === undefined) {
+      return null;
+    }
+
+    return encoding ? content : Buffer.from(content);
+  }
+
+  write(filePath: string, content: Buffer | string): void {
+    this.files.set(this.key(filePath), content.toString());
+  }
+
+  exists(filePath: string): boolean {
+    return this.files.has(this.key(filePath));
+  }
+
+  delete(filePath: string): void {
+    this.files.delete(this.key(filePath));
+  }
+
+  rename(from: string, to: string): void {
+    const content = this.files.get(this.key(from));
+
+    if (content !== undefined) {
+      this.files.delete(this.key(from));
+      this.files.set(this.key(to), content);
+    }
+  }
+
+  isFile(filePath: string): boolean {
+    return this.exists(filePath);
+  }
+
+  children(dirPath: string): string[] {
+    const prefix = this.key(dirPath) === '' ? '' : `${this.key(dirPath)}/`;
+    const names = new Set<string>();
+
+    for (const path of this.files.keys()) {
+      if (path.startsWith(prefix)) {
+        names.add(path.slice(prefix.length).split('/')[0]);
+      }
+    }
+
+    return [...names];
+  }
+
+  listChanges(): [] {
+    return [];
+  }
+
+  changePermissions(): void {
+    // Permissions mean nothing in a scratch tree.
+  }
+
+  private key(filePath: string): string {
+    return normalize(filePath)
+      .replace(/\\/g, '/')
+      .replace(/^(\.\/|\/)+/, '')
+      .replace(/^\.$/, '');
+  }
 }
 
 export default agentsContextSyncGenerator;

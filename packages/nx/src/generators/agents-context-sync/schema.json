@@ -17,7 +17,7 @@
     },
     "prefix": {
       "type": "string",
-      "description": "Organization prefix used in the generated guide's package-name examples, e.g. '@my-org'. Only applies when the guide is created; an existing one is never rewritten.",
+      "description": "Organization prefix used in the package-name examples of the guide's generated section, e.g. '@my-org'. When omitted, the prefix recorded in an existing section is reused; text outside the section is never rewritten.",
       "x-prompt": "Which organization prefix should the guide's examples use (e.g. @my-org)?"
     },
     "check": {

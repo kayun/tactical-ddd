@@ -1,10 +1,20 @@
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
+import * as devkit from '@nx/devkit';
 import { logger, type Tree } from '@nx/devkit';
 import { readFileSync, readdirSync } from 'fs';
 import { resolve } from 'path';
 
 import { CONTEXT_MAP_PATH } from '../../utils/context-map';
 import { agentsContextSyncGenerator } from './agents-context-sync';
+
+jest.mock('@nx/devkit', () => ({
+  ...jest.requireActual('@nx/devkit'),
+  formatFiles: jest.fn(async () => undefined),
+}));
+
+const formatFiles = devkit.formatFiles as jest.MockedFunction<
+  typeof devkit.formatFiles
+>;
 
 const ADR_SOURCE = resolve(__dirname, '../../../adr');
 const TARGET = 'docs/adr/td';
@@ -61,13 +71,43 @@ describe('agentsContextSyncGenerator', () => {
     expect(header).toContain('do not edit');
   });
 
-  it('keeps the record body byte-identical to the package source', async () => {
+  it('keeps every record body byte-identical to the package source', async () => {
     await agentsContextSyncGenerator(tree);
 
-    const [first] = shippedRecords();
-    const body = readFileSync(resolve(ADR_SOURCE, first), 'utf-8');
+    const changed = shippedRecords().filter(
+      (file) =>
+        !(tree.read(`${TARGET}/${file}`, 'utf-8') ?? '').includes(
+          readFileSync(resolve(ADR_SOURCE, file), 'utf-8'),
+        ),
+    );
 
-    expect(tree.read(`${TARGET}/${first}`, 'utf-8')).toContain(body);
+    expect(changed).toEqual([]);
+  });
+
+  it('reads the shipped files without the fs module (TD-0007)', () => {
+    const generator = readFileSync(
+      resolve(__dirname, 'agents-context-sync.ts'),
+      'utf-8',
+    );
+
+    expect(generator).not.toMatch(/from '(node:)?fs'|require\('(node:)?fs'\)/);
+  });
+
+  it('runs formatFiles as its last step', async () => {
+    const order: string[] = [];
+    const write = tree.write.bind(tree);
+    jest.spyOn(tree, 'write').mockImplementation((path, content) => {
+      order.push(`write ${path}`);
+      write(path, content);
+    });
+    formatFiles.mockImplementationOnce(async () => {
+      order.push('formatFiles');
+    });
+
+    await agentsContextSyncGenerator(tree);
+
+    expect(formatFiles).toHaveBeenCalledWith(tree);
+    expect(order.at(-1)).toBe('formatFiles');
   });
 
   it('honours a custom target directory', async () => {
@@ -110,6 +150,64 @@ describe('agentsContextSyncGenerator', () => {
 
       expect(guide).toContain('auth-core');
       expect(guide).not.toContain('@my-org/');
+    });
+
+    it('wraps its generated part in markers stamped with the version and prefix', async () => {
+      await agentsContextSyncGenerator(tree, { prefix: '@my-org' });
+
+      const guide = tree.read('AGENTS.md', 'utf-8') ?? '';
+      const header = guide.split('\n', 1)[0];
+
+      expect(header).toContain('<!-- tactical-ddd:guide:start');
+      expect(header).toContain(`v${pluginVersion()}`);
+      expect(header).toMatch(/sha256:[0-9a-f]{12}/);
+      expect(header).toContain('prefix=@my-org');
+      expect(guide).toContain('<!-- tactical-ddd:guide:end -->');
+      expect(guide.indexOf('<!-- tactical-ddd:guide:end -->')).toBeLessThan(
+        guide.indexOf('tactical-ddd:adr-index:start'),
+      );
+    });
+
+    it('re-renders a stale generated part and keeps the text around it', async () => {
+      await agentsContextSyncGenerator(tree, { prefix: '@my-org' });
+      const fresh = tree.read('AGENTS.md', 'utf-8') ?? '';
+      const stale = fresh
+        .replace(`v${pluginVersion()}`, 'v0.0.1-ancient')
+        .replace('# Architecture Guide for AI Agents', '# Old guide')
+        .replace(
+          '<!-- tactical-ddd:guide:end -->',
+          '<!-- tactical-ddd:guide:end -->\n\n## Our own rules\n\nKeep me.',
+        );
+      tree.write('AGENTS.md', `Team preface.\n\n${stale}`);
+
+      await agentsContextSyncGenerator(tree);
+
+      const guide = tree.read('AGENTS.md', 'utf-8') ?? '';
+
+      expect(guide).toContain('# Architecture Guide for AI Agents');
+      expect(guide).not.toContain('# Old guide');
+      expect(guide).not.toContain('v0.0.1-ancient');
+      expect(guide).toContain('Team preface.');
+      expect(guide).toContain('## Our own rules\n\nKeep me.');
+      // The migration passes no prefix: the recorded one is reused.
+      expect(guide).toContain('@my-org/auth-core');
+    });
+
+    it('leaves a generated guide without markers alone and says how to refresh it', async () => {
+      const info = jest
+        .spyOn(logger, 'info')
+        .mockImplementation(() => undefined);
+      tree.write('AGENTS.md', '# Architecture Guide for AI Agents\n\nOld.\n');
+
+      await agentsContextSyncGenerator(tree);
+
+      expect(tree.read('AGENTS.md', 'utf-8')).toContain('Old.');
+      expect(
+        info.mock.calls.some(([message]) =>
+          String(message).includes('has no generated section'),
+        ),
+      ).toBe(true);
+      info.mockRestore();
     });
 
     it('is never replaced once the workspace has customized it', async () => {
@@ -419,6 +517,20 @@ describe('agentsContextSyncGenerator', () => {
       await expect(
         agentsContextSyncGenerator(tree, { check: true }),
       ).rejects.toThrow('missing guide');
+    });
+
+    it('fails when the generated part of the guide came from another plugin version', async () => {
+      await agentsContextSyncGenerator(tree);
+      const guide = tree.read('AGENTS.md', 'utf-8') ?? '';
+
+      tree.write(
+        'AGENTS.md',
+        guide.replace(`v${pluginVersion()}`, 'v0.0.1-ancient'),
+      );
+
+      await expect(
+        agentsContextSyncGenerator(tree, { check: true }),
+      ).rejects.toThrow('out of date: generated section of AGENTS.md');
     });
 
     it('fails when someone removed the pointer from the guide', async () => {
