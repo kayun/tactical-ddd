@@ -180,6 +180,13 @@ returns a `Loadable`.
   is fine; it is an adapter between domain and screen, not business logic.
 - Inside a domain, use cases and repository ports return values and throw. They
   do not see `Loadable` at all.
+- A consumer that needs only part of a facade types its dependency with a
+  slice of the facade's spec: `QueriesOf<Spec>` (queries and watches — the
+  read-only side), `WatchesOf<Spec>` or `CommandsOf<Spec>`, all from
+  `@tactical-ddd/core`. The spec is then declared in `contracts` as its own type,
+  `<Name>FacadeSpec`, and the facade is `Facade<<Name>FacadeSpec>`. A slice is a
+  narrower type over the same binding: it is still injected with
+  `<Name>Facade.$`, and no slice has a token of its own.
 
 ## Signals you are violating it
 

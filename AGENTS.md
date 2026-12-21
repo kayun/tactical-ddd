@@ -126,7 +126,7 @@ Every business domain (bounded context, e.g. `auth`, `payments`, `beneficiaries`
 ### 7.3 Enforcement Rules for Generators
 
 1. **Implicit Existence Check**: Before running the `domain` generator, verify if `libs/shared/contracts` exists. If not, log a warning advising the user to run `shared-kernel` first, or orchestrate its creation.
-2. **Bundler Standard**: All generated libraries must use `tsc` (TypeScript Compiler) as the standard bundler with `strict: true` enabled in `tsconfig.json`.
+2. **Bundler Standard**: Every generated library compiles with `strict: true` in `tsconfig.json`. `domain` builds its libraries with `tsc` by default (`--bundler`); `init` and `shared-kernel` default to `bundler: none`, which `init` also writes as the `@nx/js:library` default in `nx.json`.
 3. **No Cross-Domain Imports**: Ensure that `libs/domain-A/*` can NEVER import from `libs/domain-B/*`. Cross-domain communication must happen exclusively via independent entry points, global events, or shared contracts.
 4. **Layout by Context**: Every directory directly under `libs/` is `shared` or a context name, which is the `domain:<name>` tag of every library below it. Library paths have exactly three segments (`libs/<context>/<layer>`, `libs/shared/<layer>`); a platform is a `-<platform>` suffix of the layer, never a folder (TD-0019, TD-0020).
 5. **Context Map**: `docs/context-map.md` is created once by `agents-context-sync`, with its header only, and never rewritten. Its rows — one per context — are kept by the team; no generator run, `domain` included, changes them (TD-0019).

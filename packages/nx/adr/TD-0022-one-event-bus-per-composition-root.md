@@ -231,7 +231,16 @@ subscribers that cannot see each other.
   declares the others. It does not rewrite a root that exists; for one without
   `EventBus.$` its warning names the lines to add by hand.
 - `onError` reports `event.type` and the error, through the application's
-  logger once it has one.
+  logger once it has one. It receives the error of a failed handler while the
+  remaining handlers still run; when `onError` itself throws, the bus rethrows
+  that error in a microtask and keeps delivering, as it does by default without
+  `onError`.
+- The constructor takes `EventBusOptions` from `@tactical-ddd/core`: `onError`
+  and `transport`. Without `transport` the bus runs over
+  `InMemoryEventTransport`; an application that must reach past one JavaScript
+  context passes its own `EventTransport` adapter here, at the one
+  `new DomainEventBus`, and changes nothing else
+  ([TD-0014](./TD-0014-the-bus-carries-facts-only.md)).
 - `new DomainEventBus` appears in a composition root and in specs — and in a
   `type:testing` library, a test-time composition root
   ([TD-0018](./TD-0018-only-the-composition-root-depends-on-core-and-infrastructure.md))
