@@ -74,6 +74,115 @@ export interface HttpTransport {
 }
 
 /**
+ * The one error every `HttpTransport` rejects with when the server answered
+ * and the answer is a failure: a non-2xx status, or a body the adapter could
+ * not read (then `cause` is the parse error). A resolver reads it in
+ * `failure` and turns it into a failure its port declares; nothing above
+ * `infrastructure` names it.
+ *
+ * It carries the status and body of the response and the method and url of
+ * the request, and nothing else of the request: no query and no headers,
+ * because they may carry a token or a personal value that would then reach a
+ * log. An adapter passes the path without its query string; anything from the
+ * first `?` or `#` is cut off here as well, so a query never leaks by mistake.
+ *
+ * A failure of the network itself — what `fetch` throws before any response —
+ * is not an `HttpError`; it passes through as it was thrown.
+ *
+ * The name is set via string rather than `new.target.name`: class names are
+ * minified in production builds.
+ */
+export class HttpError extends Error {
+  readonly status: number;
+  readonly body: unknown;
+  readonly method: HttpMethod;
+  readonly url: string;
+
+  constructor(
+    init: Readonly<{
+      status: number;
+      body: unknown;
+      method: HttpMethod;
+      url: string;
+    }>,
+    options?: Readonly<{ cause?: unknown }>,
+  ) {
+    const url = withoutQuery(init.url);
+
+    super(`${init.method} ${url} answered ${init.status}`);
+    this.name = 'HttpError';
+    // Required if the class is transpiled to ES5: otherwise `instanceof` breaks.
+    Object.setPrototypeOf(this, new.target.prototype);
+
+    this.status = init.status;
+    this.body = init.body;
+    this.method = init.method;
+    this.url = url;
+
+    // Defined the way the `Error` constructor defines it. Its `{ cause }`
+    // argument and the `cause` member are ES2022, which a workspace compiling
+    // against an older `lib` does not have. Not a declared field: with an
+    // ES2022 target a field would be redefined as `undefined` after `super`.
+    const cause = options?.cause;
+    if (cause !== undefined) {
+      Object.defineProperty(this, 'cause', {
+        value: cause,
+        writable: true,
+        configurable: true,
+      });
+    }
+  }
+}
+
+/** The url up to its query string or fragment. */
+const withoutQuery = (url: string): string => {
+  const end = url.search(/[?#]/);
+
+  return end === -1 ? url : url.slice(0, end);
+};
+
+/** The rest of the chain as an interceptor sees it: the next interceptor, or the transport itself. */
+export type HttpNext = <TResponse>(request: HttpRequest) => Promise<TResponse>;
+
+/**
+ * One policy applied to every request a transport sends: a header, a retry,
+ * a session refresh. An interceptor may change the request it passes on (add
+ * a header, read and strip `meta`), call `next` again (retry after a refresh),
+ * or reject with an `HttpError` of its own. It keeps the response type the
+ * resolver asked for.
+ */
+export interface HttpInterceptor {
+  intercept<TResponse>(
+    request: HttpRequest,
+    next: HttpNext,
+  ): Promise<TResponse>;
+}
+
+/**
+ * Runs `transport` behind `interceptors`, composed once. The first interceptor
+ * in the array is the outermost: it sees the request first and the response
+ * last. With no interceptors, `send` calls the inner `send` directly. Every
+ * adapter — over `fetch`, axios or the workspace's own client — calls this
+ * rather than writing its own loop. The array is copied, so changing it later
+ * does not change the chain.
+ */
+export function interceptTransport(
+  transport: HttpTransport,
+  interceptors: readonly HttpInterceptor[],
+): HttpTransport {
+  let chain: HttpNext = <TResponse>(request: HttpRequest) =>
+    transport.send<TResponse>(request);
+
+  for (const interceptor of [...interceptors].reverse()) {
+    const next = chain;
+    chain = <TResponse>(request: HttpRequest) =>
+      interceptor.intercept<TResponse>(request, next);
+  }
+
+  return { send: chain };
+}
+
+/**
  * A resolver over HTTP. A subclass declares the endpoint — its method, its url
  * and, for a write, its body — and how the wire shape becomes the domain
  * shape. Everything else is fixed here, so two resolvers differ only in what
@@ -83,9 +192,12 @@ export interface HttpTransport {
  * right whenever the wire shape is already the domain shape; when it is not,
  * name both and override `map`.
  *
- * Transport failures are not caught. Which of them mean "wrong password" and
- * which mean "try later" is a decision for the use case that called `resolve`,
- * not for the class that knows only the url.
+ * A rejected `send` goes through `failure` before it leaves `resolve`, and
+ * `map` is not called. By default the error passes through unchanged; a
+ * resolver whose callers must tell failures apart overrides `failure` and
+ * turns an `HttpError` — by `status` and `body` — into a failure its port
+ * declares. The use case catches that failure and decides the outcome; it
+ * names no status code.
  */
 export abstract class HttpResolver<
   TInput,
@@ -137,15 +249,32 @@ export abstract class HttpResolver<
     return response as unknown as TOutput;
   }
 
+  /**
+   * What a rejected `send` becomes before `resolve` rethrows it: a failure the
+   * port declares. The error unchanged by default.
+   */
+  protected failure(error: unknown, input: TInput): unknown {
+    void input;
+
+    return error;
+  }
+
   async resolve(input: TInput): Promise<TOutput> {
-    const response = await this.transport.send<TResponse>({
+    const request: HttpRequest = {
       method: this.method,
       url: this.url(input),
       query: this.query(input),
       headers: this.headers(input),
       body: this.body(input),
       meta: this.meta(input),
-    });
+    };
+
+    let response: TResponse;
+    try {
+      response = await this.transport.send<TResponse>(request);
+    } catch (error) {
+      throw this.failure(error, input);
+    }
 
     return this.map(response, input);
   }

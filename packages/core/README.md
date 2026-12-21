@@ -558,6 +558,7 @@ export abstract class HttpResolver<
   protected body(input: TInput): unknown; // nothing, by default
   protected meta(input: TInput): Record<string, unknown> | undefined; // nothing, by default
   protected map(response: TResponse, input: TInput): TOutput; // identity, by default
+  protected failure(error: unknown, input: TInput): unknown; // the error unchanged, by default
   resolve(input: TInput): Promise<TOutput>;
 }
 ```
@@ -597,12 +598,120 @@ export class SignInResolver extends HttpResolver<Credentials, TokenSet> {
 }
 ```
 
+#### Failures and interceptors
+
+Every transport rejects with one error from the kernel, `HttpError`, when the server answered with a failure: a non-2xx status, or a body the adapter could not read (then `cause` is the parse error). It carries the response's `status` and `body` and the request's `method` and `url` — the url without its query string — and nothing else of the request: no query and no headers, because they may carry a token or a personal value that would then reach a log. Anything from the first `?` or `#` of the url is cut off, even if an adapter passes it by mistake. `cause` is set with `Object.defineProperty`, so the class works on an ES2020 target. A failure of the network itself — what `fetch` throws before any response — is not an `HttpError`; it passes through as it was thrown.
+
+```ts
+export class HttpError extends Error {
+  readonly status: number;
+  readonly body: unknown;
+  readonly method: HttpMethod;
+  readonly url: string; // no query string, no fragment
+
+  constructor(
+    init: Readonly<{
+      status: number;
+      body: unknown;
+      method: HttpMethod;
+      url: string;
+    }>,
+    options?: Readonly<{ cause?: unknown }>,
+  );
+}
+```
+
+A policy that applies to every request — a language header, a session token, a retry after a refresh — is an interceptor: one generic method over the rest of the chain. It may change the request it passes on (add a header, read and strip `meta`), call `next` again, or reject with an `HttpError` of its own. It keeps the response type the resolver asked for.
+
+```ts
+export type HttpNext = <TResponse>(request: HttpRequest) => Promise<TResponse>;
+
+export interface HttpInterceptor {
+  intercept<TResponse>(
+    request: HttpRequest,
+    next: HttpNext,
+  ): Promise<TResponse>;
+}
+
+export function interceptTransport(
+  transport: HttpTransport,
+  interceptors: readonly HttpInterceptor[],
+): HttpTransport;
+```
+
+`interceptTransport` composes the chain once and returns an `HttpTransport`. The first interceptor in the array is the outermost: it sees the request first and the response last. With an empty array, `send` calls the inner `send` directly. Every adapter — over `fetch`, axios or the workspace's own client — calls it rather than writing its own loop.
+
+```ts
+// a retry after a refresh: the interceptor, not the resolver, knows about 401
+export class SessionInterceptor implements HttpInterceptor {
+  async intercept<TResponse>(
+    request: HttpRequest,
+    next: HttpNext,
+  ): Promise<TResponse> {
+    if (request.meta?.['skipAuth'] === true) {
+      return next<TResponse>(request);
+    }
+    try {
+      return await next<TResponse>(
+        withToken(request, await this.session.token()),
+      );
+    } catch (error) {
+      if (error instanceof HttpError && error.status === 401) {
+        return next<TResponse>(
+          withToken(request, await this.session.refresh()),
+        );
+      }
+      throw error;
+    }
+  }
+}
+```
+
+The resolver translates; the use case decides. `resolve` awaits `send`, and when it rejects, `resolve` throws what `failure(error, input)` returns — `map` is not called, it stays the success mapping. By default `failure` returns the error unchanged. A resolver whose callers must tell failures apart overrides it and turns an `HttpError`, by `status` and `body`, into a failure its port declares:
+
+```ts
+// application/ports/sign-in.port.ts — the failure is part of the port
+export enum SignInFailure {
+  WrongCredentials = 'wrong-credentials',
+  Unavailable = 'unavailable',
+}
+export class SignInRejected extends Error {
+  constructor(readonly reason: SignInFailure) {
+    super(reason);
+  }
+}
+
+// infrastructure/resolvers/sign-in.resolver.ts — the status codes stay here
+protected override failure(error: unknown): unknown {
+  if (error instanceof HttpError && error.status === 401) {
+    return new SignInRejected(SignInFailure.WrongCredentials);
+  }
+  if (error instanceof HttpError && error.status >= 500) {
+    return new SignInRejected(SignInFailure.Unavailable);
+  }
+  return error;
+}
+
+// application/use-cases/sign-in.use-case.ts — an outcome, no status code, no HttpError
+try {
+  await this.signIn.resolve(credentials);
+  return { status: SignInStatus.SignedIn };
+} catch (error) {
+  if (error instanceof SignInRejected) {
+    return { status: error.reason === SignInFailure.WrongCredentials ? SignInStatus.Rejected : SignInStatus.Unavailable };
+  }
+  throw error;
+}
+```
+
+`HttpError`, interceptors and `failure` are parts of the resolver concept, not new primitives (TD-0011), and the kernel imports no container for them (TD-0027).
+
 Worth knowing:
 
 - **No cache inside.** A resolver returns what the server said, every time. Whether that value is stale, or a refresh is in flight, is the business of the port that _reads_ the result and publishes it as a watch — see [Loadable](#loadable). A resolver that must be cached is wrapped in a decorator with the same `resolve`, so its callers never learn the difference.
 - **Only what is about this endpoint.** Its verb, path, query, body, and the headers only it needs (`Idempotency-Key`, `If-None-Match`). Credentials, retries, a language header apply to every request the same way, so they live in the workspace's one `HttpTransport` adapter in `shared/infrastructure`, and an endpoint never mentions them.
-- **`meta` is for opting out of a policy.** It is not sent; a transport that implements a policy reads it. `{ skipAuth: true }` on a sign-in endpoint tells the session policy to stay out, without the policy knowing which endpoint that is. The generated `FetchHttpTransport` reads no `meta` and has no interceptor API: a workspace that needs a shared policy changes or replaces that class rather than adding a second adapter (TD-0026, proposed), and an interceptor that belongs to one domain is attached by that domain's `start<Name>` (TD-0016).
-- **Failures pass through.** The resolver knows the url; it does not know that a 401 here means "wrong password" and a 401 there means "session expired". The use case that called `resolve` decides, and turns it into an [outcome](#facade).
+- **`meta` is for opting out of a policy.** It is not sent; a transport that implements a policy reads it. `{ skipAuth: true }` on a sign-in endpoint tells the session policy to stay out, without the policy knowing which endpoint that is. Interceptors are bound on `HttpInterceptor.$` — shared ones by the composition root, before the domain modules load, a domain's own by its `<name>CoreModule` — and the generated `FetchHttpTransport` receives every binding and runs them through `interceptTransport`, in binding order; it never sends `meta`. `start<Name>` attaches nothing to the transport (TD-0027).
+- **The resolver translates, the use case decides.** Only the resolver knows that a 401 on this endpoint means "wrong password"; it says so in `failure`, as a failure its port declares. The use case that called `resolve` turns that failure into an [outcome](#facade) and names no status code and no `HttpError` (TD-0016, TD-0027).
 - **`void` in, `void` out are both fine.** `Resolver<void, void>` is a write with nothing to say back; `map` drops whatever the server returned.
 - **A resolver is a gateway, not a repository.** It owns nothing and looks nothing up by identity — see [Repository and KeyValueStore](#repository-and-keyvaluestore).
 
