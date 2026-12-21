@@ -18,8 +18,21 @@ import {
 } from 'fs';
 import { join } from 'path';
 
-/** Port the local verdaccio registry listens on (Nx default). */
-const REGISTRY_PORT = 4873;
+/**
+ * Port the local verdaccio registry listens on: the `port` of the root
+ * `local-registry` target, which `startLocalRegistry` runs (Nx default 4873).
+ * Reading it from the target keeps one source, so a checkout that moves its
+ * registry to another port (e.g. one worktree per Nx major, run in parallel)
+ * neither publishes to nor frees the port of another checkout.
+ */
+const REGISTRY_PORT = readRegistryPort();
+
+function readRegistryPort(): number {
+  const rootPackageJson = JSON.parse(
+    readFileSync(join(process.cwd(), 'package.json'), 'utf-8'),
+  ) as { nx?: { targets?: Record<string, { options?: { port?: number } }> } };
+  return rootPackageJson.nx?.targets?.['local-registry']?.options?.port ?? 4873;
+}
 
 /**
  * Frees the local registry port if an orphaned verdaccio is still holding it.
@@ -127,7 +140,27 @@ function restoreNpmrc(original: string | null): void {
   }
 }
 
+/**
+ * The suite needs npm 11: npm 10 fails `npm install` in the generated
+ * workspaces with "Cannot read properties of null (reading 'edgesOut')", deep
+ * into the run. Fail before building and publishing instead.
+ */
+function assertNpmMajor(min: number): void {
+  const version = execSync('npm --version', {
+    stdio: ['ignore', 'pipe', 'ignore'],
+  })
+    .toString()
+    .trim();
+  if (Number(version.split('.')[0]) < min) {
+    throw new Error(
+      `The e2e suite needs npm >= ${min}; found npm ${version}. Install it (npm install -g npm@${min}) or put an npm ${min} binary first on PATH.`,
+    );
+  }
+}
+
 export default async () => {
+  assertNpmMajor(11);
+
   // Reclaim the port from an orphaned registry (e.g. an IDE-killed run) so we
   // don't hang waiting to bind it.
   freeRegistryPort();
