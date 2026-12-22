@@ -1,0 +1,16 @@
+import { injectable } from 'inversify';
+
+import type { UseCase } from '@tactical-ddd/core';
+
+/**
+ * Bound to itself in the context's core module. Inject ports by token:
+ * `constructor(@inject(SomePort.$) private readonly port: SomePort) {}`.
+ * A use case composes other use cases and ports, never the facade (TD-0002),
+ * and imports nothing from `infrastructure/` (TD-0004).
+ */
+@injectable()
+export class <%= className %>UseCase implements UseCase<[], Promise<void>> {
+  async execute(): Promise<void> {
+    throw new Error('<%= className %>UseCase is not implemented.');
+  }
+}

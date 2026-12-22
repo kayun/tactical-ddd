@@ -1,0 +1,16 @@
+<% if (runnerImport) { -%>
+import { describe, expect, it } from '<%= runnerImport %>';
+
+<% } -%>
+import { <%= className %>UseCase } from './<%= fileName %>.use-case<% if (esm) { %>.js<% } %>';
+
+// Collaborators are plain object literals passed to the constructor (TD-0004).
+describe('<%= className %>UseCase', () => {
+  it('is not implemented yet', async () => {
+    const useCase = new <%= className %>UseCase();
+
+    await expect(useCase.execute()).rejects.toThrow(
+      '<%= className %>UseCase is not implemented.',
+    );
+  });
+});

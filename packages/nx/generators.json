@@ -24,6 +24,21 @@
       "factory": "./src/generators/composition-root/composition-root",
       "schema": "./src/generators/composition-root/schema.json",
       "description": "Write an application's composition root: initAppContainer() creates the one inversify Container, loads every domain's core and features modules, calls the start hooks and returns { container, dispose }"
+    },
+    "use-case": {
+      "factory": "./src/generators/use-case/use-case",
+      "schema": "./src/generators/use-case/schema.json",
+      "description": "Add a use case to a context's core: writes application/use-cases/<name>.use-case.ts (an @injectable() UseCase) and its spec, and binds it to itself in <name>CoreModule. Never overwrites a file; the use case is not exported from the barrel"
+    },
+    "port": {
+      "factory": "./src/generators/port/port",
+      "schema": "./src/generators/port/schema.json",
+      "description": "Add a port to a context: core/src/lib/application/ports/<name>.port.ts (placement core), or ports/src/lib/<name>.port.ts / <name>-config.port.ts exported from the ports barrel (ports, config; creates the ports library with domain --layers=ports when missing). Writes the type and its $ token only; never overwrites a file; binds nothing"
+    },
+    "adapter": {
+      "factory": "./src/generators/adapter/adapter",
+      "schema": "./src/generators/adapter/schema.json",
+      "description": "Add an adapter for an existing port: core/src/lib/infrastructure/adapters/<name>.adapter.ts bound in <name>CoreModule (a core port), or with --platform infrastructure-<platform>/src/lib/<name>.adapter.ts bound in <name><Platform>InfrastructureModule (a ports port; the ports package is declared in that library's manifest). The port must exist and the infrastructure library is never created; never overwrites a file; nothing is exported from a barrel"
     }
   }
 }
