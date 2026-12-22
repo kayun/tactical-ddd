@@ -52,6 +52,10 @@ export const RULE_TABLE: Readonly<Record<string, RuleTableRow>> = {
     ],
     layers: ['contracts'],
   },
+  'no-config-port-in-contracts': {
+    cites: [{ record: 'TD-0017', signals: [7] }],
+    layers: ['contracts'],
+  },
   'no-dev-time-import': {
     cites: [
       { record: 'TD-0007', signals: [1] },
@@ -80,6 +84,10 @@ export const RULE_TABLE: Readonly<Record<string, RuleTableRow>> = {
       'utils',
       'application',
     ],
+  },
+  'no-resolver-port-outside-core': {
+    cites: [{ record: 'TD-0025', signals: [3] }],
+    layers: ['contracts', 'ports'],
   },
   'ports-types-only': {
     cites: [

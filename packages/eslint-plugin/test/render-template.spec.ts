@@ -15,7 +15,7 @@ interface Case {
   readonly group: TemplateGroup;
   readonly options: RenderOptions;
   readonly filenames: readonly string[];
-  readonly layer: 'contracts' | 'ports' | 'core';
+  readonly layer: 'contracts' | 'ports' | 'core' | 'infrastructure';
   readonly scope: 'context' | 'shared';
   readonly context: string | undefined;
   readonly libFolder?: string;
@@ -76,6 +76,30 @@ const CASES: readonly Case[] = [
     layer: 'ports',
     scope: 'context',
     context: 'orders',
+  },
+  {
+    title: 'resolver port',
+    group: 'resolver-port',
+    options: {},
+    filenames: ['libs/orders/core/src/lib/application/ports/sign-in.port.ts'],
+    layer: 'core',
+    scope: 'context',
+    context: 'orders',
+    libFolder: 'application',
+  },
+  {
+    title: 'shared infrastructure',
+    group: 'shared-infrastructure',
+    options: {},
+    filenames: [
+      'libs/shared/infrastructure/src/index.ts',
+      'libs/shared/infrastructure/src/lib/fetch-http-transport-config.port.ts',
+      'libs/shared/infrastructure/src/lib/fetch-http-transport.adapter.spec.ts',
+      'libs/shared/infrastructure/src/lib/fetch-http-transport.adapter.ts',
+    ],
+    layer: 'infrastructure',
+    scope: 'shared',
+    context: undefined,
   },
 ];
 
@@ -168,6 +192,27 @@ describe('substitutions', () => {
     expect(code).toContain("Symbol.for('orders/PaymentConfigPort')");
   });
 
+  it('names the resolver port and scopes its token by the context', () => {
+    const code = byFilename(
+      renderGroup('resolver-port'),
+      'libs/orders/core/src/lib/application/ports/sign-in.port.ts',
+    );
+    expect(code).toContain(
+      'export type SignInPort = Resolver<SignInInput, SignInOutput>;',
+    );
+    expect(code).toContain("Symbol.for('orders/SignInPort')");
+    expect(code).toContain('ordersCoreModule');
+  });
+
+  it('declares the shared config port beside the adapter', () => {
+    const code = byFilename(
+      renderGroup('shared-infrastructure'),
+      'libs/shared/infrastructure/src/lib/fetch-http-transport-config.port.ts',
+    );
+    expect(code).toContain('export type FetchHttpTransportConfigPort');
+    expect(code).toContain("'shared/FetchHttpTransportConfigPort'");
+  });
+
   it.each([
     ['domain-contracts', 'libs/orders/contracts/src/index.ts'],
     ['shared-contracts', 'libs/shared/contracts/src/index.ts'],
@@ -194,9 +239,14 @@ describe('template directories', () => {
       'domain/files/contracts/src/lib/interfaces/__name__-facade.interface.ts.template',
       'port/files/config-port/__fileName__.port.ts.template',
       'port/files/port/__fileName__.port.ts.template',
+      'resolver/files/port/__fileName__.port.ts.template',
       'shared-kernel/files/contracts/src/index.ts',
       'shared-kernel/files/contracts/src/lib/interfaces/event-bus.interface.ts.template',
       'shared-kernel/files/contracts/src/lib/interfaces/http-transport.interface.ts.template',
+      'shared-kernel/files/infrastructure/src/index.ts',
+      'shared-kernel/files/infrastructure/src/lib/fetch-http-transport-config.port.ts.template',
+      'shared-kernel/files/infrastructure/src/lib/fetch-http-transport.adapter.spec.ts.template',
+      'shared-kernel/files/infrastructure/src/lib/fetch-http-transport.adapter.ts.template',
     ]);
   });
 });

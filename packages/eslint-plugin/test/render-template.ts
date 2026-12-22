@@ -18,7 +18,13 @@
  *   call of `shared/contracts` (`esm`, `prefix`);
  * - `port` and `config-port` — `port/port.ts`, `portNames` and the
  *   `substitutions` of the generator (`fileName`, `typeName`, `configName`,
- *   `placement`, `tokenOwner`, `coreModuleName`).
+ *   `placement`, `tokenOwner`, `coreModuleName`);
+ * - `resolver-port` — `resolver/resolver.ts`, `resolverNames` and the
+ *   `substitutions` of the generator (`fileName`, `typeName`, `className`,
+ *   `tokenOwner`, `esm`, `moduleName`, `contractsImport`, `runnerImport`);
+ * - `shared-infrastructure` — `shared-kernel/shared-kernel.ts`, the
+ *   `generateFiles` call of `shared/infrastructure` (`esm`, `prefix`,
+ *   `contractsPackage`), which writes the config port of `FetchHttpTransport`.
  *
  * Keeping them in step is the job of `render-template.spec.ts`: a template
  * that reads a substitution missing here fails to render (`x is not defined`).
@@ -34,7 +40,9 @@ export type TemplateGroup =
   | 'domain-contracts'
   | 'shared-contracts'
   | 'port'
-  | 'config-port';
+  | 'config-port'
+  | 'resolver-port'
+  | 'shared-infrastructure';
 
 /** The template directory of each group, relative to `TEMPLATES_ROOT`. */
 export const TEMPLATE_DIRECTORIES: Readonly<Record<TemplateGroup, string>> = {
@@ -42,6 +50,8 @@ export const TEMPLATE_DIRECTORIES: Readonly<Record<TemplateGroup, string>> = {
   'shared-contracts': 'shared-kernel/files/contracts',
   port: 'port/files/port',
   'config-port': 'port/files/config-port',
+  'resolver-port': 'resolver/files/port',
+  'shared-infrastructure': 'shared-kernel/files/infrastructure',
 };
 
 export interface RenderedTemplate {
@@ -55,8 +65,8 @@ export interface RenderOptions {
   /** The context (`domain`) name, kebab-case. Default `orders`. */
   readonly context?: string;
   /**
-   * The port name, kebab-case. Default `payment-gateway` for `port` and
-   * `payment` for `config-port`.
+   * The port name, kebab-case. Default `payment-gateway` for `port`,
+   * `payment` for `config-port` and `sign-in` for `resolver-port`.
    */
   readonly port?: string;
   /** Where a `port` goes (TD-0025). Default `ports`; ignored by other groups. */
@@ -197,6 +207,33 @@ function targetOf(group: TemplateGroup, options: RenderOptions): GroupTarget {
         },
       };
     }
+    case 'resolver-port': {
+      const kebab = stripSuffix(options.port ?? 'sign-in', '-resolver');
+      const fileName = stripSuffix(kebab, '-port');
+      const className = toClassName(fileName);
+      return {
+        targetDirectory: `libs/${context}/core/src/lib/application/ports`,
+        substitutions: {
+          fileName,
+          typeName: `${className}Port`,
+          className,
+          tokenOwner: context,
+          esm,
+          moduleName: coreModuleName,
+          contractsImport: 'shared-contracts',
+          runnerImport: '',
+        },
+      };
+    }
+    case 'shared-infrastructure':
+      return {
+        targetDirectory: 'libs/shared/infrastructure',
+        substitutions: {
+          esm,
+          prefix: '',
+          contractsPackage: 'shared-contracts',
+        },
+      };
   }
 }
 

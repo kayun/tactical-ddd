@@ -44,6 +44,8 @@
         "{workspaceRoot}/packages/nx/src/generators/domain/files/contracts/**/*",
         "{workspaceRoot}/packages/nx/src/generators/shared-kernel/files/contracts/**/*",
         "{workspaceRoot}/packages/nx/src/generators/port/files/**/*",
+        "{workspaceRoot}/packages/nx/src/generators/resolver/files/port/**/*",
+        "{workspaceRoot}/packages/nx/src/generators/shared-kernel/files/infrastructure/**/*",
         {
           "externalDependencies": [
             "jest",

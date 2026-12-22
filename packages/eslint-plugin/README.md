@@ -62,6 +62,37 @@ export const OrdersFacade = {
 
 **Opting out:** set `'@tactical-ddd/contracts-types-only': 'off'` in the config block of the library concerned and record why in the workspace's `docs/adr/`. Never use an inline `eslint-disable` (TD-0028).
 
+### `@tactical-ddd/no-config-port-in-contracts`
+
+A config port is not declared in a `contracts` library. It reports, with one message:
+
+- [TD-0017](https://github.com/kayun/tactical-ddd/blob/main/packages/nx/adr/TD-0017-inversify-is-the-container.md), Signals #7: a `*ConfigPort` declared in a `contracts` library. A declaration is an `interface`, a `type` alias or a token (`const`, `export const`, `declare const`) whose name ends in `ConfigPort`; each is reported on its name. The config port the application implements goes in the context's `ports` library, at `libs/<context>/ports/src/lib/<x>-config.port.ts`, which `nx g @tactical-ddd/nx:port --placement=config` writes, or, for a shared adapter, beside that adapter in `libs/shared/infrastructure*` ([TD-0024](https://github.com/kayun/tactical-ddd/blob/main/packages/nx/adr/TD-0024-a-contexts-ports-live-in-its-ports-library.md), [TD-0025](https://github.com/kayun/tactical-ddd/blob/main/packages/nx/adr/TD-0025-a-port-and-its-adapter-have-one-placement-table.md)).
+
+**Where it is enabled:** the `contracts` layer (`contracts`, `contracts-<platform>` and `libs/shared/contracts`), every file, `*.testing.*` files included; specs and ESLint configs are not checked.
+
+**What it leaves alone:** imports of a config port, `export { … } from`, `export * from` and local `export { X }` lists (a `ConfigPort` exported from a contracts barrel is TD-0024 #4, the workspace check's `port-exported-from-contracts`), file names (a `*.port.ts` or `*-config.port.ts` under contracts is TD-0024 #3 and TD-0025 #2, review), which library an import reaches (TD-0024 #2, `@nx/enforce-module-boundaries`), a class `XConfigPort` (a class in contracts is TD-0001's, `@tactical-ddd/contracts-types-only`), and names that do not end in `ConfigPort`.
+
+```ts
+// libs/orders/contracts/src/lib/orders.facade.ts
+export interface PaymentConfigPort {
+  // reported: TD-0017
+  getPaymentConfig(): PaymentConfig;
+}
+```
+
+```ts
+// libs/orders/ports/src/lib/payment-config.port.ts
+import type { ServiceToken } from '@tactical-ddd/core';
+export type PaymentConfigPort = Readonly<{
+  getPaymentConfig(): PaymentConfig;
+}>; // allowed
+export const PaymentConfigPort = {
+  $: Symbol.for('orders/PaymentConfigPort') as ServiceToken<PaymentConfigPort>, // allowed
+};
+```
+
+**Opting out:** set `'@tactical-ddd/no-config-port-in-contracts': 'off'` in the config block of the library concerned and record why in the workspace's `docs/adr/`. Never use an inline `eslint-disable` (TD-0028).
+
 ### `@tactical-ddd/no-dev-time-import`
 
 Library and application source code does not import the dev-time packages of the ecosystem. It reports, one message per record:
@@ -111,6 +142,33 @@ import { Container } from 'inversify'; // allowed
 ```
 
 **Opting out:** set `'@tactical-ddd/no-reflect-metadata': 'off'` in the config block of the library concerned and record why in the workspace's `docs/adr/`. Never use an inline `eslint-disable` (TD-0028).
+
+### `@tactical-ddd/no-resolver-port-outside-core`
+
+The port of a remote call is declared in the context's `core`. It reports, with one message:
+
+- [TD-0025](https://github.com/kayun/tactical-ddd/blob/main/packages/nx/adr/TD-0025-a-port-and-its-adapter-have-one-placement-table.md), Signals #3: `Resolver<` in a file under `libs/*/ports/**` or `libs/*/contracts/**`. `Resolver<` is the name `Resolver` (or `x.Resolver`) with type arguments, as a type reference, an `implements` or an interface `extends`; each occurrence is reported. The port goes in `libs/<context>/core/src/lib/application/ports/<x>.port.ts`, which `nx g @tactical-ddd/nx:resolver` writes with its resolver (ADR-0020 of this repository).
+
+**Where it is enabled:** the `contracts` and `ports` layers (any platform suffix, `libs/shared/contracts` included), every file, `*.testing.*` files included; specs and ESLint configs are not checked.
+
+**What it leaves alone:** a bare `Resolver` (`import type { Resolver }`), other names such as `HttpResolver<` or `CachedResolver<`, `Resolver` imported under another name, file names (a `*.port.ts` under contracts is TD-0025 #2, review; a `*.resolver.ts` outside core is TD-0025 #1) and which library an import reaches (`@nx/enforce-module-boundaries`).
+
+```ts
+// libs/orders/ports/src/lib/sign-in.port.ts
+import type { Resolver } from '@tactical-ddd/core';
+export type SignInPort = Resolver<SignInInput, SignInOutput>; // reported: TD-0025
+```
+
+```ts
+// libs/orders/core/src/lib/application/ports/sign-in.port.ts
+import type { Resolver, ServiceToken } from '@tactical-ddd/core';
+export type SignInPort = Resolver<SignInInput, SignInOutput>; // allowed
+export const SignInPort = {
+  $: Symbol.for('orders/SignInPort') as ServiceToken<SignInPort>,
+};
+```
+
+**Opting out:** set `'@tactical-ddd/no-resolver-port-outside-core': 'off'` in the config block of the library concerned and record why in the workspace's `docs/adr/`. Never use an inline `eslint-disable` (TD-0028).
 
 ### `@tactical-ddd/ports-types-only`
 
