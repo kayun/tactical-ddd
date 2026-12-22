@@ -1,0 +1,49 @@
+{
+  "$schema": "https://json-schema.org/schema",
+  "$id": "PortGenerator",
+  "title": "Tactical DDD: Port Generator",
+  "type": "object",
+  "properties": {
+    "domain": {
+      "type": "string",
+      "description": "Context (bounded context) name: the `domain:<name>` tag of its libraries.",
+      "x-prompt": "Which context should the port be added to?"
+    },
+    "name": {
+      "type": "string",
+      "description": "Port name in kebab-case, e.g. payment-gateway. For placement config, the name of what is configured, e.g. payment (the file is payment-config.port.ts).",
+      "pattern": "^[A-Za-z][A-Za-z0-9]*(-[A-Za-z0-9]+)*$",
+      "$default": {
+        "$source": "argv",
+        "index": 0
+      },
+      "x-prompt": "What is the port called?"
+    },
+    "placement": {
+      "type": "string",
+      "description": "Where the port is declared (TD-0025): core = core/src/lib/application/ports/<name>.port.ts (row 1); ports = ports/src/lib/<name>.port.ts (row 2); config = ports/src/lib/<name>-config.port.ts (row 4). ports and config create the context's ports library when it is missing.",
+      "enum": ["core", "ports", "config"],
+      "default": "core",
+      "x-prompt": {
+        "message": "Where is the port declared?",
+        "type": "list",
+        "items": [
+          {
+            "value": "core",
+            "label": "core - a port core needs; its adapter imports no platform SDK (TD-0025 row 1)"
+          },
+          {
+            "value": "ports",
+            "label": "ports - its adapter imports a platform SDK (TD-0025 row 2)"
+          },
+          {
+            "value": "config",
+            "label": "config - a context config port the application implements (TD-0025 row 4)"
+          }
+        ]
+      }
+    }
+  },
+  "required": ["domain", "name"],
+  "additionalProperties": false
+}

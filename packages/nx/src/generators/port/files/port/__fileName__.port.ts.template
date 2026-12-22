@@ -1,0 +1,24 @@
+import type { ServiceIdentifier } from 'inversify';
+
+/**
+<% if (placement === 'core') { -%>
+ * A port `core` needs (TD-0025 row 1): an adapter of the same `core`
+ * implements it under `infrastructure/adapters/` and `<%= coreModuleName %>`
+ * binds it. It stays inside `core`: the barrel does not export it (TD-0017).
+<% } else { -%>
+ * A port whose adapter imports a platform SDK (TD-0025 row 2): an
+ * `infrastructure-<platform>` adapter of this context implements it and its
+ * infrastructure module binds it. This file holds the port and its token only
+ * (TD-0024).
+<% } -%>
+ * Replace the placeholder with the operations the port offers.
+ */
+export type <%= typeName %> = Readonly<Record<never, never>>;
+
+/**
+ * DI token of the port (TD-0017): the cast ties the token to the type it
+ * resolves to, so a binding or a resolution needs no type argument.
+ */
+export const <%= typeName %> = {
+  $: Symbol.for('<%= typeName %>') as ServiceIdentifier<<%= typeName %>>,
+};

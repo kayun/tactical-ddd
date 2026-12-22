@@ -1,0 +1,25 @@
+import type { ServiceIdentifier } from 'inversify';
+
+/**
+ * What the context needs to know about its configuration. Replace the
+ * placeholder with the values it reads.
+ */
+export type <%= configName %> = Readonly<Record<never, never>>;
+
+/**
+ * The config port of the context (TD-0025 row 4). This library never
+ * implements it: the application does, over its own config service, and binds
+ * the token in its composition root. Read the config when it is needed, so a
+ * value the application changes at run time is picked up without rebinding.
+ */
+export type <%= typeName %> = Readonly<{
+  get<%= configName %>(): <%= configName %>;
+}>;
+
+/**
+ * DI token of the port (TD-0017): the cast ties the token to the type it
+ * resolves to, so a binding or a resolution needs no type argument.
+ */
+export const <%= typeName %> = {
+  $: Symbol.for('<%= typeName %>') as ServiceIdentifier<<%= typeName %>>,
+};
