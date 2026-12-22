@@ -6,10 +6,15 @@
  * message. The groups are those of `TEMPLATE_DIRECTORIES`: the contracts and
  * ports groups (A4.2), the core groups `domain-core` (module, facade,
  * barrel), `use-case`, `resolver` and `domain-interceptor` (A4.3), the
- * application groups `composition-root` and `composition-root-spec`, the
- * `domain-features` group under every preset and the `domain-infrastructure`
- * and `shared-infrastructure-platform` groups under every platform (A4.4); a
- * later stage adds its groups there.
+ * A4.4 groups: the application groups `composition-root` and
+ * `composition-root-spec`, the `domain-features` group under every preset
+ * (react, vue, lit), the `domain-infrastructure` and
+ * `shared-infrastructure-platform` groups under every platform (node, web,
+ * native) and the `shared-infrastructure` group
+ * (`fetch-http-transport.adapter.ts`, rendered since A4.2, now under the A4.4
+ * infrastructure rules too); a later stage adds its groups there. The rule
+ * set of each layer comes with a violation case, so that zero messages on a
+ * template means the rules ran.
  *
  * Test-only: under `test/`, outside `src/**` and the lib build (ADR-0013). The
  * generated code comes from `renderGroup` alone (ADR-0027); the layer → keys
@@ -128,6 +133,23 @@ const CASES: readonly Case[] = (
   }
 });
 
+describe('the cases', () => {
+  it('covers the A4.4 groups', () => {
+    expect(CASES.map((c) => c.title)).toEqual(
+      expect.arrayContaining([
+        'composition-root',
+        'composition-root-spec',
+        'domain-features, preset react',
+        'domain-features, preset vue',
+        'domain-features, preset lit',
+        'domain-infrastructure, platform web',
+        'shared-infrastructure-platform, platform web',
+        'shared-infrastructure',
+      ]),
+    );
+  });
+});
+
 describe.each(CASES)('$title templates', ({ group, options }) => {
   describe.each([false, true])('esm: %s', (esm) => {
     const rendered: readonly RenderedTemplate[] = renderGroup(group, {
@@ -200,6 +222,8 @@ describe('the rule set of a layer', () => {
         'no-http-error-in-application',
         'inject-every-constructor-parameter',
         'loadable-by-constructors',
+        'no-http-in-start-hook',
+        'http-transport-in-shared-infrastructure',
       ]),
     );
     expect(rulesOf(layerOf('libs/orders/core/src/lib/domain/x.ts'))).toEqual(
@@ -213,7 +237,14 @@ describe('the rule set of a layer', () => {
 
   it('is every application rule for the composition root and its spec', () => {
     const application = rulesOf('application');
-    expect(application.length).toBeGreaterThan(0);
+    expect(application).toEqual(
+      expect.arrayContaining([
+        'container-in-composition-root-only',
+        'interceptors-bound-by-the-module',
+        'no-explicit-injection-type',
+        'transport-bound-by-root',
+      ]),
+    );
     expect(rulesOf(layerOf('apps/web/src/composition-root.ts'))).toEqual(
       application,
     );
@@ -224,7 +255,18 @@ describe('the rule set of a layer', () => {
 
   it('is every features rule for a features file', () => {
     const features = rulesOf('features');
-    expect(features.length).toBeGreaterThan(0);
+    expect(features).toEqual(
+      expect.arrayContaining([
+        'bind-own-facade-only',
+        'config-port-bound-by-root',
+        'container-in-composition-root-only',
+        'interceptors-bound-by-the-module',
+        'module-spec-loads-its-sibling',
+        'no-container-in-features',
+        'no-explicit-injection-type',
+        'transport-bound-by-root',
+      ]),
+    );
     expect(
       rulesOf(
         layerOf('libs/orders/features/src/lib/orders-features.module.ts'),
@@ -234,7 +276,17 @@ describe('the rule set of a layer', () => {
 
   it('is every infrastructure rule for a platform infrastructure file', () => {
     const infrastructure = rulesOf('infrastructure');
-    expect(infrastructure.length).toBeGreaterThan(0);
+    expect(infrastructure).toEqual(
+      expect.arrayContaining([
+        'bind-own-facade-only',
+        'config-port-bound-by-root',
+        'container-in-composition-root-only',
+        'interceptors-bound-by-the-module',
+        'module-spec-loads-its-sibling',
+        'transport-bound-by-root',
+        'http-transport-in-shared-infrastructure',
+      ]),
+    );
     expect(
       rulesOf(layerOf('libs/orders/infrastructure-web/src/index.ts')),
     ).toEqual(infrastructure);
@@ -277,5 +329,47 @@ describe('the rule set of a layer', () => {
       severity: 2,
     });
     expect(messages[0]?.message).toMatch(/^TD-0001: /);
+  });
+
+  it('reports a features violation, so zero messages means the features rules ran', () => {
+    const filename = 'libs/orders/features/src/lib/x.ts';
+    const messages = linter.verify(
+      "import { Container } from 'inversify';\nexport const c = new Container();\n",
+      configOf(rulesOf(layerOf(filename))),
+      filename,
+    );
+    expect(messages.map((m) => m.ruleId)).toEqual([
+      `${PREFIX}/container-in-composition-root-only`,
+    ]);
+    expect(messages[0]).toMatchObject({ severity: 2 });
+    expect(messages[0]?.message).toMatch(/^TD-0017: /);
+  });
+
+  it('reports an infrastructure violation, so zero messages means the infrastructure rules ran', () => {
+    const filename = 'libs/orders/infrastructure-web/src/lib/x.ts';
+    const messages = linter.verify(
+      "import { Container } from 'inversify';\nexport const c = new Container();\n",
+      configOf(rulesOf(layerOf(filename))),
+      filename,
+    );
+    expect(messages.map((m) => m.ruleId)).toEqual([
+      `${PREFIX}/container-in-composition-root-only`,
+    ]);
+    expect(messages[0]).toMatchObject({ severity: 2 });
+    expect(messages[0]?.message).toMatch(/^TD-0017: /);
+  });
+
+  it('reports an application violation, so zero messages means the application rules ran', () => {
+    const filename = 'apps/web/src/composition-root.ts';
+    const messages = linter.verify(
+      'useInjection<X>(X.$);\n',
+      configOf(rulesOf(layerOf(filename))),
+      filename,
+    );
+    expect(messages.map((m) => m.ruleId)).toEqual([
+      `${PREFIX}/no-explicit-injection-type`,
+    ]);
+    expect(messages[0]).toMatchObject({ severity: 2 });
+    expect(messages[0]?.message).toMatch(/^TD-0017: /);
   });
 });
