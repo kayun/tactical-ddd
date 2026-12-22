@@ -20,6 +20,32 @@ The `@tactical-ddd/nx` generators will write the `@tactical-ddd/*` rule keys int
 
 ## Rules
 
+### `@tactical-ddd/container-in-composition-root-only`
+
+The one inversify `Container` is created in the application's composition root. It reports, with one message:
+
+- [TD-0017](https://github.com/kayun/tactical-ddd/blob/main/packages/nx/adr/TD-0017-inversify-is-the-container.md), Signals #1: `new Container(…)` outside the application's `src/composition-root.ts`, a spec or a `*.testing.*` file. The `composition-root` generator writes that file; it creates the container and loads every module. A spec may build a fresh container and bind constants.
+
+The reported construct is a `new` expression whose callee is `Container` imported from `inversify` (aliased imports included), or `ns.Container` where `ns` is the namespace or default import of `inversify`.
+
+**Where it is enabled:** every library layer (`contracts`, `ports`, `core`, `ui`, `features`, `infrastructure`, `utils`) and the application. Specs, `*.testing.*` files, ESLint configs and `apps/<app>/src/composition-root.ts` are not checked.
+
+**What it leaves alone:** a `Container` imported from anywhere but `inversify` or declared locally, and type-only imports. A `type:testing` library is a tag the rule cannot read, so such a library gets no block for this key rather than an exception inside the rule.
+
+```ts
+// libs/orders/core/src/lib/orders.module.ts
+import { Container } from 'inversify';
+export const container = new Container(); // reported: TD-0017
+```
+
+```ts
+// apps/web/src/composition-root.ts
+import { Container } from 'inversify';
+const container = new Container(); // allowed
+```
+
+**Opting out:** set `'@tactical-ddd/container-in-composition-root-only': 'off'` in the config block of the library concerned and record why in the workspace's `docs/adr/`. Never use an inline `eslint-disable` (TD-0028).
+
 ### `@tactical-ddd/contracts-types-only`
 
 A `contracts` library holds types, DI tokens and string enums only. It reports, with one message per bullet:
@@ -285,6 +311,31 @@ export const PaymentConfigPort = {
 ```
 
 **Opting out:** set `'@tactical-ddd/no-config-port-in-contracts': 'off'` in the config block of the library concerned and record why in the workspace's `docs/adr/`. Never use an inline `eslint-disable` (TD-0028).
+
+### `@tactical-ddd/no-container-in-features`
+
+A `features` library neither loads modules, nor binds dynamic values, nor resolves from the container. It reports, with one message:
+
+- [TD-0017](https://github.com/kayun/tactical-ddd/blob/main/packages/nx/adr/TD-0017-inversify-is-the-container.md), Signals #2, its first clause: `container.load(` or `toDynamicValue(` in a `features` library, or `container.get(` there outside a `useContainer` selector. Bind in the features module with `options.bind(…).to…`, resolve the facade through `useInjection`/`InjectionController` or a `useContainer` selector, and leave loading the modules to the composition root. The bullet's other clause, `new SomeCoreClass(` outside that class's `core` library, is `@nx/enforce-module-boundaries`'s (TD-0006 tags), not this rule's.
+
+The reported constructs are calls through a member callee: `<anything>.toDynamicValue(…)`, and `.load(…)` or `.get(…)` on a container receiver. A container receiver is recognised by its syntax, since a rule has no type information: an identifier named `container` or ending in `Container`, `this.container`, or `useContainer()` called with no argument. `.get(…)` is allowed inside the function passed as the first argument of `useContainer(…)`. Only `@tactical-ddd/react` exports `useContainer`; in Vue and Lit features, `container.get(` is always reported.
+
+**Where it is enabled:** the `features` layer, source files only; specs (the sibling `*.module.spec.ts` included), `*.testing.*` files and ESLint configs are not checked.
+
+**What it leaves alone:** a container under any other name, `.get(` and `.load(` on other receivers (a `Map`, a loader), computed members such as `container['get']`, and every other layer.
+
+```ts
+// libs/orders/features/src/lib/hooks/use-orders-facade.ts
+export const useOrdersFacade = () => useContainer().get(OrdersFacade.$); // reported: TD-0017
+```
+
+```ts
+// libs/orders/features/src/lib/hooks/use-orders-facade.ts
+export const useOrdersFacade = () =>
+  useContainer((container) => container.get(OrdersFacade.$)); // allowed
+```
+
+**Opting out:** set `'@tactical-ddd/no-container-in-features': 'off'` in the config block of the library concerned and record why in the workspace's `docs/adr/`. Never use an inline `eslint-disable` (TD-0028).
 
 ### `@tactical-ddd/no-dev-time-import`
 

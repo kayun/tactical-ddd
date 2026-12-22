@@ -1,5 +1,6 @@
 import type { TSESLint } from '@typescript-eslint/utils';
 import { packageMeta } from './package-meta.js';
+import { containerInCompositionRootOnly } from './rules/container-in-composition-root-only.js';
 import { contractsTypesOnly } from './rules/contracts-types-only.js';
 import { coreBarrelExportsTheModule } from './rules/core-barrel-exports-the-module.js';
 import { domainImportsKernelOnly } from './rules/domain-imports-kernel-only.js';
@@ -9,6 +10,7 @@ import { facadeRoleWithoutToken } from './rules/facade-role-without-token.js';
 import { injectEveryConstructorParameter } from './rules/inject-every-constructor-parameter.js';
 import { loadableByConstructors } from './rules/loadable-by-constructors.js';
 import { noConfigPortInContracts } from './rules/no-config-port-in-contracts.js';
+import { noContainerInFeatures } from './rules/no-container-in-features.js';
 import { noDevTimeImport } from './rules/no-dev-time-import.js';
 import { noFacadeInUseCase } from './rules/no-facade-in-use-case.js';
 import { noHttpErrorInApplication } from './rules/no-http-error-in-application.js';
@@ -23,6 +25,7 @@ import { tokenTypedAsServiceToken } from './rules/token-typed-as-service-token.j
 const plugin = {
   meta: packageMeta,
   rules: {
+    'container-in-composition-root-only': containerInCompositionRootOnly,
     'contracts-types-only': contractsTypesOnly,
     'core-barrel-exports-the-module': coreBarrelExportsTheModule,
     'domain-imports-kernel-only': domainImportsKernelOnly,
@@ -32,6 +35,7 @@ const plugin = {
     'inject-every-constructor-parameter': injectEveryConstructorParameter,
     'loadable-by-constructors': loadableByConstructors,
     'no-config-port-in-contracts': noConfigPortInContracts,
+    'no-container-in-features': noContainerInFeatures,
     'no-dev-time-import': noDevTimeImport,
     'no-facade-in-use-case': noFacadeInUseCase,
     'no-http-error-in-application': noHttpErrorInApplication,

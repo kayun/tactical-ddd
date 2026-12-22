@@ -44,6 +44,19 @@ export interface RuleTableRow {
 }
 
 export const RULE_TABLE: Readonly<Record<string, RuleTableRow>> = {
+  'container-in-composition-root-only': {
+    cites: [{ record: 'TD-0017', signals: [1] }],
+    layers: [
+      'contracts',
+      'ports',
+      'core',
+      'ui',
+      'features',
+      'infrastructure',
+      'utils',
+      'application',
+    ],
+  },
   'contracts-types-only': {
     cites: [
       { record: 'TD-0001', signals: [1, 2, 3, 4] },
@@ -87,6 +100,10 @@ export const RULE_TABLE: Readonly<Record<string, RuleTableRow>> = {
   'no-config-port-in-contracts': {
     cites: [{ record: 'TD-0017', signals: [7] }],
     layers: ['contracts'],
+  },
+  'no-container-in-features': {
+    cites: [{ record: 'TD-0017', signals: [2] }],
+    layers: ['features'],
   },
   'no-dev-time-import': {
     cites: [
