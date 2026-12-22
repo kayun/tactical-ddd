@@ -60,4 +60,17 @@ export const RULE_TABLE: Readonly<Record<string, RuleTableRow>> = {
       'application',
     ],
   },
+  'no-reflect-metadata': {
+    cites: [{ record: 'TD-0017', signals: [8] }],
+    layers: [
+      'contracts',
+      'ports',
+      'core',
+      'ui',
+      'features',
+      'infrastructure',
+      'utils',
+      'application',
+    ],
+  },
 };

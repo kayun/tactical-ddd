@@ -44,3 +44,28 @@ import { AggregateRoot } from '@tactical-ddd/core'; // allowed
 ```
 
 **Opting out:** set `'@tactical-ddd/no-dev-time-import': 'off'` in the config block of the library concerned and record why in the workspace's `docs/adr/`. Never use an inline `eslint-disable` (TD-0028).
+
+### `@tactical-ddd/no-reflect-metadata`
+
+No file imports `reflect-metadata`. It reports, with one message:
+
+- [TD-0017](https://github.com/kayun/tactical-ddd/blob/main/packages/nx/adr/TD-0017-inversify-is-the-container.md), Signals #8, its import half: `import 'reflect-metadata'` anywhere. inversify 8 needs no metadata polyfill; the `experimentalDecorators` and `emitDecoratorMetadata` settings the generators write into the tsconfig are all `@injectable()` needs, so the import is deleted and nothing takes its place. The other half of the bullet, `inversify-react` in a `package.json`, is the workspace check's (`no-inversify-react`), not this rule's.
+
+The reported construct is an `import` declaration whose source is exactly `reflect-metadata`, of any kind: side-effect, default, named or type-only.
+
+**Where it is enabled:** every library layer (`contracts`, `ports`, `core`, `ui`, `features`, `infrastructure`, `utils`) and the application. It reads no path: every file the block lints is checked, specs and `*.testing.*` files included.
+
+**What it leaves alone:** `inversify` imports, `require('reflect-metadata')`, `import('reflect-metadata')`, `export … from` and subpaths such as `reflect-metadata/lite`.
+
+```ts
+// apps/web/src/composition-root.ts
+import 'reflect-metadata'; // reported: TD-0017
+import { Container } from 'inversify';
+```
+
+```ts
+// apps/web/src/composition-root.ts
+import { Container } from 'inversify'; // allowed
+```
+
+**Opting out:** set `'@tactical-ddd/no-reflect-metadata': 'off'` in the config block of the library concerned and record why in the workspace's `docs/adr/`. Never use an inline `eslint-disable` (TD-0028).

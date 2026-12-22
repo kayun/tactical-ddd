@@ -17,6 +17,9 @@ describe('@tactical-ddd/eslint-plugin', () => {
   });
 
   it('ships its rules', () => {
-    expect(Object.keys(plugin.rules)).toEqual(['no-dev-time-import']);
+    expect(Object.keys(plugin.rules)).toEqual([
+      'no-dev-time-import',
+      'no-reflect-metadata',
+    ]);
   });
 });
