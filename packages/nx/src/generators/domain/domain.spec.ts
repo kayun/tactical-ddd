@@ -409,9 +409,10 @@ describe('domain generator', () => {
       // and an interface body would be a place to add a fourth, ungrouped method.
       expect(iface).toContain(`export type ${FACADE} = Facade<{`);
       // The paired const carries a Symbol DI token for the type, typed so a
-      // resolution site needs no generic (TD-0017).
+      // resolution site needs no generic; its key is scoped by the context
+      // that owns it (TD-0017).
       expect(iface).toContain(
-        `Symbol.for('${FACADE}') as ServiceIdentifier<${FACADE}>`,
+        `Symbol.for('orders/${FACADE}') as ServiceIdentifier<${FACADE}>`,
       );
       expect(iface).toContain(
         `import type { ServiceIdentifier } from 'inversify'`,
@@ -1934,6 +1935,21 @@ describe('domain generator', () => {
       expect(tree.read('libs/orders/features/src/index.ts', 'utf-8')).toBe('');
       expect(filesWithoutRole(tree)).toEqual([]);
     });
+  });
+
+  describe('name validation', () => {
+    it.each(["or'ders", 'orders\\x', '../x', 'Orders', 'a b'])(
+      'rejects the name %p and writes nothing',
+      async (name) => {
+        const before = tree.listChanges().map((change) => change.path);
+
+        await expect(
+          domainGenerator(tree, { ...baseOptions, name }),
+        ).rejects.toThrow('is not a valid domain name');
+
+        expect(tree.listChanges().map((change) => change.path)).toEqual(before);
+      },
+    );
   });
 
   describe('platform validation (TD-0020)', () => {

@@ -68,7 +68,7 @@ export type FetchHttpTransportConfigPort = Readonly<{
 }>;
 export const FetchHttpTransportConfigPort = {
   $: Symbol.for(
-    'FetchHttpTransportConfigPort',
+    'shared/FetchHttpTransportConfigPort',
   ) as ServiceIdentifier<FetchHttpTransportConfigPort>,
 };
 ```

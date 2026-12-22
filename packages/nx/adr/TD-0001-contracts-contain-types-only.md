@@ -44,7 +44,7 @@ import type { ServiceIdentifier } from 'inversify';
 export type HttpTransport = KernelHttpTransport;
 
 export const HttpTransport = {
-  $: Symbol.for('HttpTransport') as ServiceIdentifier<HttpTransport>,
+  $: Symbol.for('shared/HttpTransport') as ServiceIdentifier<HttpTransport>,
 };
 ```
 

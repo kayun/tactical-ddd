@@ -59,7 +59,7 @@ nothing.** Both templates end in `.ts.template` and contain
 `import type { ServiceIdentifier } from 'inversify'`, an exported
 `type <X>Port = Readonly<Record<never, never>>` placeholder with a comment
 naming its TD-0025 row, and
-`export const <X>Port = { $: Symbol.for('<X>Port') as ServiceIdentifier<<X>Port> }`
+`export const <X>Port = { $: Symbol.for('<domain>/<X>Port') as ServiceIdentifier<<X>Port> }`
 ([TD-0017](../../packages/nx/adr/TD-0017-inversify-is-the-container.md)). The
 config template adds `type <X>Config` and
 `<X>ConfigPort = Readonly<{ get<X>Config(): <X>Config }>`. Naming

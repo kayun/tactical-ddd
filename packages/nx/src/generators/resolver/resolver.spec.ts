@@ -171,7 +171,7 @@ describe('resolver generator', () => {
         'export type SignInPort = Resolver<SignInInput, SignInOutput>;',
       );
       expect(port).toContain(
-        "$: Symbol.for('SignInPort') as ServiceIdentifier<SignInPort>,",
+        "$: Symbol.for('orders/SignInPort') as ServiceIdentifier<SignInPort>,",
       );
       expect(port).toContain('replace with the endpoint');
     });

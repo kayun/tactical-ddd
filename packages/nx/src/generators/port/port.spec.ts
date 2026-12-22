@@ -109,7 +109,7 @@ describe('port generator', () => {
 
       const content = read(SDK_PORT);
       expect(content).toContain(
-        "$: Symbol.for('PaymentGatewayPort') as ServiceIdentifier<PaymentGatewayPort>",
+        "$: Symbol.for('orders/PaymentGatewayPort') as ServiceIdentifier<PaymentGatewayPort>",
       );
       expect(content).toContain('export const PaymentGatewayPort = {');
       const imports = content
@@ -119,6 +119,30 @@ describe('port generator', () => {
         "import type { ServiceIdentifier } from 'inversify';",
       ]);
       expect(content).not.toMatch(/\bclass\b|\bfunction\b/);
+    });
+
+    it('scopes the token key by its context, so two contexts never share it (TD-0017)', async () => {
+      await domainGenerator(tree, {
+        name: 'billing',
+        directory: 'libs/billing',
+        layers: ['contracts', 'core'],
+        preset: 'none',
+        linter: 'none',
+        unitTestRunner: 'jest',
+        bundler: 'tsc',
+        prefix: '@proj',
+      });
+      await run();
+      await portGenerator(tree, { domain: 'billing', name: 'payment-gateway' });
+
+      expect(read(CORE_PORT)).toContain(
+        "Symbol.for('orders/PaymentGatewayPort')",
+      );
+      expect(
+        read(
+          'libs/billing/core/src/lib/application/ports/payment-gateway.port.ts',
+        ),
+      ).toContain("Symbol.for('billing/PaymentGatewayPort')");
     });
 
     it('writes a ports port and exports it once from the ports barrel (TD-0025 row 2)', async () => {
@@ -141,7 +165,7 @@ describe('port generator', () => {
       expect(content).toContain('export type PaymentConfigPort = Readonly<{');
       expect(content).toContain('getPaymentConfig(): PaymentConfig;');
       expect(content).toContain(
-        "Symbol.for('PaymentConfigPort') as ServiceIdentifier<PaymentConfigPort>",
+        "Symbol.for('orders/PaymentConfigPort') as ServiceIdentifier<PaymentConfigPort>",
       );
       expect(
         exportLines(PORTS_BARREL, './lib/payment-config.port'),

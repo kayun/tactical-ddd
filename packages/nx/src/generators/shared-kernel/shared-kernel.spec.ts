@@ -396,7 +396,7 @@ describe('shared-kernel generator', () => {
           `import type { ServiceIdentifier } from 'inversify'`,
         );
         expect(source).toContain(
-          `$: Symbol.for('${port}') as ServiceIdentifier<${port}>`,
+          `$: Symbol.for('shared/${port}') as ServiceIdentifier<${port}>`,
         );
         expect(source).not.toMatch(/import \{[^}]*\} from 'inversify'/);
       }
@@ -573,7 +573,7 @@ describe('shared-kernel generator', () => {
         'export type HttpTransport = KernelHttpTransport;',
       );
       expect(source()).toContain(
-        "$: Symbol.for('HttpTransport') as ServiceIdentifier<HttpTransport>",
+        "$: Symbol.for('shared/HttpTransport') as ServiceIdentifier<HttpTransport>",
       );
     });
 
@@ -582,7 +582,7 @@ describe('shared-kernel generator', () => {
         'export type HttpInterceptor = KernelHttpInterceptor;',
       );
       expect(source()).toContain(
-        "$: Symbol.for('HttpInterceptor') as ServiceIdentifier<HttpInterceptor>",
+        "$: Symbol.for('shared/HttpInterceptor') as ServiceIdentifier<HttpInterceptor>",
       );
     });
 
@@ -996,7 +996,7 @@ describe('shared-kernel generator', () => {
         /export type FetchHttpTransportConfig = Readonly<\{\s+baseUrl: string;\s+headers\?: Readonly<Record<string, string>>;\s+\}>/,
       );
       expect(port).toMatch(
-        /\$: Symbol\.for\(\s*'FetchHttpTransportConfigPort',?\s*\) as ServiceIdentifier<FetchHttpTransportConfigPort>/,
+        /\$: Symbol\.for\(\s*'shared\/FetchHttpTransportConfigPort',?\s*\) as ServiceIdentifier<FetchHttpTransportConfigPort>/,
       );
       // Types and the token only: the application implements the port.
       expect(port).not.toMatch(/\bclass\s/);

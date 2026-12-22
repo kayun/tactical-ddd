@@ -324,6 +324,7 @@ How the rows are read:
 | TD-0017 | 11  | `inversify` range below `^8` in a generated `package.json`                 | check                 | `inversify-range`                                                                         |
 | TD-0017 | 12  | lifecycle method on a facade interface; token typed as a class             | lint + review         | `@tactical-ddd/no-lifecycle-on-facade`                                                    |
 | TD-0017 | 13  | start hook or disposer names `HttpInterceptor` or the transport            | lint                  | `@tactical-ddd/no-http-in-start-hook`                                                     |
+| TD-0017 | 14  | token key without its owner prefix                                         | lint                  | `@tactical-ddd/token-key-names-its-owner`                                                 |
 | TD-0018 | 1   | features or core row allows infrastructure, or features allows core        | check                 | `boundary-table-rows`                                                                     |
 | TD-0018 | 2   | `type:app` on a library, or an app without a root                          | check                 | `app-has-composition-root`                                                                |
 | TD-0018 | 3   | a source tag other than app, testing or core allows `type:core`            | check                 | `boundary-table-rows`                                                                     |
@@ -355,7 +356,7 @@ How the rows are read:
 | TD-0021 | 6   | platform row uses `onlyDependOnLibsWithTags`; generator dropped bans       | check + review        | `boundary-table-rows`                                                                     |
 | TD-0021 | 7   | app with a root and `type:app` but no platform tag or warning              | check + review        | `app-has-platform-tag`                                                                    |
 | TD-0022 | 1   | `new DomainEventBus(` outside a root, spec or testing library              | lint                  | `@tactical-ddd/one-event-bus`                                                             |
-| TD-0022 | 2   | `Symbol.for('EventBus')` outside its file; a second bus token              | lint + review         | `@tactical-ddd/one-event-bus`                                                             |
+| TD-0022 | 2   | `Symbol.for('shared/EventBus')` outside its file; a second bus token       | lint + review         | `@tactical-ddd/one-event-bus`                                                             |
 | TD-0022 | 3   | `bind(EventBus.$)` outside `composition-root.ts`                           | lint                  | `@tactical-ddd/one-event-bus`                                                             |
 | TD-0022 | 4   | bus without `onError`; `onError` dropping `event.type`                     | lint + review         | `@tactical-ddd/event-bus-reports-errors`                                                  |
 | TD-0022 | 5   | subclass of `DomainEventBus`, or a widened `EventBus`                      | lint                  | `@tactical-ddd/no-bus-subclass`                                                           |

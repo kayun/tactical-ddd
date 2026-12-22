@@ -156,7 +156,7 @@ import type {
 export type { HttpError, HttpNext };
 export type HttpInterceptor = KernelHttpInterceptor;
 export const HttpInterceptor = {
-  $: Symbol.for('HttpInterceptor') as ServiceIdentifier<HttpInterceptor>,
+  $: Symbol.for('shared/HttpInterceptor') as ServiceIdentifier<HttpInterceptor>,
 };
 ```
 
@@ -241,7 +241,7 @@ generated interceptor holds no policy until the team writes it.
   mapping. A use case maps the port's failure to an `Outcome` and names no
   status code and no `HttpError`.
 - `http-transport.interface.ts` in `shared/contracts` exports the
-  `HttpInterceptor` and `HttpNext` types, `HttpInterceptor.$` (`Symbol.for`,
+  `HttpInterceptor` and `HttpNext` types, `HttpInterceptor.$` (`Symbol.for('shared/HttpInterceptor')`,
   cast to `ServiceIdentifier<HttpInterceptor>`) and `HttpError` as a type
   only.
 - Every `HttpTransport` adapter takes `HttpInterceptor.$` by optional

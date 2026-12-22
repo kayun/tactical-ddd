@@ -101,7 +101,9 @@ export interface DraftStoragePort {
   write(key: string, value: string): Promise<void>;
 }
 export const DraftStoragePort = {
-  $: Symbol.for('DraftStoragePort') as ServiceIdentifier<DraftStoragePort>,
+  $: Symbol.for(
+    'orders/DraftStoragePort',
+  ) as ServiceIdentifier<DraftStoragePort>,
 };
 
 // libs/orders/core/src/lib/application/ports/draft-repository.port.ts — row 3
@@ -111,7 +113,7 @@ export interface DraftRepositoryPort {
 }
 export const DraftRepositoryPort = {
   $: Symbol.for(
-    'DraftRepositoryPort',
+    'orders/DraftRepositoryPort',
   ) as ServiceIdentifier<DraftRepositoryPort>,
 };
 

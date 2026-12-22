@@ -15,5 +15,5 @@ export type EventBus<TEvent extends DomainEvent = DomainEvent> =
 
 /** DI token of the bus (TD-0022), typed like `HttpTransport.$`. */
 export const EventBus = {
-  $: Symbol.for('EventBus') as ServiceIdentifier<EventBus>,
+  $: Symbol.for('shared/EventBus') as ServiceIdentifier<EventBus>,
 };

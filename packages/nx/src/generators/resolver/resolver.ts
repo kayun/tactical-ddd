@@ -80,6 +80,8 @@ export async function resolverGenerator(
     fileName,
     typeName,
     className,
+    // The context that owns the token prefixes its key (TD-0017).
+    tokenOwner: context.name,
     esm,
     moduleName,
     contractsImport: contracts.importPath,

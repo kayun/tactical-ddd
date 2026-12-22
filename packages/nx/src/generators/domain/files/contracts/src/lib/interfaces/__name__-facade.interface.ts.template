@@ -18,10 +18,11 @@ export type <%= interfaceName %> = Facade<{
 
 /**
  * DI token of the facade (TD-0001, TD-0017). `Symbol.for` keeps one token per
- * name even when the contracts package is bundled twice; the cast ties the
+ * key even when the contracts package is bundled twice, and the key is scoped
+ * by its context (`<%= tokenOwner %>/…`) because that registry is global; the cast ties the
  * token to the type it resolves to, so `container.get(<%= interfaceName %>.$)` and
  * `useInjection(<%= interfaceName %>.$)` need no type argument.
  */
 export const <%= interfaceName %> = {
-  $: Symbol.for('<%= interfaceName %>') as ServiceIdentifier<<%= interfaceName %>>,
+  $: Symbol.for('<%= tokenOwner %>/<%= interfaceName %>') as ServiceIdentifier<<%= interfaceName %>>,
 };

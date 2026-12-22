@@ -30,7 +30,18 @@ matters less than the isolation they buy.
 **A DI token is the `Symbol.for` + `$` constant of
 [TD-0001](./TD-0001-contracts-contain-types-only.md), typed as
 `ServiceIdentifier<T>`.** The cast lives beside the token, in the `contracts`
-or `ports` file of the type it keys:
+or `ports` file of the type it keys.
+
+**From 0.6.0 the key names its owner: `Symbol.for('<context>/<Name>')`, where
+`<context>` is the `domain:` tag of the library that declares the token
+([TD-0019](./TD-0019-libraries-are-organised-by-bounded-context.md)), and
+`Symbol.for('shared/<Name>')` in the shared kernel** — `orders/OrdersFacade`,
+`orders/ClockPort`, `shared/HttpTransport`, `shared/EventBus`. `Symbol.for`
+reads one registry global to the JavaScript realm: two contexts that each
+declare a `ClockPort` with the bare key `'ClockPort'` would hold the same
+symbol, and binding one would answer the other's `container.get`. The prefix
+keeps the tokens of two contexts apart while every file that names a token
+still gets the same symbol:
 
 ```ts
 import type { ServiceIdentifier } from 'inversify';
@@ -38,7 +49,7 @@ import type { ServiceIdentifier } from 'inversify';
 export type OrdersFacade = Facade<{ … }>;
 
 export const OrdersFacade = {
-  $: Symbol.for('OrdersFacade') as ServiceIdentifier<OrdersFacade>,
+  $: Symbol.for('orders/OrdersFacade') as ServiceIdentifier<OrdersFacade>,
 };
 ```
 
@@ -184,6 +195,34 @@ imports them as values — instead of skipping them with the rest of
 `node_modules`. The generators write these settings into what
 they create; nothing imports `reflect-metadata`.
 
+**Every module has a spec beside it that loads it into a fresh container.**
+A library that declares a `*.module.ts` has `<module-file>.spec.ts` beside it
+— `orders-core.module.ts` has `orders-core.module.spec.ts`,
+`orders-infrastructure-web.module.ts` has
+`orders-infrastructure-web.module.spec.ts`
+([TD-0023](./TD-0023-a-files-role-is-in-its-name.md)). The spec builds a
+`new Container()`, calls `container.load(<module>)` and resolves what the
+module binds; the `core` spec resolves the facade:
+
+```ts
+const container = new Container();
+container.load(ordersCoreModule);
+expect(container.get(OrdersFacade.$)).toBeInstanceOf(CoreOrdersFacade);
+```
+
+A module that binds nothing yet asserts that `load` does not throw. The
+change that adds a binding to a module adds the line that resolves it to the
+module's spec. A dependency the module does not bind itself (`HttpTransport.$`,
+`EventBus.$`, a config port) is bound in the spec as a double with
+`toConstantValue`; the spec never loads another library's module or the
+composition root. It is a test fixture, not a second root: one container per
+test, only the module beside it, imported by nothing. It is therefore the one
+file outside `composition-root.ts` and a `type:testing` library that may
+import a `*.module.ts`, call `container.load(` and call `container.get(`,
+including in a `features` library. A module library never needs
+`passWithNoTests`; a library with a test runner and no code yet (`shared/utils`,
+a shared `ui-<platform>`) keeps it.
+
 ## Rejected alternatives
 
 - **React Context or Vue `provide`/`inject` as the container.** No lifecycle,
@@ -215,6 +254,18 @@ they create; nothing imports `reflect-metadata`.
   fifteen lines.
 - **Keep the container unnamed in the records.** The workspaces that tried
   diverged on every question this record answers.
+
+- **No spec for a module until the team writes one** (`passWithNoTests` on
+  every library created without a spec). The module is a real subject from the
+  first run; a dropped facade binding or an adapter bound to the wrong port
+  surfaced only in an application's root spec, or never when no application
+  loads the module yet, and the key would also hide a module spec deleted by
+  mistake.
+- **A module spec that loads the other modules its bindings depend on.** It
+  would test the wiring of several libraries and import modules across
+  library boundaries
+  ([TD-0018](./TD-0018-only-the-composition-root-depends-on-core-and-infrastructure.md));
+  a constant double keeps it about one module.
 
 ## Consequences for code
 
@@ -266,16 +317,32 @@ they create; nothing imports `reflect-metadata`.
   application's.
 - `@tactical-ddd/react`, `@tactical-ddd/vue` and `@tactical-ddd/lit` list
   `inversify` in `peerDependencies` and import only types from it.
+- A token key is `'<context>/<Name>'` in a library tagged `domain:<context>`
+  and `'shared/<Name>'` in a library tagged `scope:shared`; the generators
+  write it so. A workspace created before 0.6.0 is moved by the migration
+  `context-scoped-tokens`: it prefixes each unprefixed declaration in a tagged
+  library and every other `Symbol.for(` of that key in the workspace, specs
+  and applications included; a bare key declared by two owners is prefixed at
+  each declaration and its other uses are logged, not guessed.
 - Specs construct classes with `new` and hand-written doubles; decorators do
   not change how a class is tested. A spec that needs the container builds a
   fresh one and binds constants.
+- Every `libs/**/src/lib/*.module.ts` in a library with a test target has a
+  sibling `*.module.spec.ts` of the same base name that imports `Container`
+  from `inversify` and the module from its sibling file, calls
+  `new Container()`, `container.load(<module>)` and at least one `expect`;
+  the `core` one resolves `<Name>Facade.$`. Every token a module binds is
+  resolved in its spec once it is bound. A module library's jest or vitest
+  config carries no `passWithNoTests`. A module added to a library comes with
+  its spec in the same change; a deleted module takes its spec with it.
 
 ## Signals you are violating it
 
 - `new Container(` outside `composition-root.ts`, a spec or a `type:testing`
   library.
 - `container.load(` or `toDynamicValue(` in a `features` library,
-  `container.get(` there outside a `useContainer` selector, or
+  `container.get(` there outside a `useContainer` selector — a
+  `*.module.spec.ts` loading the module beside it excepted — or
   `new SomeCoreClass(` outside that class's `core` library.
 - A `core` barrel exporting a `.facade`, `.use-case`, `.port`, `.repository`,
   `.resolver` or `.interceptor` file.
@@ -294,6 +361,20 @@ they create; nothing imports `reflect-metadata`.
   `<Name>Facade` interface in `contracts`, or a facade token injected with a
   concrete class type.
 - A start hook or its disposer that names `HttpInterceptor` or the transport.
+- A `Symbol.for('<Name>')` token key without its owner prefix (`<context>/`
+  or `shared/`).
+
+- A `*.module.ts` under `libs/**` with no sibling `*.module.spec.ts` in a
+  library that has a `test` target; a `*.module.spec.ts` without
+  `container.load(` or without `expect(`; a `core` module spec without
+  `container.get(<Name>Facade.$)`.
+- A diff adding `bind(` to a `*.module.ts` without touching its
+  `*.module.spec.ts`.
+- A `*.module.spec.ts` importing a `*.module` other than its sibling, or
+  `composition-root`; `container.load(` or an import of a `*.module` in any
+  other `libs/**` file outside a `type:testing` library.
+- `passWithNoTests` in the jest or vitest config of a library that has a
+  `*.module.ts`.
 
 ## Related
 
@@ -302,6 +383,7 @@ they create; nothing imports `reflect-metadata`.
 - [TD-0008](./TD-0008-value-and-freshness-are-one-state.md) — what a screen does with what the facade publishes
 - [TD-0010](./TD-0010-commands-return-no-data.md) — a lifecycle-sounding command is a facade command
 - [TD-0018](./TD-0018-only-the-composition-root-depends-on-core-and-infrastructure.md) — the tag rule that makes the composition root the only consumer of `core`
+- [TD-0019](./TD-0019-libraries-are-organised-by-bounded-context.md) — the `domain:` tag whose value prefixes a token key
 - [TD-0020](./TD-0020-platform-specific-layers-are-separate-libraries.md), [TD-0021](./TD-0021-platform-boundaries-are-tag-rules.md) — which `features` library an application of a platform loads
 - [TD-0022](./TD-0022-one-event-bus-per-composition-root.md) — the bus the root binds first
 - [TD-0024](./TD-0024-a-contexts-ports-live-in-its-ports-library.md) — the `ports` library that declares a domain's config port

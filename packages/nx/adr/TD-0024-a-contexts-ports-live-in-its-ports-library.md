@@ -93,7 +93,9 @@ export interface DraftStoragePort {
 }
 
 export const DraftStoragePort = {
-  $: Symbol.for('DraftStoragePort') as ServiceIdentifier<DraftStoragePort>,
+  $: Symbol.for(
+    'orders/DraftStoragePort',
+  ) as ServiceIdentifier<DraftStoragePort>,
 };
 ```
 

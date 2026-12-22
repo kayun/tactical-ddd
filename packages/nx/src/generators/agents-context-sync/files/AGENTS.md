@@ -158,7 +158,9 @@ Global building blocks reused everywhere. **No business logic.**
 
 ### `<domain>/contracts` — the domain's public boundary
 - The domain's **facade interface** (`<Name>Facade`) and its DI token:
-  `{ $: Symbol.for('<Name>Facade') as ServiceIdentifier<<Name>Facade> }`. The
+  `{ $: Symbol.for('<domain>/<Name>Facade') as ServiceIdentifier<<Name>Facade> }`.
+  Token keys are scoped by context (`<domain>/<Name>`; `shared/<Name>` in the
+  shared kernel), because `Symbol.for` is one global registry. The
   cast comes from a **type-only** import of `inversify` — the one thing a
   contracts library may import from the container package.
 - **A facade carries no lifecycle.** Its interface declares no `initialize`,

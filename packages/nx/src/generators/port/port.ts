@@ -70,6 +70,8 @@ export async function portGenerator(
   const substitutions = {
     ...port,
     placement,
+    // The context that owns the token prefixes its key (TD-0017).
+    tokenOwner: context.name,
     coreModuleName: `${names(options.domain).propertyName}CoreModule`,
   };
 

@@ -50,7 +50,7 @@ export type EventBus<TEvent extends DomainEvent = DomainEvent> =
   KernelEventBus<TEvent>;
 
 export const EventBus = {
-  $: Symbol.for('EventBus') as ServiceIdentifier<EventBus>,
+  $: Symbol.for('shared/EventBus') as ServiceIdentifier<EventBus>,
 };
 ```
 
@@ -258,7 +258,7 @@ subscribers that cannot see each other.
 
 - `new DomainEventBus(` in a `libs/**` file that is neither a `*.spec.ts` nor
   in a `type:testing` library, or twice in one `composition-root.ts`.
-- `Symbol.for('EventBus')` outside
+- `Symbol.for('shared/EventBus')` outside
   `libs/shared/contracts/src/lib/interfaces/event-bus.interface.ts`, or a
   second bus token (`AppEventBus`, `<Name>EventBus.$`) in an app or a domain.
 - `bind(EventBus.$)` in a `ContainerModule` or anywhere but

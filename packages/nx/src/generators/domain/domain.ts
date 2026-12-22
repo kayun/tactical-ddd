@@ -99,6 +99,7 @@ export async function domainGenerator(
   schema: DomainGeneratorSchema,
 ): Promise<GeneratorCallback> {
   const options = normalizeOptions(schema);
+  assertDomainName(options.name);
 
   // TD-0020: validated before anything is written, so a rejected run leaves
   // the tree as it found it.
@@ -215,6 +216,8 @@ export async function domainGenerator(
       {
         name: options.name,
         interfaceName: facadeDomainInterfaceVariants.className,
+        // The context that owns the facade token prefixes its key (TD-0017).
+        tokenOwner: options.name,
         esm: type === ModuleFormat.EsModule,
       },
       { overwriteStrategy: OverwriteStrategy.Overwrite },
@@ -671,6 +674,24 @@ export async function domainGenerator(
  * platform and the unsuffixed ui/features libraries (TD-0020). The value
  * exists so an interactive run, which Nx always prompts, can choose it.
  */
+/**
+ * A context name in kebab-case: it becomes the `domain:<name>` tag, library
+ * paths and the owner prefix of every token key (TD-0017), written inside a
+ * string literal of the generated code, so no quote, backslash, dot, slash or
+ * space gets through.
+ */
+const DOMAIN_NAME = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
+
+/** Rejects a `name` that is not a kebab-case context name, before any write. */
+function assertDomainName(name: string): void {
+  if (!DOMAIN_NAME.test(name)) {
+    throw new Error(
+      `"${name}" is not a valid domain name: use lowercase letters and ` +
+        `digits in kebab-case, e.g. orders or order-fulfilment.`,
+    );
+  }
+}
+
 function normalizeOptions(
   schema: DomainGeneratorSchema,
 ): NormalizedDomainOptions {

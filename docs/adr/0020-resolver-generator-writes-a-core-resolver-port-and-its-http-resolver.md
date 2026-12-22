@@ -36,7 +36,7 @@ an `x-prompt`. The files are:
   `<X>Input = Readonly<Record<never, never>>` and `<X>Output = unknown`
   types, with a comment asking the team to replace them, then
   `export type <X>Port = Resolver<<X>Input, <X>Output>` and
-  `export const <X>Port = { $: Symbol.for('<X>Port') as ServiceIdentifier<<X>Port> }`;
+  `export const <X>Port = { $: Symbol.for('<domain>/<X>Port') as ServiceIdentifier<<X>Port> }`;
 - `<core sourceRoot>/lib/infrastructure/resolvers/<x>.resolver.ts`:
   `@injectable() export class <X>Resolver extends HttpResolver<<X>Input, <X>Output>`
   with `method = HttpMethod.Get`, a constructor
@@ -50,8 +50,9 @@ an `x-prompt`. The files are:
 The input and output types live in the port file, not in a `.dto.ts`: the
 endpoint's shapes are unknown to the generator, and a placeholder next to the
 port is the one place the team has to edit. The token string is
-`Symbol.for('<X>Port')`, the form the `port` generator writes, so two
-generators of one repository write one token shape. A trailing `-resolver` in
+`Symbol.for('<domain>/<X>Port')`, the owner-prefixed form TD-0017 states
+for 0.6.0 and the `port` generator writes, so two generators of one
+repository write one token shape. A trailing `-resolver` in
 `name` is dropped before the names are derived (`sign-in-resolver`, `sign-in`
 and `SignIn` write the same files); a trailing `-port` is dropped by
 `portNames`.
@@ -98,9 +99,9 @@ The templates end in `.ts.template`.
 - **Put the placeholder shapes in `<x>.dto.ts`.** A DTO file is the wire
   shape; the generator does not know whether the endpoint has one. The
   placeholders sit where the port reads them.
-- **Use TD-0016's `'<context>/<X>Port'` token string.** The `port` generator
-  writes `Symbol.for('<X>Port')`; two forms in one workspace would make a
-  grep for a token miss half of them.
+- **A bare `'<X>Port'` token string.** `Symbol.for` is one registry for the
+  whole application: two contexts with a resolver port of the same name would
+  share a token (TD-0017).
 - **Write the resolver without a shared kernel and let the build fail.** The
   written import would point at a package that does not exist. The error
   names the command that creates it, as ADR-0019 prescribes.

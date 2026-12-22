@@ -244,7 +244,7 @@ export type HttpTransport = KernelHttpTransport;
 
 /** DI token of the port (TD-0001, TD-0017). */
 export const HttpTransport = {
-  $: Symbol.for('HttpTransport') as ServiceIdentifier<HttpTransport>,
+  $: Symbol.for('shared/HttpTransport') as ServiceIdentifier<HttpTransport>,
 };
 
 /** The continuation and the one error of the transport (TD-0027). Types only. */
@@ -255,7 +255,7 @@ export type HttpInterceptor = KernelHttpInterceptor;
 
 /** DI token of the interceptors: multi-bound, every binding runs, in binding order. */
 export const HttpInterceptor = {
-  $: Symbol.for('HttpInterceptor') as ServiceIdentifier<HttpInterceptor>,
+  $: Symbol.for('shared/HttpInterceptor') as ServiceIdentifier<HttpInterceptor>,
 };
 ```
 
@@ -277,7 +277,7 @@ export type EventBus<TEvent extends DomainEvent = DomainEvent> =
 
 /** DI token of the bus (TD-0022), typed like `HttpTransport.$`. */
 export const EventBus = {
-  $: Symbol.for('EventBus') as ServiceIdentifier<EventBus>,
+  $: Symbol.for('shared/EventBus') as ServiceIdentifier<EventBus>,
 };
 ```
 
@@ -440,7 +440,7 @@ The `--layers` option selects which layers to generate — any of `contracts`, `
 
 Dependency injection is [inversify](https://inversify.io/) (v8), per TD-0017:
 
-- `contracts/src/lib/interfaces/<name>-facade.interface.ts` — the `<Name>Facade` type and its token `{ $: Symbol.for('<Name>Facade') as ServiceIdentifier<<Name>Facade> }` (a type-only import of `inversify`).
+- `contracts/src/lib/interfaces/<name>-facade.interface.ts` — the `<Name>Facade` type and its token `{ $: Symbol.for('<name>/<Name>Facade') as ServiceIdentifier<<Name>Facade> }` (a type-only import of `inversify`).
 - `core/src/lib/application/<name>.facade.ts` — `@injectable() class Core<Name>Facade implements <Name>Facade`.
 - `core/src/lib/<name>-core.module.ts` — `<name>CoreModule`, a `ContainerModule` binding `<Name>Facade.$` to `Core<Name>Facade` in singleton scope (ports → adapters and use cases go in the same callback), and `start<Name>(container)`, which starts the domain's long-lived actors and returns the function that stops them. `start<Name>` and its disposer are the domain's lifecycle, called only by the composition root; the `<Name>Facade` interface declares no `initialize`/`start`/`stop`/`shutdown`/`dispose` method (TD-0017). An HTTP interceptor that needs the domain's state is bound in the same callback on `HttpInterceptor.$` and lives in `core/src/lib/infrastructure/interceptors/<x>.interceptor.ts`, outside the barrel; no generator writes it, and `start<Name>` attaches no interceptor (TD-0027, TD-0017).
 - `core/src/index.ts` — exports the module and the hook, **nothing else**: the facade class, use cases, ports and adapters stay inside the library.

@@ -21,5 +21,5 @@ export type <%= typeName %> = Readonly<{
  * resolves to, so a binding or a resolution needs no type argument.
  */
 export const <%= typeName %> = {
-  $: Symbol.for('<%= typeName %>') as ServiceIdentifier<<%= typeName %>>,
+  $: Symbol.for('<%= tokenOwner %>/<%= typeName %>') as ServiceIdentifier<<%= typeName %>>,
 };
