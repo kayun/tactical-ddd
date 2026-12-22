@@ -1,0 +1,220 @@
+/**
+ * Renders the generator templates the contracts and ports rules must accept
+ * (A4.2: "the generated `contracts`, `ports` and `shared/contracts` templates,
+ * rendered with `ejs` in the spec, are valid cases"). Test-only: it lives under
+ * `test/`, outside `src/**` and outside the lib build (ADR-0013), and imports
+ * nothing from `@nx/*` or `@tactical-ddd/*`; the templates are read from disk
+ * as text, the way `rule-harness.spec.ts` reads `packages/nx/adr`.
+ *
+ * It does what devkit's `generateFiles` does: every file of the template
+ * directory is rendered with `ejs`, written under the target directory with a
+ * trailing `.template` dropped and every `__<key>__` replaced by its
+ * substitution. The substitutions are copied by hand from the generators, which
+ * may not be imported here:
+ *
+ * - `domain-contracts` — `domain/domain.ts`, the `generateFiles` call of the
+ *   contracts library (`name`, `interfaceName`, `tokenOwner`, `esm`);
+ * - `shared-contracts` — `shared-kernel/shared-kernel.ts`, the `generateFiles`
+ *   call of `shared/contracts` (`esm`, `prefix`);
+ * - `port` and `config-port` — `port/port.ts`, `portNames` and the
+ *   `substitutions` of the generator (`fileName`, `typeName`, `configName`,
+ *   `placement`, `tokenOwner`, `coreModuleName`).
+ *
+ * Keeping them in step is the job of `render-template.spec.ts`: a template
+ * that reads a substitution missing here fails to render (`x is not defined`).
+ */
+import { readdirSync, readFileSync } from 'node:fs';
+import { join, relative, sep } from 'node:path';
+import { render } from 'ejs';
+
+/** The generator directory of `packages/nx`, read from disk. */
+export const TEMPLATES_ROOT = join(__dirname, '../../nx/src/generators');
+
+export type TemplateGroup =
+  | 'domain-contracts'
+  | 'shared-contracts'
+  | 'port'
+  | 'config-port';
+
+/** The template directory of each group, relative to `TEMPLATES_ROOT`. */
+export const TEMPLATE_DIRECTORIES: Readonly<Record<TemplateGroup, string>> = {
+  'domain-contracts': 'domain/files/contracts',
+  'shared-contracts': 'shared-kernel/files/contracts',
+  port: 'port/files/port',
+  'config-port': 'port/files/config-port',
+};
+
+export interface RenderedTemplate {
+  /** The rendered source. */
+  readonly code: string;
+  /** The workspace-relative POSIX path the generator writes the file to. */
+  readonly filename: string;
+}
+
+export interface RenderOptions {
+  /** The context (`domain`) name, kebab-case. Default `orders`. */
+  readonly context?: string;
+  /**
+   * The port name, kebab-case. Default `payment-gateway` for `port` and
+   * `payment` for `config-port`.
+   */
+  readonly port?: string;
+  /** Where a `port` goes (TD-0025). Default `ports`; ignored by other groups. */
+  readonly placement?: 'core' | 'ports';
+  /** The library is an ES module (barrel specifiers end in `.js`). Default `false`. */
+  readonly esm?: boolean;
+}
+
+/** `payment-gateway` → `PaymentGateway`. */
+function toClassName(kebab: string): string {
+  return kebab
+    .split(/[-_\s]+/)
+    .filter((part) => part !== '')
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .join('');
+}
+
+/** `payment-gateway` → `paymentGateway`. */
+function toPropertyName(kebab: string): string {
+  const className = toClassName(kebab);
+  return className.charAt(0).toLowerCase() + className.slice(1);
+}
+
+/** `value` without `suffix`, unless that would leave nothing (as `port.ts`). */
+function stripSuffix(value: string, suffix: string): string {
+  return value.endsWith(suffix) && value.length > suffix.length
+    ? value.slice(0, -suffix.length)
+    : value;
+}
+
+function toPosix(path: string): string {
+  return path.split(sep).join('/');
+}
+
+/** Every file under `directory`, as POSIX paths relative to it, sorted. */
+export function listTemplateFiles(directory: string): string[] {
+  const absolute = join(TEMPLATES_ROOT, directory);
+  return readdirSync(absolute, { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isFile())
+    .map((entry) =>
+      toPosix(relative(absolute, join(entry.parentPath, entry.name))),
+    )
+    .sort();
+}
+
+/** A TypeScript template: `*.ts` or `*.ts.template` (not the README). */
+export function isTypeScriptTemplate(file: string): boolean {
+  return /\.ts(?:\.template)?$/.test(file);
+}
+
+/**
+ * Renders one template the way `generateFiles` does.
+ *
+ * @param template path relative to `TEMPLATES_ROOT`
+ * @param templateDirectory the directory `generateFiles` is given, relative to
+ *   `TEMPLATES_ROOT`; the file's path inside it is kept under `targetDirectory`
+ * @param targetDirectory the workspace-relative directory the generator writes to
+ */
+export function renderTemplate(
+  template: string,
+  templateDirectory: string,
+  targetDirectory: string,
+  substitutions: Readonly<Record<string, unknown>>,
+): RenderedTemplate {
+  const absolute = join(TEMPLATES_ROOT, template);
+  const code = render(readFileSync(absolute, 'utf-8'), substitutions, {
+    filename: absolute,
+  });
+  let filename = `${targetDirectory}/${toPosix(
+    relative(join(TEMPLATES_ROOT, templateDirectory), absolute),
+  )}`;
+  if (filename.endsWith('.template')) {
+    filename = filename.slice(0, -'.template'.length);
+  }
+  for (const [key, value] of Object.entries(substitutions)) {
+    filename = filename.split(`__${key}__`).join(String(value));
+  }
+  return { code, filename };
+}
+
+interface GroupTarget {
+  readonly targetDirectory: string;
+  readonly substitutions: Readonly<Record<string, unknown>>;
+}
+
+function targetOf(group: TemplateGroup, options: RenderOptions): GroupTarget {
+  const context = options.context ?? 'orders';
+  const esm = options.esm ?? false;
+  const coreModuleName = `${toPropertyName(context)}CoreModule`;
+  switch (group) {
+    case 'domain-contracts':
+      return {
+        targetDirectory: `libs/${context}/contracts`,
+        substitutions: {
+          name: context,
+          interfaceName: `${toClassName(context)}Facade`,
+          tokenOwner: context,
+          esm,
+        },
+      };
+    case 'shared-contracts':
+      return {
+        targetDirectory: 'libs/shared/contracts',
+        substitutions: { esm, prefix: '' },
+      };
+    case 'port': {
+      const placement = options.placement ?? 'ports';
+      const fileName = stripSuffix(options.port ?? 'payment-gateway', '-port');
+      return {
+        targetDirectory:
+          placement === 'core'
+            ? `libs/${context}/core/src/lib/application/ports`
+            : `libs/${context}/ports/src/lib`,
+        substitutions: {
+          fileName,
+          typeName: `${toClassName(fileName)}Port`,
+          configName: '',
+          placement,
+          tokenOwner: context,
+          coreModuleName,
+        },
+      };
+    }
+    case 'config-port': {
+      const base = stripSuffix(
+        stripSuffix(options.port ?? 'payment', '-port'),
+        '-config',
+      );
+      return {
+        targetDirectory: `libs/${context}/ports/src/lib`,
+        substitutions: {
+          fileName: `${base}-config`,
+          typeName: `${toClassName(base)}ConfigPort`,
+          configName: `${toClassName(base)}Config`,
+          placement: 'config',
+          tokenOwner: context,
+          coreModuleName,
+        },
+      };
+    }
+  }
+}
+
+/** Renders every TypeScript template of a group, in path order. */
+export function renderGroup(
+  group: TemplateGroup,
+  options: RenderOptions = {},
+): RenderedTemplate[] {
+  const directory = TEMPLATE_DIRECTORIES[group];
+  const { targetDirectory, substitutions } = targetOf(group, options);
+  return listTemplateFiles(directory)
+    .filter(isTypeScriptTemplate)
+    .map((file) =>
+      renderTemplate(
+        `${directory}/${file}`,
+        directory,
+        targetDirectory,
+        substitutions,
+      ),
+    );
+}

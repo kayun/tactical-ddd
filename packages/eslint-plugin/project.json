@@ -41,8 +41,17 @@
         "^production",
         "{workspaceRoot}/jest.preset.js",
         "{workspaceRoot}/packages/nx/adr/TD-*.md",
+        "{workspaceRoot}/packages/nx/src/generators/domain/files/contracts/**/*",
+        "{workspaceRoot}/packages/nx/src/generators/shared-kernel/files/contracts/**/*",
+        "{workspaceRoot}/packages/nx/src/generators/port/files/**/*",
         {
-          "externalDependencies": ["jest", "@nx/jest", "ts-jest", "@swc/jest"]
+          "externalDependencies": [
+            "jest",
+            "@nx/jest",
+            "ts-jest",
+            "@swc/jest",
+            "ejs"
+          ]
         }
       ]
     },
