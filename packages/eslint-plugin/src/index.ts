@@ -8,6 +8,7 @@ import { coreBarrelExportsTheModule } from './rules/core-barrel-exports-the-modu
 import { domainImportsKernelOnly } from './rules/domain-imports-kernel-only.js';
 import { domainThrowsDomainError } from './rules/domain-throws-domain-error.js';
 import { eventBusReportsErrors } from './rules/event-bus-reports-errors.js';
+import { eventTypePrefixed } from './rules/event-type-prefixed.js';
 import { facadeIsATypeAlias } from './rules/facade-is-a-type-alias.js';
 import { facadeRoleWithoutToken } from './rules/facade-role-without-token.js';
 import { httpTransportInSharedInfrastructure } from './rules/http-transport-in-shared-infrastructure.js';
@@ -21,6 +22,7 @@ import { noContainerInFeatures } from './rules/no-container-in-features.js';
 import { noDevTimeImport } from './rules/no-dev-time-import.js';
 import { noExplicitInjectionType } from './rules/no-explicit-injection-type.js';
 import { noFacadeInUseCase } from './rules/no-facade-in-use-case.js';
+import { noForeignEventEmitter } from './rules/no-foreign-event-emitter.js';
 import { noHttpErrorInApplication } from './rules/no-http-error-in-application.js';
 import { noHttpInStartHook } from './rules/no-http-in-start-hook.js';
 import { noLifecycleOnFacade } from './rules/no-lifecycle-on-facade.js';
@@ -44,6 +46,7 @@ const plugin = {
     'domain-imports-kernel-only': domainImportsKernelOnly,
     'domain-throws-domain-error': domainThrowsDomainError,
     'event-bus-reports-errors': eventBusReportsErrors,
+    'event-type-prefixed': eventTypePrefixed,
     'facade-is-a-type-alias': facadeIsATypeAlias,
     'facade-role-without-token': facadeRoleWithoutToken,
     'http-transport-in-shared-infrastructure':
@@ -58,6 +61,7 @@ const plugin = {
     'no-dev-time-import': noDevTimeImport,
     'no-explicit-injection-type': noExplicitInjectionType,
     'no-facade-in-use-case': noFacadeInUseCase,
+    'no-foreign-event-emitter': noForeignEventEmitter,
     'no-http-error-in-application': noHttpErrorInApplication,
     'no-http-in-start-hook': noHttpInStartHook,
     'no-lifecycle-on-facade': noLifecycleOnFacade,

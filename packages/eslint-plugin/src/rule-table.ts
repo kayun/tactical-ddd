@@ -121,6 +121,10 @@ export const RULE_TABLE: Readonly<Record<string, RuleTableRow>> = {
       'application',
     ],
   },
+  'event-type-prefixed': {
+    cites: [{ record: 'TD-0022', signals: [6] }],
+    layers: ['contracts'],
+  },
   'facade-is-a-type-alias': {
     cites: [{ record: 'TD-0002', signals: [6] }],
     layers: ['contracts'],
@@ -210,6 +214,10 @@ export const RULE_TABLE: Readonly<Record<string, RuleTableRow>> = {
   'no-facade-in-use-case': {
     cites: [{ record: 'TD-0002', signals: [5] }],
     layers: ['core'],
+  },
+  'no-foreign-event-emitter': {
+    cites: [{ record: 'TD-0022', signals: [9] }],
+    layers: ['contracts', 'core'],
   },
   'no-http-error-in-application': {
     cites: [

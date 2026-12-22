@@ -255,6 +255,30 @@ const bus = new DomainEventBus<AppEvent>({
 
 **Opting out:** set `'@tactical-ddd/event-bus-reports-errors': 'off'` in the config block of the library or application concerned and record why in the workspace's `docs/adr/`. Never use an inline `eslint-disable` (TD-0028).
 
+### `@tactical-ddd/event-type-prefixed`
+
+A fact a context publishes carries the context's name as the prefix of its `type`. It reports, with one message:
+
+- [TD-0022](https://github.com/kayun/tactical-ddd/blob/main/packages/nx/adr/TD-0022-one-event-bus-per-composition-root.md), Signals #6 (the prefix clause): the first type argument of `DomainEvent<'…', …>` (imported from `@tactical-ddd/core`, under any local name) is a string literal type that does not start with `<context>.`, where `<context>` is the directory above the contracts library (TD-0019).
+
+**The other clauses of the bullet:** a `type` that no `.on('` call handles is the workspace check `event-has-handler`, and a payload field typed `Date`, a class, a value object or an entity is left to review (TD-0028).
+
+**Where it is enabled:** the `contracts` libraries of a context (`libs/<context>/contracts`). Shared contracts hold no fact (TD-0005), and specs (`*.spec.*`, `*.test.*`) and ESLint configs are not checked. The file name is not read: every source file of the library is checked.
+
+**What it leaves alone:** a template literal type or a type alias as the first argument, a qualified `core.DomainEvent`, a `DomainEvent` imported from elsewhere, and any other event shape.
+
+```ts
+// libs/orders/contracts/src/lib/events/order-placed.event.ts
+export type OrderPlaced = DomainEvent<'OrderPlaced', { id: string }>; // reported: TD-0022
+```
+
+```ts
+// libs/orders/contracts/src/lib/events/order-placed.event.ts
+export type OrderPlaced = DomainEvent<'orders.OrderPlaced', { id: string }>; // allowed
+```
+
+**Opting out:** set `'@tactical-ddd/event-type-prefixed': 'off'` in the config block of the library concerned and record why in the workspace's `docs/adr/`. Never use an inline `eslint-disable` (TD-0028).
+
 ### `@tactical-ddd/facade-is-a-type-alias`
 
 A facade is a `type` alias, never an `interface`. It reports, with one message:
@@ -608,6 +632,28 @@ export class PlaceOrderUseCase implements UseCase<[], Promise<void>> {
 ```
 
 **Opting out:** set `'@tactical-ddd/no-facade-in-use-case': 'off'` in the config block of the library concerned and record why in the workspace's `docs/adr/`. Never use an inline `eslint-disable` (TD-0028).
+
+### `@tactical-ddd/no-foreign-event-emitter`
+
+A `core` or `contracts` library publishes and subscribes through the kernel's `EventBus`, never through a framework emitter. It reports, with one message:
+
+- [TD-0022](https://github.com/kayun/tactical-ddd/blob/main/packages/nx/adr/TD-0022-one-event-bus-per-composition-root.md), Signals #9: the module specifier `eventemitter2`, `events` or `mitt`, or a subpath of one (`events/…`), in `import … from` (`import type` included), `export … from`, `export * from`, `import('…')` and `require('…')` with a string literal, and `import x = require('…')`.
+
+**Where it is enabled:** the `core` and `contracts` libraries, shared contracts included. Specs and `*.testing.*` files are checked too, since the bullet exempts neither; ESLint configs are not.
+
+**What it leaves alone:** `node:events`, which the `no-restricted-imports` `node:*` block the `domain` and `shared-kernel` generators write into every `contracts`, `ports` and `core` library already rejects (TD-0021), so one import gives one report; a `typeof import('…')` type query; a specifier that is not a string literal; and a package that only starts with one of the names (`events-utils`).
+
+```ts
+// libs/orders/core/src/lib/application/place-order.use-case.ts
+import { EventEmitter2 } from 'eventemitter2'; // reported: TD-0022
+```
+
+```ts
+// libs/orders/core/src/lib/application/place-order.use-case.ts
+import { EventBus } from '@org/shared-contracts'; // allowed
+```
+
+**Opting out:** set `'@tactical-ddd/no-foreign-event-emitter': 'off'` in the config block of the library concerned and record why in the workspace's `docs/adr/`. Never use an inline `eslint-disable` (TD-0028).
 
 ### `@tactical-ddd/no-http-error-in-application`
 
