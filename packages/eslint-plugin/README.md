@@ -463,6 +463,31 @@ container.load(ordersFeaturesModule); // allowed
 
 **Opting out:** set `'@tactical-ddd/module-spec-loads-its-sibling': 'off'` in the config block of the library concerned and record why in the workspace's `docs/adr/`. Never use an inline `eslint-disable` (TD-0028).
 
+### `@tactical-ddd/no-boundary-rule-disable`
+
+A boundary is fixed by moving code or introducing a contract, never by switching the rule that enforces it off inline. It reads every `eslint-disable`, `eslint-disable-line` and `eslint-disable-next-line` directive, in a line or a block comment, and reports each rule it names, with one message per clause:
+
+- [TD-0006](https://github.com/kayun/tactical-ddd/blob/main/packages/nx/adr/TD-0006-boundaries-enforced-by-tags.md), Signals #2: a directive naming `@nx/enforce-module-boundaries`, anywhere, or naming `no-restricted-imports` outside the libraries below.
+- [TD-0021](https://github.com/kayun/tactical-ddd/blob/main/packages/nx/adr/TD-0021-platform-boundaries-are-tag-rules.md), Signals #3: a directive naming `no-restricted-imports` in a library kept free of Node built-ins, read from its directory: a `core`, `contracts` or `ports` library, or a library with the `-web` or `-native` suffix. An application's platform is a tag, not a path fact, so a directive in an application file cites TD-0006.
+
+**Where it is enabled:** every library layer (`contracts`, `ports`, `core`, `ui`, `features`, `infrastructure`, `utils`) and the application; every file of those blocks is checked, specs, `*.testing.*` files and ESLint configs included.
+
+**What it leaves alone:** a bare `eslint-disable` with no rule list (the bullets name the rules), a directive naming any other rule, `eslint-enable`, a JSDoc block and a plain comment that only mentions a rule name. A directive naming this rule itself in the `eslint-disable` or `eslint-disable-line` form suppresses its own report, since it covers its own position; closing that gap is a matter for the generated config (`linterOptions`), not this rule.
+
+```ts
+// libs/orders/features/src/lib/orders-page.tsx
+// eslint-disable-next-line @nx/enforce-module-boundaries
+import { OrdersRepository } from '@org/orders-core'; // reported: TD-0006
+```
+
+```ts
+// libs/orders/core/src/lib/application/export-orders.ts
+/* eslint-disable no-restricted-imports -- needs the file system */ // reported: TD-0021
+import { writeFile } from 'node:fs/promises';
+```
+
+**Opting out:** set `'@tactical-ddd/no-boundary-rule-disable': 'off'` in the config block of the library or application concerned and record why in the workspace's `docs/adr/`. Never use an inline `eslint-disable` (TD-0028).
+
 ### `@tactical-ddd/no-bus-in-repository`
 
 A repository writes; announcing the write is the use case's job. It reports, with one message:
@@ -757,6 +782,29 @@ export const ordersCoreModule = new ContainerModule((options) => {
 ```
 
 **Opting out:** set `'@tactical-ddd/no-http-in-start-hook': 'off'` in the config block of the library concerned and record why in the workspace's `docs/adr/`. Never use an inline `eslint-disable` (TD-0028).
+
+### `@tactical-ddd/no-inline-disable`
+
+A `@tactical-ddd/*` report is fixed by moving or rewriting the code; a team that opts out does it in the library's ESLint config, with a line in its `docs/adr/`, never inline. It reports, with one message:
+
+- [TD-0028](https://github.com/kayun/tactical-ddd/blob/main/packages/nx/adr/TD-0028-a-signal-one-file-decides-is-a-lint-rule.md), Signals #1: an `eslint-disable`, `eslint-disable-line` or `eslint-disable-next-line` directive, in a line or a block comment, naming a `@tactical-ddd/` rule in a file under `libs/**` or `apps/**`. Each `@tactical-ddd/` name in a comma list is reported on its own; the `-- reason` suffix is not read as a name.
+
+**Where it is enabled:** every library layer (`contracts`, `ports`, `core`, `ui`, `features`, `infrastructure`, `utils`) and the application; every file under `libs/**` and `apps/**` is checked, specs, `*.testing.*` files and ESLint configs included. A file elsewhere (`tools/**`, the workspace root) is not.
+
+**What it leaves alone:** a bare `eslint-disable` with no rule list (the bullet names the rule), a directive naming another plugin's rule, `eslint-enable`, a JSDoc block and a plain comment that only mentions a rule name. A directive naming this rule itself in the `eslint-disable` or `eslint-disable-line` form suppresses its own report, since it covers its own position; closing that gap is a matter for the generated config (`linterOptions`), not this rule.
+
+```ts
+// libs/orders/contracts/src/lib/orders.facade.ts
+// eslint-disable-next-line @tactical-ddd/contracts-types-only
+export const DEFAULT_PAGE_SIZE = 20; // reported: TD-0028
+```
+
+```ts
+// libs/orders/contracts/eslint.config.mjs: the opt-out, with its line in docs/adr/
+rules: { '@tactical-ddd/contracts-types-only': 'off' } // allowed
+```
+
+**Opting out:** set `'@tactical-ddd/no-inline-disable': 'off'` in the config block of the library or application concerned and record why in the workspace's `docs/adr/`. Never use an inline `eslint-disable` (TD-0028).
 
 ### `@tactical-ddd/no-lifecycle-on-facade`
 

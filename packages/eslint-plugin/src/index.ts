@@ -16,6 +16,7 @@ import { injectEveryConstructorParameter } from './rules/inject-every-constructo
 import { interceptorsBoundByTheModule } from './rules/interceptors-bound-by-the-module.js';
 import { loadableByConstructors } from './rules/loadable-by-constructors.js';
 import { moduleSpecLoadsItsSibling } from './rules/module-spec-loads-its-sibling.js';
+import { noBoundaryRuleDisable } from './rules/no-boundary-rule-disable.js';
 import { noBusInRepository } from './rules/no-bus-in-repository.js';
 import { noBusSubclass } from './rules/no-bus-subclass.js';
 import { noConfigPortInContracts } from './rules/no-config-port-in-contracts.js';
@@ -26,6 +27,7 @@ import { noFacadeInUseCase } from './rules/no-facade-in-use-case.js';
 import { noForeignEventEmitter } from './rules/no-foreign-event-emitter.js';
 import { noHttpErrorInApplication } from './rules/no-http-error-in-application.js';
 import { noHttpInStartHook } from './rules/no-http-in-start-hook.js';
+import { noInlineDisable } from './rules/no-inline-disable.js';
 import { noLifecycleOnFacade } from './rules/no-lifecycle-on-facade.js';
 import { noReflectMetadata } from './rules/no-reflect-metadata.js';
 import { noResolverPortOutsideCore } from './rules/no-resolver-port-outside-core.js';
@@ -56,6 +58,7 @@ const plugin = {
     'interceptors-bound-by-the-module': interceptorsBoundByTheModule,
     'loadable-by-constructors': loadableByConstructors,
     'module-spec-loads-its-sibling': moduleSpecLoadsItsSibling,
+    'no-boundary-rule-disable': noBoundaryRuleDisable,
     'no-bus-in-repository': noBusInRepository,
     'no-bus-subclass': noBusSubclass,
     'no-config-port-in-contracts': noConfigPortInContracts,
@@ -66,6 +69,7 @@ const plugin = {
     'no-foreign-event-emitter': noForeignEventEmitter,
     'no-http-error-in-application': noHttpErrorInApplication,
     'no-http-in-start-hook': noHttpInStartHook,
+    'no-inline-disable': noInlineDisable,
     'no-lifecycle-on-facade': noLifecycleOnFacade,
     'no-reflect-metadata': noReflectMetadata,
     'no-resolver-port-outside-core': noResolverPortOutsideCore,

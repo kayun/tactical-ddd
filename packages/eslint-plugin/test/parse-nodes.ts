@@ -39,3 +39,13 @@ export function parseNodes(code: string): TSESTree.Node[] {
   visit(ast);
   return nodes;
 }
+
+/** Every comment of `code` in source order, as `sourceCode.getAllComments()` gives them. */
+export function parseComments(code: string): TSESTree.Comment[] {
+  const { ast } = parseForESLint(code, {
+    ecmaVersion: 2022,
+    sourceType: 'module',
+    comment: true,
+  });
+  return ast.comments ?? [];
+}

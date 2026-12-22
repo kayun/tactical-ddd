@@ -170,6 +170,22 @@ export const RULE_TABLE: Readonly<Record<string, RuleTableRow>> = {
       'utils',
     ],
   },
+  'no-boundary-rule-disable': {
+    cites: [
+      { record: 'TD-0006', signals: [2] },
+      { record: 'TD-0021', signals: [3] },
+    ],
+    layers: [
+      'contracts',
+      'ports',
+      'core',
+      'ui',
+      'features',
+      'infrastructure',
+      'utils',
+      'application',
+    ],
+  },
   'no-bus-in-repository': {
     cites: [{ record: 'TD-0015', signals: [1] }],
     layers: ['core', 'infrastructure'],
@@ -236,6 +252,19 @@ export const RULE_TABLE: Readonly<Record<string, RuleTableRow>> = {
       { record: 'TD-0027', signals: [2] },
     ],
     layers: ['core'],
+  },
+  'no-inline-disable': {
+    cites: [{ record: 'TD-0028', signals: [1] }],
+    layers: [
+      'contracts',
+      'ports',
+      'core',
+      'ui',
+      'features',
+      'infrastructure',
+      'utils',
+      'application',
+    ],
   },
   'no-lifecycle-on-facade': {
     cites: [{ record: 'TD-0017', signals: [12] }],
