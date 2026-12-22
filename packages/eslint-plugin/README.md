@@ -111,3 +111,35 @@ import { Container } from 'inversify'; // allowed
 ```
 
 **Opting out:** set `'@tactical-ddd/no-reflect-metadata': 'off'` in the config block of the library concerned and record why in the workspace's `docs/adr/`. Never use an inline `eslint-disable` (TD-0028).
+
+### `@tactical-ddd/ports-types-only`
+
+A `ports` library holds port types and their `$` tokens only. It reports, with one message per bullet:
+
+- [TD-0024](https://github.com/kayun/tactical-ddd/blob/main/packages/nx/adr/TD-0024-a-contexts-ports-live-in-its-ports-library.md), Signals #6: `class`, `function`, `@injectable` or an import without `type` from a package. `class` and `function` are the keywords: a class declaration or expression, a function declaration, a `function` expression, a `declare function`. `@injectable` sits on a class, so it is reported once, through that class (`an @injectable class`). A package is any bare specifier; an `import`, `export … from` or `export * from` of one that is not type-only is reported, and the message names the source.
+- [TD-0017](https://github.com/kayun/tactical-ddd/blob/main/packages/nx/adr/TD-0017-inversify-is-the-container.md), Signals #6, its ports clause: any import from `inversify`, value or type-only. A value import of `inversify` also fits TD-0024 #6, but TD-0017 #6 is the bullet that names `inversify`, so it is reported there only and one import never gets both messages. The contracts clause is `@tactical-ddd/contracts-types-only`'s.
+
+**Where it is enabled:** the `ports` layer, every source file under `src/`, specs and `*.testing.*` files included (TD-0024 #6 names no exemption, and the library has no `*.spec.ts`); the ESLint config is not checked.
+
+**What it leaves alone:** `type` and `interface` declarations, the `$` token object (`{ $: Symbol.for(…) as ServiceToken<…> }`), arrow functions and method signatures, type-only imports and re-exports (`import type`, `export type`, or inline `type` specifiers only), relative imports such as the barrel's `export * from './lib/x.port'`, `import()` expressions, `import x = require()`, `@inversifyjs/*` packages, file names (TD-0024 #3 is review) and which library an import reaches: a cross-context `-ports` import is `@nx/enforce-module-boundaries`'s (TD-0024 #1, #2).
+
+```ts
+// libs/orders/ports/src/lib/draft-storage.port.ts
+import { injectable } from 'inversify'; // reported: TD-0017
+import { ServiceToken } from '@tactical-ddd/core'; // reported: TD-0024
+@injectable()
+export class DraftStorage {} // reported: TD-0024
+```
+
+```ts
+// libs/orders/ports/src/lib/draft-storage.port.ts
+import type { ServiceToken } from '@tactical-ddd/core'; // allowed
+export type DraftStoragePort = Readonly<{
+  save(draft: string): Promise<void>;
+}>;
+export const DraftStoragePort = {
+  $: Symbol.for('orders/DraftStoragePort') as ServiceToken<DraftStoragePort>, // allowed
+};
+```
+
+**Opting out:** set `'@tactical-ddd/ports-types-only': 'off'` in the config block of the library concerned and record why in the workspace's `docs/adr/`. Never use an inline `eslint-disable` (TD-0028).

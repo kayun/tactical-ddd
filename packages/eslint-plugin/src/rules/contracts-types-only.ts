@@ -46,6 +46,12 @@
 import { AST_NODE_TYPES, type TSESTree } from '@typescript-eslint/utils';
 import { createRule } from '../utils/create-rule.js';
 import { filePathOf } from '../utils/file-path.js';
+import {
+  hasFunctionKeyword,
+  isPackage,
+  isValueImport,
+  type ModuleNode,
+} from '../utils/module-syntax.js';
 
 type MessageId =
   | 'valueImportFromKernel'
@@ -59,48 +65,7 @@ const KERNEL = '@tactical-ddd/core';
 const INVERSIFY = 'inversify';
 const VALUE_OBJECT = 'ValueObject';
 
-type ModuleNode =
-  | TSESTree.ImportDeclaration
-  | TSESTree.ExportNamedDeclaration
-  | TSESTree.ExportAllDeclaration;
-
 type ClassNode = TSESTree.ClassDeclaration | TSESTree.ClassExpression;
-
-function isPackage(source: string, name: string): boolean {
-  return source === name || source.startsWith(`${name}/`);
-}
-
-/**
- * True unless the declaration is `import type`/`export type`, or every one
- * of its (at least one) specifiers is an inline `type` specifier. A
- * side-effect import, `export *` and a value re-export are value imports.
- */
-function isValueImport(node: ModuleNode): boolean {
-  switch (node.type) {
-    case AST_NODE_TYPES.ImportDeclaration: {
-      if (node.importKind === 'type') return false;
-      const { specifiers } = node;
-      return !(
-        specifiers.length > 0 &&
-        specifiers.every(
-          (specifier) =>
-            specifier.type === AST_NODE_TYPES.ImportSpecifier &&
-            specifier.importKind === 'type',
-        )
-      );
-    }
-    case AST_NODE_TYPES.ExportNamedDeclaration: {
-      if (node.exportKind === 'type') return false;
-      const { specifiers } = node;
-      return !(
-        specifiers.length > 0 &&
-        specifiers.every((specifier) => specifier.exportKind === 'type')
-      );
-    }
-    case AST_NODE_TYPES.ExportAllDeclaration:
-      return node.exportKind !== 'type';
-  }
-}
 
 function extendsValueObject(node: ClassNode): boolean {
   const { superClass } = node;
@@ -152,17 +117,6 @@ function isNumericLiteral(node: TSESTree.Expression): boolean {
   return (
     node.type === AST_NODE_TYPES.Literal &&
     (typeof node.value === 'number' || typeof node.value === 'bigint')
-  );
-}
-
-/** `function` written as such, not a class or object method. */
-function hasFunctionKeyword(node: TSESTree.FunctionExpression): boolean {
-  const { parent } = node;
-  if (parent.type === AST_NODE_TYPES.MethodDefinition) return false;
-  return !(
-    parent.type === AST_NODE_TYPES.Property &&
-    parent.value === node &&
-    (parent.method || parent.kind !== 'init')
   );
 }
 

@@ -81,4 +81,11 @@ export const RULE_TABLE: Readonly<Record<string, RuleTableRow>> = {
       'application',
     ],
   },
+  'ports-types-only': {
+    cites: [
+      { record: 'TD-0024', signals: [6] },
+      { record: 'TD-0017', signals: [6] },
+    ],
+    layers: ['ports'],
+  },
 };

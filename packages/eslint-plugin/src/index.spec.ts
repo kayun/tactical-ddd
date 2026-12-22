@@ -21,6 +21,7 @@ describe('@tactical-ddd/eslint-plugin', () => {
       'contracts-types-only',
       'no-dev-time-import',
       'no-reflect-metadata',
+      'ports-types-only',
     ]);
   });
 });
