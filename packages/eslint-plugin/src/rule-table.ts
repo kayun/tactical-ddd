@@ -44,6 +44,14 @@ export interface RuleTableRow {
 }
 
 export const RULE_TABLE: Readonly<Record<string, RuleTableRow>> = {
+  'contracts-types-only': {
+    cites: [
+      { record: 'TD-0001', signals: [1, 2, 3, 4] },
+      { record: 'TD-0011', signals: [7] },
+      { record: 'TD-0017', signals: [6] },
+    ],
+    layers: ['contracts'],
+  },
   'no-dev-time-import': {
     cites: [
       { record: 'TD-0007', signals: [1] },

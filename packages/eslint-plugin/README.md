@@ -20,6 +20,48 @@ The `@tactical-ddd/nx` generators will write the `@tactical-ddd/*` rule keys int
 
 ## Rules
 
+### `@tactical-ddd/contracts-types-only`
+
+A `contracts` library holds types, DI tokens and string enums only. It reports, with one message per bullet:
+
+- [TD-0001](https://github.com/kayun/tactical-ddd/blob/main/packages/nx/adr/TD-0001-contracts-contain-types-only.md), Signals #1, its value-import half: a value import from `@tactical-ddd/core` (or a subpath). The other half, an import of a non-contracts library, is `@nx/enforce-module-boundaries`'s (TD-0006 tags), not this rule's.
+- [TD-0001](https://github.com/kayun/tactical-ddd/blob/main/packages/nx/adr/TD-0001-contracts-contain-types-only.md), Signals #2: a value import of `inversify`, including a side-effect `import 'inversify'`.
+- [TD-0001](https://github.com/kayun/tactical-ddd/blob/main/packages/nx/adr/TD-0001-contracts-contain-types-only.md), Signals #3: the `class` or `function` keyword — a class declaration or expression (`declare class` included), a function declaration, a `function` expression, a `declare function`.
+- [TD-0001](https://github.com/kayun/tactical-ddd/blob/main/packages/nx/adr/TD-0001-contracts-contain-types-only.md), Signals #4: an enum member with no initializer or a numeric literal one, and an enum merged with a `namespace` of the same name.
+- [TD-0011](https://github.com/kayun/tactical-ddd/blob/main/packages/nx/adr/TD-0011-one-primitive-per-concept.md), Signals #7, its lint half: an exported class that `extends ValueObject`. It gets this message instead of the TD-0001 one. The other half, a DTO that grew methods, is left to review.
+- [TD-0017](https://github.com/kayun/tactical-ddd/blob/main/packages/nx/adr/TD-0017-inversify-is-the-container.md), Signals #6, its contracts clause: a type-only import from `inversify`. A value import of `inversify` is reported under TD-0001 #2 instead, as TD-0017's Consequences say, so one import never gets both messages. The ports clause is `@tactical-ddd/ports-types-only`'s.
+
+The reported constructs are `import` declarations, `export … from` and `export * from` declarations of those two packages, class and function nodes, enum members and namespaces merged with an enum.
+
+**Where it is enabled:** the `contracts` layer (`contracts` and `contracts-<platform>` libraries), source files under `src/` only, `*.testing.*` files included; specs and ESLint configs are not checked.
+
+**What it leaves alone:** string enums, `type` and `interface` declarations, `Symbol.for(…) as ServiceToken<…>` tokens, type-only imports and re-exports of `@tactical-ddd/core` (`import type`, `export type`, or inline `type` specifiers only), arrow functions and method signatures, a namespace not merged with an enum, an enum initializer only types could decide (an identifier, an expression), `import()` expressions, `@inversifyjs/*` packages and imports of other contracts libraries.
+
+```ts
+// libs/orders/contracts/src/lib/orders.contract.ts
+import { injectable } from 'inversify'; // reported: TD-0001
+export class Order {} // reported: TD-0001
+export enum Status {
+  Open, // reported: TD-0001
+}
+```
+
+```ts
+// libs/orders/contracts/src/lib/orders.contract.ts
+import type { ServiceToken } from '@tactical-ddd/core'; // allowed
+export enum Status {
+  Open = 'open', // allowed
+}
+export interface OrdersFacade {
+  readonly status: Status;
+}
+export const OrdersFacade = {
+  $: Symbol.for('orders/OrdersFacade') as ServiceToken<OrdersFacade>, // allowed
+};
+```
+
+**Opting out:** set `'@tactical-ddd/contracts-types-only': 'off'` in the config block of the library concerned and record why in the workspace's `docs/adr/`. Never use an inline `eslint-disable` (TD-0028).
+
 ### `@tactical-ddd/no-dev-time-import`
 
 Library and application source code does not import the dev-time packages of the ecosystem. It reports, one message per record:

@@ -18,6 +18,7 @@ describe('@tactical-ddd/eslint-plugin', () => {
 
   it('ships its rules', () => {
     expect(Object.keys(plugin.rules)).toEqual([
+      'contracts-types-only',
       'no-dev-time-import',
       'no-reflect-metadata',
     ]);
