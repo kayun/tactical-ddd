@@ -721,4 +721,88 @@ describe('event generator', () => {
       );
     });
   });
+
+  describe('module spec (TD-0017)', () => {
+    /** Whitespace dropped, so the assertions do not depend on Prettier's wrapping. */
+    const squash = (text: string): string => text.replace(/\s+/g, '');
+    const count = (text: string, needle: string): number =>
+      squash(text).split(squash(needle)).length - 1;
+    const warned = (): string =>
+      warn.mock.calls.map(([line]) => String(line)).join('\n');
+    const HAND_WRITTEN = `describe('module', () => {
+  it('is hand-written', () => {
+    expect(true).toBe(true);
+  });
+});
+`;
+
+    const MODULE_SPEC = `${BILLING_CORE}/src/lib/billing-core.module.spec.ts`;
+    const line = (className: string): string =>
+      `expect(container.get(${className})).toBeInstanceOf(${className});`;
+    const DOUBLE =
+      'container.bind(EventBus.$).toConstantValue(new DomainEventBus({ ' +
+      'onError: (error, event) => { console.error({ eventType: event.type, error }); } }));';
+
+    beforeEach(async () => {
+      await sharedKernel();
+      await domain('orders');
+      await domain('billing');
+      log.mockClear();
+      warn.mockClear();
+    });
+
+    it('resolves each handler once and binds one real bus before the load (TD-0022)', async () => {
+      await run();
+      await run({ name: 'order-shipped' });
+
+      const spec = read(MODULE_SPEC);
+      expect(count(spec, line('OrderPlacedEventHandler'))).toBe(1);
+      expect(count(spec, line('OrderShippedEventHandler'))).toBe(1);
+      expect(count(spec, DOUBLE)).toBe(1);
+      expect(squash(spec).indexOf(squash(DOUBLE))).toBeLessThan(
+        squash(spec).indexOf('container.load('),
+      );
+      expect(spec).toContain(
+        `import { EventBus } from '${sharedContracts()}';`,
+      );
+      expect(spec).toContain(
+        "import { DomainEventBus } from '@tactical-ddd/core';",
+      );
+
+      await run();
+      await run({ name: 'order-shipped' });
+      expect(read(MODULE_SPEC)).toBe(spec);
+    });
+
+    it('logs the lines for a spec it does not recognise and leaves it byte-identical', async () => {
+      tree.write(MODULE_SPEC, HAND_WRITTEN);
+
+      await run();
+
+      expect(tree.exists(HANDLER)).toBe(true);
+      expect(read(MODULE_SPEC)).toBe(HAND_WRITTEN);
+      expect(warned()).toContain(MODULE_SPEC);
+      expect(count(warned(), line('OrderPlacedEventHandler'))).toBe(1);
+      expect(count(warned(), DOUBLE)).toBe(1);
+    });
+
+    it('leaves the spec byte-identical when the module is unrecognised', async () => {
+      const scaffolded = read(MODULE_SPEC);
+      tree.write(
+        BILLING_MODULE,
+        'export const billingCoreModule = undefined;\n',
+      );
+
+      await run();
+
+      expect(tree.exists(HANDLER)).toBe(true);
+      expect(read(MODULE_SPEC)).toBe(scaffolded);
+      // The warning names the module only: no spec line for a binding the
+      // module does not hold.
+      expect(warned()).toContain(BILLING_MODULE);
+      expect(warned()).not.toContain(MODULE_SPEC);
+      expect(count(warned(), line('OrderPlacedEventHandler'))).toBe(0);
+      expect(count(warned(), DOUBLE)).toBe(0);
+    });
+  });
 });

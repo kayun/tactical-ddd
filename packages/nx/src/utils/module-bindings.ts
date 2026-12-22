@@ -156,6 +156,37 @@ export function addBinding(
 }
 
 /**
+ * Whether the `ContainerModule` of `modulePath` binds `token` (and, when
+ * `target` is given, binds it `.to(<target>)`); `false` for a missing module
+ * or one not in the shape {@link addBinding} edits. The module spec helper
+ * asks it, so only this file parses a `*.module.ts` (ADR-0014).
+ */
+export function moduleBinds(
+  tree: Tree,
+  modulePath: string,
+  token: string,
+  target?: string,
+): boolean {
+  const source = tree.read(modulePath, 'utf-8');
+  if (source === null) {
+    return false;
+  }
+  const ts = loadEnsureTypescript()();
+  const sourceFile = ts.createSourceFile(
+    modulePath,
+    source,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS,
+  );
+  const callback = findCallback(ts, sourceFile);
+  if (callback === undefined || !ts.isBlock(callback.body)) {
+    return false;
+  }
+  return hasBinding(ts, sourceFile, callback.body, token, target);
+}
+
+/**
  * The `import { <name> } from '<from>';` lines `imports` still need, every name
  * being used as a value; `undefined` when a name is already imported only as a
  * type or from another specifier, or planned twice from two specifiers: the

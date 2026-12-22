@@ -7,6 +7,7 @@ import { declareWorkspacePackage } from '../../utils/declare-dependencies';
 import { elementNames, generateElementFiles } from '../../utils/element-files';
 import { info, warning } from '../../utils/logger';
 import { addBinding } from '../../utils/module-bindings';
+import { resolveInModuleSpec } from '../../utils/module-spec-resolutions';
 import {
   type ContextLibrary,
   resolveContext,
@@ -131,6 +132,7 @@ export async function resolverGenerator(
     resolverClass: `${className}Resolver`,
     resolverDirectory: resolversDirectory,
     resolverFile: `${fileName}.resolver${suffix}`,
+    contractsImport: contracts.importPath,
   });
 
   // The resolver imports `HttpTransport` from the shared contracts package.
@@ -181,6 +183,7 @@ function bindResolver(
     resolverClass: string;
     resolverDirectory: string;
     resolverFile: string;
+    contractsImport: string;
   },
 ): void {
   const { modulePath } = core;
@@ -216,11 +219,28 @@ function bindResolver(
   const result = addBinding(tree, modulePath, { imports, call, token });
   if (result === 'added') {
     info(`Bound ${token} to ${resolver.resolverClass} in ${modulePath}.`);
-  } else if (result === 'unrecognised') {
+  }
+  if (result === 'unrecognised') {
     warning(
       `${modulePath} is not in a shape the generator can edit; add these ` +
         `lines to it by hand:\n  ${lines}`,
     );
+  } else {
+    // Each binding is resolved in the module spec; the transport the resolver
+    // injects is bound by the composition root, so the spec binds a double
+    // (TD-0017).
+    resolveInModuleSpec(tree, modulePath, {
+      imports,
+      token,
+      target: resolver.resolverClass,
+      doubles: [
+        {
+          token: 'HttpTransport.$',
+          value: `{ send: () => Promise.reject(new Error('No HTTP transport in this spec.')) }`,
+          imports: [{ name: 'HttpTransport', from: resolver.contractsImport }],
+        },
+      ],
+    });
   }
 }
 

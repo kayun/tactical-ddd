@@ -351,4 +351,68 @@ describe('use-case generator', () => {
       ),
     ).toBe(1);
   });
+
+  describe('module spec (TD-0017)', () => {
+    /** Whitespace dropped, so the assertions do not depend on Prettier's wrapping. */
+    const squash = (text: string): string => text.replace(/\s+/g, '');
+    const count = (text: string, needle: string): number =>
+      squash(text).split(squash(needle)).length - 1;
+    const warned = (): string =>
+      warn.mock.calls.map(([line]) => String(line)).join('\n');
+    const HAND_WRITTEN = `describe('module', () => {
+  it('is hand-written', () => {
+    expect(true).toBe(true);
+  });
+});
+`;
+
+    const MODULE_SPEC = `${CORE}/src/lib/orders-core.module.spec.ts`;
+    const LINE =
+      'expect(container.get(PlaceOrderUseCase)).toBeInstanceOf(PlaceOrderUseCase);';
+
+    beforeEach(async () => {
+      await domain();
+      log.mockClear();
+      warn.mockClear();
+    });
+
+    it('resolves the use case once, and a second run is a no-op', async () => {
+      await run();
+
+      const spec = read(MODULE_SPEC);
+      expect(count(spec, LINE)).toBe(1);
+      expect(spec).toContain(
+        "import { PlaceOrderUseCase } from './application/use-cases/place-order.use-case';",
+      );
+
+      await run();
+      expect(read(MODULE_SPEC)).toBe(spec);
+    });
+
+    it('logs the lines for a spec it does not recognise and leaves it byte-identical', async () => {
+      tree.write(MODULE_SPEC, HAND_WRITTEN);
+
+      await run();
+
+      expect(tree.exists(USE_CASE)).toBe(true);
+      expect(read(MODULE_SPEC)).toBe(HAND_WRITTEN);
+      expect(warned()).toContain(MODULE_SPEC);
+      expect(count(warned(), LINE)).toBe(1);
+    });
+
+    it('leaves the spec byte-identical when the module is unrecognised', async () => {
+      const scaffolded = read(MODULE_SPEC);
+      tree.write(MODULE, 'export const ordersCoreModule = undefined;\n');
+
+      await run();
+
+      expect(tree.exists(USE_CASE)).toBe(true);
+      expect(read(MODULE_SPEC)).toBe(scaffolded);
+      // The warning names the module only: no spec line for a binding the
+      // module does not hold.
+      expect(warned()).toContain(MODULE);
+      expect(warned()).not.toContain(MODULE_SPEC);
+      expect(count(warned(), LINE)).toBe(0);
+    });
+  });
 });

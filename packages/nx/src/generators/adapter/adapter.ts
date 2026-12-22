@@ -7,6 +7,7 @@ import { declareWorkspacePackage } from '../../utils/declare-dependencies';
 import { elementNames, generateElementFiles } from '../../utils/element-files';
 import { info, warning } from '../../utils/logger';
 import { addBinding } from '../../utils/module-bindings';
+import { resolveInModuleSpec } from '../../utils/module-spec-resolutions';
 import {
   type ContextLibrary,
   type ResolvedContext,
@@ -346,11 +347,19 @@ function bindAdapter(
   const result = addBinding(tree, modulePath, { imports, call, token });
   if (result === 'added') {
     info(`Bound ${token} to ${adapter.adapterClass} in ${modulePath}.`);
-  } else if (result === 'unrecognised') {
+  }
+  if (result === 'unrecognised') {
     warning(
       `${modulePath} is not in a shape the generator can edit; add these ` +
         `lines to it by hand:\n  ${lines}`,
     );
+  } else {
+    // Each binding is resolved in the module spec (TD-0017).
+    resolveInModuleSpec(tree, modulePath, {
+      imports,
+      token,
+      target: adapter.adapterClass,
+    });
   }
 }
 

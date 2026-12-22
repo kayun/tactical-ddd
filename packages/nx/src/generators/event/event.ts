@@ -14,6 +14,7 @@ import {
 } from '../../utils/element-files';
 import { info, warning } from '../../utils/logger';
 import { addBinding } from '../../utils/module-bindings';
+import { resolveInModuleSpec } from '../../utils/module-spec-resolutions';
 import { addStart } from '../../utils/module-starts';
 import {
   type ContextLibrary,
@@ -236,6 +237,7 @@ export async function eventGenerator(
     moduleName: substitutions.moduleName,
     directory: handlersDirectory,
     file: `${handler.fileName}.event-handler${coreEsm ? '.js' : ''}`,
+    sharedContractsImport: shared.importPath,
   });
 
   // What the written files import: the kernel's `DomainEvent` in contracts;
@@ -305,6 +307,7 @@ function wireHandler(
     moduleName: string;
     directory: string;
     file: string;
+    sharedContractsImport: string;
   },
 ): void {
   const { modulePath } = core;
@@ -339,11 +342,34 @@ function wireHandler(
   });
   if (bound === 'added') {
     info(`Bound ${handler.className} in ${modulePath}.`);
-  } else if (bound === 'unrecognised') {
+  }
+  if (bound === 'unrecognised') {
     warning(
       `${modulePath} is not in a shape the generator can edit; bind the ` +
         `handler in ${handler.moduleName} by hand:\n  ${bindLines}`,
     );
+  } else {
+    // Each binding is resolved in the module spec; the bus the handler
+    // injects is bound by the composition root, so the spec binds a real one
+    // that reports a failure with its event type, as the root's does
+    // (TD-0017, TD-0022).
+    resolveInModuleSpec(tree, modulePath, {
+      imports,
+      token: handler.className,
+      target: handler.className,
+      doubles: [
+        {
+          token: 'EventBus.$',
+          value:
+            'new DomainEventBus({ onError: (error, event) => { ' +
+            'console.error({ eventType: event.type, error }); } })',
+          imports: [
+            { name: 'EventBus', from: handler.sharedContractsImport },
+            { name: 'DomainEventBus', from: CORE_PACKAGE },
+          ],
+        },
+      ],
+    });
   }
 
   const started = addStart(tree, modulePath, {

@@ -6,6 +6,7 @@ import { ModuleFormat } from '../../types';
 import { elementNames, generateElementFiles } from '../../utils/element-files';
 import { info, warning } from '../../utils/logger';
 import { addBinding } from '../../utils/module-bindings';
+import { resolveInModuleSpec } from '../../utils/module-spec-resolutions';
 import { resolveContext } from '../../utils/resolve-context';
 import { resolveLibraryModuleFormat } from '../../utils/resolve-module-format';
 import { appTestRunner } from '../../utils/app-test-runner';
@@ -118,11 +119,19 @@ function bindUseCase(
 
   if (result === 'added') {
     info(`Bound ${token} to itself in ${modulePath}.`);
-  } else if (result === 'unrecognised') {
+  }
+  if (result === 'unrecognised') {
     warning(
       `${modulePath} is not in a shape the generator can edit; add these ` +
         `lines to it by hand:\n  ${lines}`,
     );
+  } else {
+    // Each binding is resolved in the module spec (TD-0017).
+    resolveInModuleSpec(tree, modulePath, {
+      imports: [{ name: token, from: specifier }],
+      token,
+      target: token,
+    });
   }
 }
 

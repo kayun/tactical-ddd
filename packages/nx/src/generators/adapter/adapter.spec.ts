@@ -532,4 +532,95 @@ describe('adapter generator', () => {
     expect(read(`${infra}/src/index.ts`)).toBe(barrel);
     expect(tree.exists('libs/orders')).toBe(false);
   });
+
+  describe('module spec (TD-0017)', () => {
+    /** Whitespace dropped, so the assertions do not depend on Prettier's wrapping. */
+    const squash = (text: string): string => text.replace(/\s+/g, '');
+    const count = (text: string, needle: string): number =>
+      squash(text).split(squash(needle)).length - 1;
+    const warned = (): string =>
+      warn.mock.calls.map(([line]) => String(line)).join('\n');
+    const HAND_WRITTEN = `describe('module', () => {
+  it('is hand-written', () => {
+    expect(true).toBe(true);
+  });
+});
+`;
+
+    const CORE_SPEC = `${CORE}/src/lib/orders-core.module.spec.ts`;
+    const INFRA_SPEC = `${INFRA}/src/lib/orders-infrastructure-web.module.spec.ts`;
+    const CORE_LINE =
+      'expect(container.get(ClockPort.$)).toBeInstanceOf(ClockAdapter);';
+    const WEB_LINE =
+      'expect(container.get(PaymentGatewayPort.$)).toBeInstanceOf(StripePaymentGatewayAdapter);';
+
+    beforeEach(async () => {
+      await domain(['contracts', 'core', 'infrastructure'], undefined, 'web');
+      await port('clock');
+      await port('payment-gateway', 'ports');
+      log.mockClear();
+      warn.mockClear();
+    });
+
+    it('resolves a core adapter once in the core module spec (row 1)', async () => {
+      await runCore();
+
+      const spec = read(CORE_SPEC);
+      expect(count(spec, CORE_LINE)).toBe(1);
+      expect(spec).toContain('ClockPort }');
+      expect(spec).toContain('ClockAdapter }');
+
+      await runCore();
+      expect(read(CORE_SPEC)).toBe(spec);
+    });
+
+    it('resolves a platform adapter once after the load inside expect(…) (row 2)', async () => {
+      await runWeb();
+
+      const spec = read(INFRA_SPEC);
+      expect(count(spec, WEB_LINE)).toBe(1);
+      expect(squash(spec).indexOf(squash(WEB_LINE))).toBeGreaterThan(
+        squash(spec).indexOf('.not.toThrow();'),
+      );
+      expect(spec).toContain(
+        `import { PaymentGatewayPort } from '${PORTS_PACKAGE}';`,
+      );
+
+      await runWeb();
+      expect(read(INFRA_SPEC)).toBe(spec);
+    });
+
+    it('logs the lines for a spec it does not recognise and leaves it byte-identical', async () => {
+      tree.write(CORE_SPEC, HAND_WRITTEN);
+      tree.write(INFRA_SPEC, HAND_WRITTEN);
+
+      await runCore();
+      await runWeb();
+
+      expect(tree.exists(CORE_ADAPTER)).toBe(true);
+      expect(tree.exists(WEB_ADAPTER)).toBe(true);
+      expect(read(CORE_SPEC)).toBe(HAND_WRITTEN);
+      expect(read(INFRA_SPEC)).toBe(HAND_WRITTEN);
+      expect(count(warned(), CORE_LINE)).toBe(1);
+      expect(count(warned(), WEB_LINE)).toBe(1);
+    });
+
+    it('leaves the spec byte-identical when the module is unrecognised', async () => {
+      const scaffolded = read(INFRA_SPEC);
+      tree.write(
+        INFRA_MODULE,
+        'export const ordersWebInfrastructureModule = undefined;\n',
+      );
+
+      await runWeb();
+
+      expect(tree.exists(WEB_ADAPTER)).toBe(true);
+      expect(read(INFRA_SPEC)).toBe(scaffolded);
+      // The warning names the module only: no spec line for a binding the
+      // module does not hold.
+      expect(warned()).toContain(INFRA_MODULE);
+      expect(warned()).not.toContain(INFRA_SPEC);
+      expect(count(warned(), WEB_LINE)).toBe(0);
+    });
+  });
 });

@@ -1,8 +1,8 @@
 # ADR-0014 — Generators append bindings to a module through the TypeScript AST and never rewrite it
 
-- **Status:** accepted; the `target` rule (the presence check for a multi-bound token) is proposed; the start-hook helper `addStart` is accepted (2026-12-22, with ADR-0023)
+- **Status:** accepted; the `target` rule (the presence check for a multi-bound token) is proposed; the start-hook helper `addStart` is accepted (2026-12-22, with ADR-0023); the module-spec helper `addResolution` is accepted (2026-12-22, with TD-0017's module-spec rule)
 - **Date:** 2026-12-22
-- **Scope:** how this repository's generators add a binding to a `*.module.ts` that already exists in a workspace: the helpers `packages/nx/src/utils/module-bindings.ts` and `packages/nx/src/utils/module-starts.ts`, every generator that calls them (the element generators — `use-case`, `port`, `adapter` and the ones after them) and their specs. The modules it edits are the ones the generators scaffold (`domain/files/core/src/lib/__name__-core.module.ts`, `domain/files/infrastructure/src/lib/__name__-infrastructure-__platform__.module.ts`, `domain/files/features/{react,vue,lit}/src/lib/__name__-features.module.ts`, `shared-kernel/files/infrastructure-platform/src/lib/shared-infrastructure-__platform__.module.ts`) after the team has edited them. Which module a binding belongs in and what it says is [TD-0017](../../packages/nx/adr/TD-0017-inversify-is-the-container.md) and [TD-0025](../../packages/nx/adr/TD-0025-a-port-and-its-adapter-have-one-placement-table.md), and is not restated here. A repository record: it describes how the generators are built and is not shipped to scaffolded workspaces
+- **Scope:** how this repository's generators add a binding to a `*.module.ts` that already exists in a workspace: the helpers `packages/nx/src/utils/module-bindings.ts`, `packages/nx/src/utils/module-starts.ts` and `packages/nx/src/utils/module-spec-resolutions.ts` (which resolves the binding in the module's `<module-file>.spec.ts`), every generator that calls them (the element generators — `use-case`, `port`, `adapter` and the ones after them) and their specs. The modules it edits are the ones the generators scaffold (`domain/files/core/src/lib/__name__-core.module.ts`, `domain/files/infrastructure/src/lib/__name__-infrastructure-__platform__.module.ts`, `domain/files/features/{react,vue,lit}/src/lib/__name__-features.module.ts`, `shared-kernel/files/infrastructure-platform/src/lib/shared-infrastructure-__platform__.module.ts`) after the team has edited them. Which module a binding belongs in and what it says is [TD-0017](../../packages/nx/adr/TD-0017-inversify-is-the-container.md) and [TD-0025](../../packages/nx/adr/TD-0025-a-port-and-its-adapter-have-one-placement-table.md), and is not restated here. A repository record: it describes how the generators are built and is not shipped to scaffolded workspaces
 
 ## Context
 
@@ -130,6 +130,65 @@ from another specifier or only as a type is `unrecognised`, nothing written.
 It inserts only, never throws and never formats; the `event` generator
 (ADR-0023) is its caller, and logs the `stops.push` line on `unrecognised`.
 
+**A third helper resolves the binding in the module spec, under the same
+rules.** [TD-0017](../../packages/nx/adr/TD-0017-inversify-is-the-container.md)
+has the change that adds a binding add the line resolving it to
+`<module-file>.spec.ts`. `packages/nx/src/utils/module-spec-resolutions.ts`
+exports
+
+```ts
+function addResolution(
+  tree: Tree,
+  modulePath: string, // the spec is `<module-file>.spec.ts` beside it
+  resolution: {
+    imports: ReadonlyArray<{ name: string; from: string }>; // module-relative = spec-relative
+    token: string; // e.g. 'OrdersPort.$', 'PlaceOrderUseCase', 'HttpInterceptor.$'
+    target: string; // the bound class
+    multi?: boolean; // a multi-bound token (TD-0027)
+    doubles?: ReadonlyArray<{
+      token: string; // e.g. 'HttpTransport.$'
+      value: string; // e.g. 'new DomainEventBus({ onError })'
+      imports: ReadonlyArray<{ name: string; from: string }>;
+    }>;
+  },
+): BindingResult;
+```
+
+Its one recognised shape is the spec `domain` and `shared-kernel` scaffold
+beside every module (ADR-0018): the first `it(…)`/`test(…)` whose callback —
+an arrow function or function expression with a block body — calls
+`<container>.load(…)` on an identifier. In that body it inserts
+`expect(<container>.get(<token>)).toBeInstanceOf(<target>);` (with `multi`,
+`expect(<container>.getAll(<token>)).toContainEqual(expect.any(<target>));`)
+on its own line after the last top-level statement that holds the load or is
+an `expect(…)` chain, so it lands after the template's facade line and before
+its comment, and after a load wrapped in `expect(() => …).not.toThrow()`.
+Each double whose token neither the spec binds (`<container>.bind(<token>)`)
+nor the module binds (`moduleBinds`, exported from `module-bindings.ts` so
+only that file parses a `*.module.ts`) becomes
+`<container>.bind(<token>).toConstantValue(<value>);` on the line before the
+statement holding the load: a dependency the module does not bind is a
+double in the spec (TD-0017). Imports are planned and inserted as
+`addBinding` does. A call `<container>.get(<token>)` in the body is
+`present`; with `multi`, one statement holding both
+`<container>.getAll(<token>)` and `expect.any(<target>)` is, so a second
+class on the token is added. A missing spec (a library without a test
+runner), no such `it`, an expression-bodied callback, a load that does not
+open its line when a double is due, or a name already imported from another
+specifier or only as a type is `unrecognised`, nothing written. It inserts
+only, all or nothing, never throws and never formats.
+
+A generator calls it (through `resolveInModuleSpec`, which logs the result)
+after `addBinding` returned `added` or `present`; on `unrecognised` the
+warning names the spec path and the imports, doubles and assertion to paste.
+The doubles the generators pass are the tokens the bound class injects and a
+core module never binds: `HttpTransport.$` for a resolver (a transport whose
+`send` rejects), `EventBus.$` for an event handler (a real
+`new DomainEventBus({ onError })` whose `onError` keeps `event.type`, as
+[TD-0022](../../packages/nx/adr/TD-0022-one-event-bus-per-composition-root.md)
+has specs use and asks of every bus). Whether every binding of a workspace is resolved in its spec
+is a `check` finding, not this helper's.
+
 **An unrecognised module never fails the run.** The helper never throws. On
 `unrecognised` the generator still writes the element's files and
 `logger.warn`s the module path, the import lines and the `bind` line to paste
@@ -152,9 +211,13 @@ by hand; on `added` and `present` it logs one info line with the result.
 ## Consequences for code
 
 - Only `module-bindings.ts` and `module-starts.ts` parse or edit a
-  `*.module.ts`; a generator binds an element by calling `addBinding`,
-  starts one by calling `addStart`, and never calls `tree.write` or
-  `generateFiles` on a module that already exists.
+  `*.module.ts`, and only `module-spec-resolutions.ts` edits a
+  `*.module.spec.ts` that exists; a generator binds an element by calling
+  `addBinding`, starts one by calling `addStart`, resolves the binding in
+  the module spec by calling `addResolution` (through
+  `resolveInModuleSpec`) after `addBinding` returned `added` or `present`,
+  and never calls `tree.write` or `generateFiles` on a module or module spec
+  that already exists.
 - The helper loads TypeScript through `ensureTypescript()`; nothing in
   `packages/nx/src` outside specs imports `typescript`
   ([TD-0007](../../packages/nx/adr/TD-0007-generators-own-scaffolding.md)).
@@ -181,6 +244,19 @@ by hand; on `added` and `present` it logs one info line with the result.
   second target after the first, the hook's own parameter name, a target the
   team started by hand `present`, each unrecognised shape leaving the module
   unchanged, and the module type-checking afterwards.
+- `module-spec-resolutions.spec.ts` covers: the line after the core
+  template's facade line and before its comment, the double before a load
+  wrapped in `expect(…)` and the line after it, a renamed container
+  variable, one double for two resolutions that need it, a double skipped
+  when the module binds the token, an existing import reused, two classes on
+  a multi-bound token each asserted once and reruns byte-identical, a second
+  run `present` and byte-identical, a missing spec, no loading `it`, an
+  expression-bodied callback and a conflicting or type-only import each
+  `unrecognised` and unchanged, and the result parsing with no diagnostics.
+  Each generator that binds (`use-case`, `adapter` on both placements,
+  `resolver`, `interceptor --domain`, `event`) has a spec asserting the
+  module spec gains its line once, a second run is a no-op, and a spec it
+  does not recognise is logged and left byte-identical.
 
 ## Signals you are violating it
 
@@ -195,7 +271,13 @@ by hand; on `added` and `present` it logs one info line with the result.
   writing the element's files on `unrecognised`.
 - `import * as ts from 'typescript'` (or any `from 'typescript'`) in
   `packages/nx/src` outside a spec.
-- `ChangeType.Delete` in `module-bindings.ts` or `module-starts.ts`.
+- `ChangeType.Delete` in `module-bindings.ts`, `module-starts.ts` or
+  `module-spec-resolutions.ts`, or a `throw` in the latter.
+- An `addBinding` call in a generator with no `addResolution` (or
+  `resolveInModuleSpec`) call beside it.
+- A `.replace(`, `.split(` or regex applied to the text of a
+  `*.module.spec.ts` in `packages/nx/src` outside a spec.
+- `addResolution` called with a multi-bound token and no `multi`.
 - A `stops.push(` or `.start()` line written into a `*.module.ts` other than
   through `addStart`.
 - `addBinding` called with `token: 'HttpInterceptor.$'` (or another
@@ -213,4 +295,5 @@ by hand; on `added` and `present` it logs one info line with the result.
 - [TD-0027](../../packages/nx/adr/TD-0027-the-http-boundary-interceptors-by-multi-binding-and-one-http-error.md) — interceptors share the multi-bound `HttpInterceptor.$`, the reason for `target`
 - [TD-0022](../../packages/nx/adr/TD-0022-one-event-bus-per-composition-root.md) — a long-lived subscription is a handler a start hook starts, the reason for `addStart`
 - [ADR-0023](./0023-event-generator-declares-a-contexts-fact-and-its-union-in-contracts.md) — the `event` generator, `addStart`'s caller
+- [ADR-0018](./0018-libraries-without-a-spec-pass-with-no-tests.md) — every module library has the spec `addResolution` edits; without a runner it has none
 - [ADR-0004](./0004-nx-range-is-widened-only-on-a-green-e2e-run.md) — the Nx range the `ensureTypescript` import has to cover

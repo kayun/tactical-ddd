@@ -12,6 +12,7 @@ import {
 } from '../../utils/element-files';
 import { info, warning } from '../../utils/logger';
 import { addBinding } from '../../utils/module-bindings';
+import { resolveInModuleSpec } from '../../utils/module-spec-resolutions';
 import {
   type ContextLibrary,
   resolveContext,
@@ -288,11 +289,21 @@ function bindInterceptor(
     info(
       `Bound ${INTERCEPTOR_TOKEN} to ${interceptor.className} in ${modulePath}.`,
     );
-  } else if (result === 'unrecognised') {
+  }
+  if (result === 'unrecognised') {
     warning(
       `${modulePath} is not in a shape the generator can edit; add these ` +
         `lines to it by hand:\n  ${lines}`,
     );
+  } else {
+    // Each binding is resolved in the module spec; the token is multi-bound,
+    // so the spec asserts the class among all of them (TD-0017, TD-0027).
+    resolveInModuleSpec(tree, modulePath, {
+      imports,
+      token: INTERCEPTOR_TOKEN,
+      target: interceptor.className,
+      multi: true,
+    });
   }
 }
 

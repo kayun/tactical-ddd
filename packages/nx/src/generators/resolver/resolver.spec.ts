@@ -490,4 +490,84 @@ describe('resolver generator', () => {
       '*',
     );
   });
+
+  describe('module spec (TD-0017)', () => {
+    /** Whitespace dropped, so the assertions do not depend on Prettier's wrapping. */
+    const squash = (text: string): string => text.replace(/\s+/g, '');
+    const count = (text: string, needle: string): number =>
+      squash(text).split(squash(needle)).length - 1;
+    const warned = (): string =>
+      warn.mock.calls.map(([line]) => String(line)).join('\n');
+    const HAND_WRITTEN = `describe('module', () => {
+  it('is hand-written', () => {
+    expect(true).toBe(true);
+  });
+});
+`;
+
+    const MODULE_SPEC = `${CORE}/src/lib/orders-core.module.spec.ts`;
+    const LINE =
+      'expect(container.get(SignInPort.$)).toBeInstanceOf(SignInResolver);';
+    const DOUBLE = 'container.bind(HttpTransport.$).toConstantValue(';
+
+    beforeEach(async () => {
+      await sharedKernel();
+      await domain();
+      log.mockClear();
+      warn.mockClear();
+    });
+
+    it('resolves each resolver once and binds one transport double before the load', async () => {
+      await run();
+      await run({ name: 'list-orders' });
+
+      const spec = read(MODULE_SPEC);
+      expect(count(spec, LINE)).toBe(1);
+      expect(
+        count(
+          spec,
+          'expect(container.get(ListOrdersPort.$)).toBeInstanceOf(ListOrdersResolver);',
+        ),
+      ).toBe(1);
+      expect(count(spec, DOUBLE)).toBe(1);
+      expect(squash(spec).indexOf(squash(DOUBLE))).toBeLessThan(
+        squash(spec).indexOf('container.load('),
+      );
+      expect(spec).toContain(
+        `import { HttpTransport } from '${contractsImport()}';`,
+      );
+
+      await run();
+      await run({ name: 'list-orders' });
+      expect(read(MODULE_SPEC)).toBe(spec);
+    });
+
+    it('logs the lines for a spec it does not recognise and leaves it byte-identical', async () => {
+      tree.write(MODULE_SPEC, HAND_WRITTEN);
+
+      await run();
+
+      expect(tree.exists(RESOLVER)).toBe(true);
+      expect(read(MODULE_SPEC)).toBe(HAND_WRITTEN);
+      expect(warned()).toContain(MODULE_SPEC);
+      expect(count(warned(), LINE)).toBe(1);
+      expect(count(warned(), DOUBLE)).toBe(1);
+    });
+
+    it('leaves the spec byte-identical when the module is unrecognised', async () => {
+      const scaffolded = read(MODULE_SPEC);
+      tree.write(CORE_MODULE, 'export const ordersCoreModule = undefined;\n');
+
+      await run();
+
+      expect(tree.exists(RESOLVER)).toBe(true);
+      expect(read(MODULE_SPEC)).toBe(scaffolded);
+      // The warning names the module only: no spec line for a binding the
+      // module does not hold.
+      expect(warned()).toContain(CORE_MODULE);
+      expect(warned()).not.toContain(MODULE_SPEC);
+      expect(count(warned(), LINE)).toBe(0);
+      expect(count(warned(), DOUBLE)).toBe(0);
+    });
+  });
 });
