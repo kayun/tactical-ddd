@@ -1,8 +1,8 @@
 # ADR-0014 — Generators append bindings to a module through the TypeScript AST and never rewrite it
 
-- **Status:** accepted; the `target` rule (the presence check for a multi-bound token) is proposed
+- **Status:** accepted; the `target` rule (the presence check for a multi-bound token) is proposed; the start-hook helper `addStart` is accepted (2026-12-22, with ADR-0023)
 - **Date:** 2026-12-22
-- **Scope:** how this repository's generators add a binding to a `*.module.ts` that already exists in a workspace: the helper `packages/nx/src/utils/module-bindings.ts`, every generator that calls it (the element generators — `use-case`, `port`, `adapter` and the ones after them) and their specs. The modules it edits are the ones the generators scaffold (`domain/files/core/src/lib/__name__-core.module.ts`, `domain/files/infrastructure/src/lib/__name__-infrastructure-__platform__.module.ts`, `domain/files/features/{react,vue,lit}/src/lib/__name__-features.module.ts`, `shared-kernel/files/infrastructure-platform/src/lib/shared-infrastructure-__platform__.module.ts`) after the team has edited them. Which module a binding belongs in and what it says is [TD-0017](../../packages/nx/adr/TD-0017-inversify-is-the-container.md) and [TD-0025](../../packages/nx/adr/TD-0025-a-port-and-its-adapter-have-one-placement-table.md), and is not restated here. A repository record: it describes how the generators are built and is not shipped to scaffolded workspaces
+- **Scope:** how this repository's generators add a binding to a `*.module.ts` that already exists in a workspace: the helpers `packages/nx/src/utils/module-bindings.ts` and `packages/nx/src/utils/module-starts.ts`, every generator that calls them (the element generators — `use-case`, `port`, `adapter` and the ones after them) and their specs. The modules it edits are the ones the generators scaffold (`domain/files/core/src/lib/__name__-core.module.ts`, `domain/files/infrastructure/src/lib/__name__-infrastructure-__platform__.module.ts`, `domain/files/features/{react,vue,lit}/src/lib/__name__-features.module.ts`, `shared-kernel/files/infrastructure-platform/src/lib/shared-infrastructure-__platform__.module.ts`) after the team has edited them. Which module a binding belongs in and what it says is [TD-0017](../../packages/nx/adr/TD-0017-inversify-is-the-container.md) and [TD-0025](../../packages/nx/adr/TD-0025-a-port-and-its-adapter-have-one-placement-table.md), and is not restated here. A repository record: it describes how the generators are built and is not shipped to scaffolded workspaces
 
 ## Context
 
@@ -101,6 +101,35 @@ replaced or reordered; the commented examples the templates carry
 (`//   options.bind(SomePort.$).to(SomeAdapter).inSingletonScope();`) stay where
 they are and are not matched, since comments are not calls.
 
+**A second helper appends a start to a start hook, under the same rules.**
+`packages/nx/src/utils/module-starts.ts` exports
+
+```ts
+function addStart(
+  tree: Tree,
+  modulePath: string,
+  start: {
+    hook: string; // e.g. 'startBilling'
+    imports: ReadonlyArray<{ name: string; from: string }>;
+    target: string; // e.g. 'OrderPlacedEventHandler'
+  },
+): BindingResult;
+```
+
+Its one recognised shape is the hook `domain` scaffolds in the core module
+(TD-0017): an exported `const <hook> = (<container>…) => { … }` (or a
+function expression) with a block body that declares `const stops`. It
+inserts `stops.push(<container>.get(<target>).start());` after the body's
+last `stops.push(…)` statement, else after the `stops` declaration, with that
+statement's indentation, and the `imports` as `addBinding` does (the
+import-planning and import-insertion internals are shared, exported from
+`module-bindings.ts`). A call `<x>.get(<target>)` anywhere in the body is
+`present`; a missing module, no such hook, a parameterless or
+expression-bodied hook, no `stops` declaration, or a name already imported
+from another specifier or only as a type is `unrecognised`, nothing written.
+It inserts only, never throws and never formats; the `event` generator
+(ADR-0023) is its caller, and logs the `stops.push` line on `unrecognised`.
+
 **An unrecognised module never fails the run.** The helper never throws. On
 `unrecognised` the generator still writes the element's files and
 `logger.warn`s the module path, the import lines and the `bind` line to paste
@@ -122,8 +151,9 @@ by hand; on `added` and `present` it logs one info line with the result.
 
 ## Consequences for code
 
-- Only `module-bindings.ts` parses or edits a `*.module.ts`; a generator
-  binds an element by calling `addBinding` and never calls `tree.write` or
+- Only `module-bindings.ts` and `module-starts.ts` parse or edit a
+  `*.module.ts`; a generator binds an element by calling `addBinding`,
+  starts one by calling `addStart`, and never calls `tree.write` or
   `generateFiles` on a module that already exists.
 - The helper loads TypeScript through `ensureTypescript()`; nothing in
   `packages/nx/src` outside specs imports `typescript`
@@ -146,6 +176,11 @@ by hand; on `added` and `present` it logs one info line with the result.
   chained to another class `added`, an import already present not duplicated, and an
   unrecognised module leaving the files written, the module unchanged and a
   warn line with the `bind` statement.
+- `module-starts.spec.ts` covers: the import and the `stops.push` line added
+  after the `stops` declaration, a second run `present` and byte-identical, a
+  second target after the first, the hook's own parameter name, a target the
+  team started by hand `present`, each unrecognised shape leaving the module
+  unchanged, and the module type-checking afterwards.
 
 ## Signals you are violating it
 
@@ -156,11 +191,13 @@ by hand; on `added` and `present` it logs one info line with the result.
   `shared-kernel` creating a new library.
 - A spec's expected module with a statement removed, replaced or reordered
   against the module the test started from.
-- A `throw` in `module-bindings.ts`, or a generator that returns before
+- A `throw` in `module-bindings.ts` or `module-starts.ts`, or a generator that returns before
   writing the element's files on `unrecognised`.
 - `import * as ts from 'typescript'` (or any `from 'typescript'`) in
   `packages/nx/src` outside a spec.
-- `ChangeType.Delete` in `module-bindings.ts`.
+- `ChangeType.Delete` in `module-bindings.ts` or `module-starts.ts`.
+- A `stops.push(` or `.start()` line written into a `*.module.ts` other than
+  through `addStart`.
 - `addBinding` called with `token: 'HttpInterceptor.$'` (or another
   multi-bound token) and no `target`.
 - `hasBinding` in `module-bindings.ts` that ignores `target`, or a `target`
@@ -174,4 +211,6 @@ by hand; on `added` and `present` it logs one info line with the result.
 - [TD-0025](../../packages/nx/adr/TD-0025-a-port-and-its-adapter-have-one-placement-table.md) — which module a port's adapter is bound in
 - [TD-0007](../../packages/nx/adr/TD-0007-generators-own-scaffolding.md) — the helper is dev-time code in `packages/nx`
 - [TD-0027](../../packages/nx/adr/TD-0027-the-http-boundary-interceptors-by-multi-binding-and-one-http-error.md) — interceptors share the multi-bound `HttpInterceptor.$`, the reason for `target`
+- [TD-0022](../../packages/nx/adr/TD-0022-one-event-bus-per-composition-root.md) — a long-lived subscription is a handler a start hook starts, the reason for `addStart`
+- [ADR-0023](./0023-event-generator-declares-a-contexts-fact-and-its-union-in-contracts.md) — the `event` generator, `addStart`'s caller
 - [ADR-0004](./0004-nx-range-is-widened-only-on-a-green-e2e-run.md) — the Nx range the `ensureTypescript` import has to cover

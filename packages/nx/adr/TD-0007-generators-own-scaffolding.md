@@ -79,8 +79,13 @@ Writing it by hand stays valid. Either way it follows
   last, so a generator run is reviewable as a single diff.
 - A generator that adds a file inside an existing layer only adds things: the
   new file and the lines that wire it. It changes no existing line of a file
-  the team owns. If it cannot add safely, it writes nothing there and logs
-  what to add.
+  the team owns, with one exception: it may append a member to a publisher's
+  fact union (`export type OrdersEvent = OrderPlaced` becomes
+  `… = OrderPlaced | OrderShipped`,
+  [TD-0022](./TD-0022-one-event-bus-per-composition-root.md)), through the
+  TypeScript AST, keeping every member already there; a fact left outside its
+  union would make the handler that subscribes to it fail to compile. If it
+  cannot add safely, it writes nothing there and logs what to add.
 - A generator writes what its output imports: a `domain` run that writes
   `core` or a framework `features` library in a context without `contracts`
   creates `contracts` too, since both import `<Name>Facade` from it; a run
@@ -96,7 +101,8 @@ Writing it by hand stays valid. Either way it follows
   `contracts`, or vice versa.
 - The same manual fix appears in several projects' generated files.
 - A generator run whose diff changes or removes an existing line of a file
-  inside a layer, instead of adding one.
+  inside a layer, instead of adding one — other than a member appended to a
+  publisher's fact union.
 - A team rule written between the `tactical-ddd:guide` markers of `AGENTS.md`,
   or an edit to a stamped copy under `docs/adr/td/` — the next sync replaces
   both.

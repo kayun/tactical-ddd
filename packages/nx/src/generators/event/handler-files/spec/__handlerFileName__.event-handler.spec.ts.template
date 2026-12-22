@@ -1,0 +1,33 @@
+<% if (runnerImport) { -%>
+import { describe, expect, it } from '<%= runnerImport %>';
+
+<% } -%>
+import { DomainEventBus } from '@tactical-ddd/core';
+import type { <%= factName %>, <%= unionName %> } from '<%= publisherContractsImport %>';
+
+import { <%= handlerClassName %> } from './<%= handlerFileName %>.event-handler<% if (esm) { %>.js<% } %>';
+
+const fact: <%= factName %> = {
+  type: '<%= eventType %>',
+  id: 'id-1',
+  occurredAt: '2026-01-01T00:00:00.000Z',
+};
+
+// A real bus, as in production (TD-0022); what the handler does is pinned
+// down once it calls its use case.
+describe('<%= handlerClassName %>', () => {
+  it('receives <%= eventType %> until it is stopped', () => {
+    const errors: unknown[] = [];
+    const bus = new DomainEventBus<<%= unionName %>>({
+      onError: (error) => errors.push(error),
+    });
+    const stop = new <%= handlerClassName %>(bus).start();
+
+    bus.publish(fact);
+    expect(errors).toHaveLength(1);
+
+    stop();
+    bus.publish(fact);
+    expect(errors).toHaveLength(1);
+  });
+});

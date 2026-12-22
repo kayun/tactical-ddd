@@ -53,8 +53,8 @@ export function loadEnsureTypescript(
 
 // TypeScript is reached only through `ensureTypescript()` (ADR-0014,
 // TD-0007); the node types are derived from what it returns.
-type Ts = ReturnType<EnsureTypescript>;
-type SourceFile = ReturnType<Ts['createSourceFile']>;
+export type Ts = ReturnType<EnsureTypescript>;
+export type SourceFile = ReturnType<Ts['createSourceFile']>;
 type Node = Parameters<Ts['forEachChild']>[0];
 type Block = ReturnType<Ts['factory']['createBlock']>;
 type NewExpression = ReturnType<Ts['factory']['createNewExpression']>;
@@ -137,46 +137,14 @@ export function addBinding(
     return 'unrecognised';
   }
 
-  const planned = new Map<string, string>();
-  for (const { name, from } of binding.imports) {
-    const already = imported.get(name);
-    if (already !== undefined) {
-      // `call` uses every name as a value: a type-only import of it would
-      // leave a module that does not compile (TS1361), and upgrading the
-      // team's import would replace a line, not insert one.
-      if (already.get(from) !== true) {
-        return 'unrecognised';
-      }
-      continue;
-    }
-    const plannedFrom = planned.get(name);
-    if (plannedFrom !== undefined) {
-      if (plannedFrom !== from) {
-        return 'unrecognised';
-      }
-      continue;
-    }
-    planned.set(name, from);
-    importLines.push(`import { ${name} } from '${from}';`);
+  const valueImports = plannedValueImports(imported, binding.imports);
+  if (valueImports === undefined) {
+    return 'unrecognised';
   }
-
-  if (importLines.length > 0) {
-    const lastImport = sourceFile.statements
-      .filter((statement) => ts.isImportDeclaration(statement))
-      .at(-1);
-    changes.push(
-      lastImport === undefined
-        ? {
-            type: ChangeType.Insert,
-            index: 0,
-            text: `${importLines.join('\n')}\n\n`,
-          }
-        : {
-            type: ChangeType.Insert,
-            index: lastImport.getEnd(),
-            text: `\n${importLines.join('\n')}`,
-          },
-    );
+  importLines.push(...valueImports);
+  const importChange = importInsertion(ts, sourceFile, importLines);
+  if (importChange !== undefined) {
+    changes.push(importChange);
   }
 
   changes.push(
@@ -185,6 +153,66 @@ export function addBinding(
 
   tree.write(modulePath, applyChangesToString(source, changes));
   return 'added';
+}
+
+/**
+ * The `import { <name> } from '<from>';` lines `imports` still need, every name
+ * being used as a value; `undefined` when a name is already imported only as a
+ * type or from another specifier, or planned twice from two specifiers: the
+ * caller then reports `unrecognised` and writes nothing (ADR-0014).
+ */
+export function plannedValueImports(
+  imported: ReadonlyMap<string, ReadonlyMap<string, boolean>>,
+  imports: ReadonlyArray<{ name: string; from: string }>,
+): string[] | undefined {
+  const lines: string[] = [];
+  const planned = new Map<string, string>();
+  for (const { name, from } of imports) {
+    const already = imported.get(name);
+    if (already !== undefined) {
+      // The statement uses every name as a value: a type-only import of it
+      // would leave a module that does not compile (TS1361), and upgrading the
+      // team's import would replace a line, not insert one.
+      if (already.get(from) !== true) {
+        return undefined;
+      }
+      continue;
+    }
+    const plannedFrom = planned.get(name);
+    if (plannedFrom !== undefined) {
+      if (plannedFrom !== from) {
+        return undefined;
+      }
+      continue;
+    }
+    planned.set(name, from);
+    lines.push(`import { ${name} } from '${from}';`);
+  }
+  return lines;
+}
+
+/**
+ * The insertion of `lines` after the file's last import, or at its top when it
+ * has none; `undefined` when there is nothing to insert.
+ */
+export function importInsertion(
+  ts: Ts,
+  sourceFile: SourceFile,
+  lines: readonly string[],
+): StringChange | undefined {
+  if (lines.length === 0) {
+    return undefined;
+  }
+  const lastImport = sourceFile.statements
+    .filter((statement) => ts.isImportDeclaration(statement))
+    .at(-1);
+  return lastImport === undefined
+    ? { type: ChangeType.Insert, index: 0, text: `${lines.join('\n')}\n\n` }
+    : {
+        type: ChangeType.Insert,
+        index: lastImport.getEnd(),
+        text: `\n${lines.join('\n')}`,
+      };
 }
 
 /**
@@ -306,7 +334,7 @@ function chainBindsTo(
  * `true` when the name is imported from it as a value, `false` when only by
  * `import type` or `{ type X }`.
  */
-function importedNames(
+export function importedNames(
   ts: Ts,
   sourceFile: SourceFile,
 ): Map<string, Map<string, boolean>> {
@@ -401,13 +429,13 @@ function statementInsertion(
   };
 }
 
-function lineStart(sourceFile: SourceFile, position: number): number {
+export function lineStart(sourceFile: SourceFile, position: number): number {
   const { line } = sourceFile.getLineAndCharacterOfPosition(position);
   return sourceFile.getLineStarts()[line];
 }
 
 /** The spaces and tabs at the start of the line beginning at `start`. */
-function lineIndent(text: string, start: number): string {
+export function lineIndent(text: string, start: number): string {
   let end = start;
   while (end < text.length && (text[end] === ' ' || text[end] === '\t')) {
     end++;

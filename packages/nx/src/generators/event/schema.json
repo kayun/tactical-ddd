@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/schema",
+  "$id": "EventGenerator",
+  "title": "Tactical DDD: Event Generator",
+  "type": "object",
+  "properties": {
+    "domain": {
+      "type": "string",
+      "description": "Context (bounded context) that publishes the fact: the `domain:<name>` tag of its libraries. The fact goes to its contracts library.",
+      "x-prompt": "Which context publishes it?"
+    },
+    "name": {
+      "type": "string",
+      "description": "The fact in kebab-case past tense, e.g. order-placed (the file is contracts/src/lib/events/<name>.event.ts).",
+      "pattern": "^[A-Za-z][A-Za-z0-9]*(-[A-Za-z0-9]+)*$",
+      "$default": {
+        "$source": "argv",
+        "index": 0
+      },
+      "x-prompt": "What fact does the context publish (past tense, e.g. order-placed)?"
+    },
+    "subscriber": {
+      "type": "string",
+      "description": "Context (bounded context) that reacts to the fact: the `domain:<name>` tag of its libraries. Its core gets the event handler, its binding and its start (TD-0022: a fact is declared with its first subscriber).",
+      "x-prompt": "Which context reacts to it?"
+    },
+    "handler": {
+      "type": "string",
+      "description": "What the handler does, in kebab-case, e.g. issue-invoice (the class is IssueInvoiceOn<Fact>EventHandler). Omit it, or leave it empty, for <Fact>EventHandler.",
+      "pattern": "^(?:[A-Za-z][A-Za-z0-9]*(?:-[A-Za-z0-9]+)*)?$",
+      "x-prompt": "What does the handler do (e.g. issue-invoice)? Leave empty for <Fact>EventHandler."
+    }
+  },
+  "required": ["domain", "name", "subscriber"],
+  "additionalProperties": false
+}

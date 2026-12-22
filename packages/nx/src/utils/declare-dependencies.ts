@@ -23,15 +23,16 @@ export function declareDependencies(
 }
 
 /**
- * Declares a package of this workspace in a library's manifest at
- * `workspacePackageRange(tree)`, for a file a generator wrote that imports it.
- * A range already in `dependencies` or `peerDependencies` is kept, and a
- * library without a manifest is left alone. Returns whether it wrote.
+ * Declares `packageName` at `range` in a library's manifest, for a file a
+ * generator wrote that imports it. A range already in `dependencies` or
+ * `peerDependencies` is kept, and a library without a manifest is left alone.
+ * Returns whether it wrote.
  */
-export function declareWorkspacePackage(
+export function declarePackage(
   tree: Tree,
   root: string,
   packageName: string,
+  range: string,
 ): boolean {
   const manifest = joinPathFragments(root, 'package.json');
   if (!tree.exists(manifest)) {
@@ -49,8 +50,20 @@ export function declareWorkspacePackage(
     return false;
   }
 
-  declareDependencies(tree, root, {
-    [packageName]: workspacePackageRange(tree),
-  });
+  declareDependencies(tree, root, { [packageName]: range });
   return true;
+}
+
+/**
+ * Declares a package of this workspace in a library's manifest at
+ * `workspacePackageRange(tree)`, through {@link declarePackage}: a range
+ * already declared is kept and a library without a manifest is left alone.
+ * Returns whether it wrote.
+ */
+export function declareWorkspacePackage(
+  tree: Tree,
+  root: string,
+  packageName: string,
+): boolean {
+  return declarePackage(tree, root, packageName, workspacePackageRange(tree));
 }

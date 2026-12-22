@@ -49,6 +49,11 @@
       "factory": "./src/generators/interceptor/interceptor",
       "schema": "./src/generators/interceptor/schema.json",
       "description": "Add an HTTP interceptor (TD-0027). With --domain: core/src/lib/infrastructure/interceptors/<name>.interceptor.ts (an @injectable() HttpInterceptor, not exported) with its spec, bound on HttpInterceptor.$ in <name>CoreModule. Without it (or an empty answer): shared/infrastructure/src/lib/<name>.interceptor.ts, exported from the barrel, and the binding line for the composition root is logged. Requires the shared kernel; never overwrites a file or edits a composition root"
+    },
+    "event": {
+      "factory": "./src/generators/event/event",
+      "schema": "./src/generators/event/schema.json",
+      "description": "Declare a fact with its first subscriber (TD-0022): in the publisher's contracts, events/<name>.event.ts with the fact DomainEvent<'<publisher>.<Fact>', …> (placeholder payload) and the <Publisher>Event union, created with the first fact and extended through the AST, exported from the barrel; in the subscriber's core, application/event-handlers/<x>.event-handler.ts (an *EventHandler whose start() returns bus.on(…)) and its spec, bound in <subscriber>CoreModule and started in start<Subscriber>. Declares the packages they import and logs the AppEvent line. Requires both contexts and the shared kernel; never overwrites a file or edits a composition root"
     }
   }
 }

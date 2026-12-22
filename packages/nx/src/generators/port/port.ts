@@ -3,7 +3,6 @@ import {
   type GeneratorCallback,
   joinPathFragments,
   names,
-  readJson,
   type Tree,
 } from '@nx/devkit';
 import { resolve } from 'path';
@@ -11,7 +10,7 @@ import { resolve } from 'path';
 import type { PortGeneratorSchema, PortPlacement } from './schema';
 import { LibraryType } from '../../types';
 import { domainGenerator } from '../domain/domain';
-import { declareDependencies } from '../../utils/declare-dependencies';
+import { declarePackage } from '../../utils/declare-dependencies';
 import {
   elementNames,
   ensureBarrelExport,
@@ -231,25 +230,12 @@ function hasEslintConfig(tree: Tree, root: string): boolean {
  * declared is kept.
  */
 function declareInversify(tree: Tree, root: string): void {
-  const manifest = joinPathFragments(root, 'package.json');
-  if (!tree.exists(manifest)) {
-    return;
-  }
-
-  const pkg = readJson<{
-    dependencies?: Record<string, string>;
-    peerDependencies?: Record<string, string>;
-  }>(tree, manifest);
-  if (
-    pkg.dependencies?.[INVERSIFY_PACKAGE] !== undefined ||
-    pkg.peerDependencies?.[INVERSIFY_PACKAGE] !== undefined
-  ) {
-    return;
-  }
-
   const version = inversifyVersion(tree);
-  declareDependencies(tree, root, { [INVERSIFY_PACKAGE]: version });
-  info(`Declared ${INVERSIFY_PACKAGE}@${version} in ${manifest}.`);
+  if (declarePackage(tree, root, INVERSIFY_PACKAGE, version)) {
+    info(
+      `Declared ${INVERSIFY_PACKAGE}@${version} in ${joinPathFragments(root, 'package.json')}.`,
+    );
+  }
 }
 
 export default portGenerator;

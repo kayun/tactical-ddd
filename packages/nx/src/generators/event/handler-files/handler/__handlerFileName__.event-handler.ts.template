@@ -1,0 +1,27 @@
+import type { Unsubscribe } from '@tactical-ddd/core';
+import { inject, injectable } from 'inversify';
+
+import { EventBus } from '<%= sharedContractsImport %>';
+import type { <%= factName %>, <%= unionName %> } from '<%= publisherContractsImport %>';
+
+/**
+ * Reacts to '<%= eventType %>' in <%= subscriber %> (TD-0009, TD-0022). Bound to
+ * itself in <%= moduleName %>; start<%= subscriberClassName %> starts it and the
+ * function that hook returns ends the subscription. Inject the use case it
+ * runs in the constructor: `@inject(SomeUseCase) private readonly some: SomeUseCase`.
+ */
+@injectable()
+export class <%= handlerClassName %> {
+  constructor(
+    @inject(EventBus.$) private readonly bus: EventBus<<%= unionName %>>,
+  ) {}
+
+  start(): Unsubscribe {
+    return this.bus.on('<%= eventType %>', (fact) => this.handle(fact));
+  }
+
+  /** Runs once per fact; the bus reports what it throws. */
+  private handle(fact: <%= factName %>): void {
+    throw new Error(`<%= handlerClassName %> does not handle ${fact.type} yet.`);
+  }
+}

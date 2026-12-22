@@ -1,0 +1,20 @@
+import type { DomainEvent } from '@tactical-ddd/core';
+
+/**
+ * A fact <%= domain %> publishes (TD-0014, TD-0022), declared with its first
+ * subscriber. Its payload is plain, primitive data — identifiers and the few
+ * values that make the fact meaningful, never an entity. The fields below are
+ * placeholders: replace them with that payload.
+ */
+export type <%= factName %> = DomainEvent<
+  '<%= eventType %>',
+  { id: string; occurredAt: string }
+>;
+<% if (declareUnion) { %>
+/**
+ * Every fact <%= domain %> publishes: a publisher's bus is
+ * `EventBus<<%= unionName %>>`, a subscriber's too, and the composition root
+ * adds it to `AppEvent` (TD-0022).
+ */
+export type <%= unionName %> = <%= factName %>;
+<% } %>
