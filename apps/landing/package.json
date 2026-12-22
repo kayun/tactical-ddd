@@ -25,6 +25,7 @@
         "inputs": [
           "default",
           "^default",
+          "{workspaceRoot}/apps/docs/src/content/docs/**/*.mdx",
           "{workspaceRoot}/packages/nx/adr/TD-*.md",
           "{workspaceRoot}/packages/nx/package.json",
           {

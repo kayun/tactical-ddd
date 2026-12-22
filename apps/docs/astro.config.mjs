@@ -1,6 +1,7 @@
 import { createRequire } from 'node:module';
 import { defineConfig, envField } from 'astro/config';
 import starlight from '@astrojs/starlight';
+import starlightLlmsTxt from 'starlight-llms-txt';
 
 const require = createRequire(import.meta.url);
 const astroCookieEntry = require.resolve('cookie', {
@@ -46,6 +47,24 @@ export default defineConfig({
         '@tactical-ddd/site-theme/fonts.css',
         '@tactical-ddd/site-theme/tokens.css',
         './src/styles/starlight.css',
+      ],
+      // /llms.txt, /llms-full.txt and /llms-small.txt for language models
+      // (https://llmstxt.org), built from the English pages. The landing page
+      // has its own /llms.txt that links here.
+      plugins: [
+        starlightLlmsTxt({
+          projectName: '@tactical-ddd',
+          description:
+            'Nx generators and small runtime libraries for building TypeScript applications by tactical Domain-Driven Design. Code is split by bounded context, each context into layers, and the generators write the module boundary rules that keep the layers apart, so a forbidden import fails nx lint.',
+          demote: ['upgrading-*', 'concepts/why-tactical-ddd-vs-fsd'],
+          optionalLinks: [
+            {
+              label: 'GitHub repository',
+              url: 'https://github.com/kayun/tactical-ddd',
+              description: 'Source and the decision records in packages/nx/adr',
+            },
+          ],
+        }),
       ],
       components: {
         SocialIcons: './src/components/SocialIcons.astro',
