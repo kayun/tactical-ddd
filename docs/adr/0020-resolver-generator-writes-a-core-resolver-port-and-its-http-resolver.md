@@ -1,6 +1,6 @@
 # ADR-0020 — The `resolver` generator writes a core resolver port and its `HttpResolver`, bound in the core module
 
-- **Status:** proposed
+- **Status:** accepted
 - **Date:** 2026-12-22
 - **Scope:** the `resolver` generator of `@tactical-ddd/nx`. This covers its options (`packages/nx/src/generators/resolver/schema.json`, `schema.d.ts`), the files `resolver.ts` writes from `files/port/**`, `files/resolver/**` and `files/spec/**`, the names it derives, the binding it adds, the shared contracts package it declares in the core manifest, its `generators.json` description and `resolver.spec.ts`. It also covers `declareWorkspacePackage` in `packages/nx/src/utils/declare-dependencies.ts`, which `adapter` and `resolver` share. Where a resolver and its port live is [TD-0016](../../packages/nx/adr/TD-0016-one-resolver-per-endpoint.md) and row 8 of [TD-0025](../../packages/nx/adr/TD-0025-a-port-and-its-adapter-have-one-placement-table.md); this record does not restate or relax them. How the context is found is [ADR-0015](./0015-element-generators-locate-a-contexts-libraries-by-their-tags.md), how the shared contracts are found is [ADR-0019](./0019-element-generators-locate-the-shared-kernel-by-its-tags.md), and how the binding is appended is [ADR-0014](./0014-generators-append-bindings-to-a-module-through-the-typescript-ast.md). A repository record: it describes how a generator is built and is not shipped to scaffolded workspaces.
 

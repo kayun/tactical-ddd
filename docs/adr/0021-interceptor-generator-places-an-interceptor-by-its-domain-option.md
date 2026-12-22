@@ -1,6 +1,6 @@
 # ADR-0021 — The `interceptor` generator places an interceptor by its `domain` option
 
-- **Status:** proposed
+- **Status:** accepted
 - **Date:** 2026-12-22
 - **Scope:** the `interceptor` generator of `@tactical-ddd/nx`. This covers its options (`packages/nx/src/generators/interceptor/schema.json`, `schema.d.ts`), the files `interceptor.ts` writes from `files/domain/**`, `files/shared/**` and `files/spec/**`, the names it derives, the binding it adds or logs, the barrel export it adds, the shared libraries it requires, its `generators.json` description and `interceptor.spec.ts`. Where an interceptor lives and who binds it is [TD-0027](../../packages/nx/adr/TD-0027-the-http-boundary-interceptors-by-multi-binding-and-one-http-error.md); this record does not restate or relax it. How the context and the shared kernel are found is [ADR-0015](./0015-element-generators-locate-a-contexts-libraries-by-their-tags.md) and [ADR-0019](./0019-element-generators-locate-the-shared-kernel-by-its-tags.md), and how a binding is appended is [ADR-0014](./0014-generators-append-bindings-to-a-module-through-the-typescript-ast.md). A repository record: it describes how a generator is built and is not shipped to scaffolded workspaces.
 

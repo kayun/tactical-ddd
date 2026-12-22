@@ -129,7 +129,7 @@ architecture.
 ## Current records
 
 TD-0001 … TD-0029 (`packages/nx/adr/README.md`) and ADR-0001 … ADR-0023
-(`docs/adr/README.md`), all `accepted` except ADR-0019, ADR-0020, ADR-0021, ADR-0022, which are `proposed`. TD-0007 states, for 0.6.0, that a file inside a layer may also come from an
+(`docs/adr/README.md`), all `accepted`. TD-0007 states, for 0.6.0, that a file inside a layer may also come from an
 element generator, and library guides and the `tactical-ddd-*` skills are
 agent files under its sync rule. The rest are stated as they ship in 0.6.0
 with no amendment history. ADR-0011: the decorator compiler settings and the
@@ -143,7 +143,7 @@ start hook, and (`addResolution` in `utils/module-spec-resolutions.ts`) the
 the tokens the module does not bind — to the module's `<module-file>.spec.ts`,
 inserts only; with `target`, `present`
 also needs the same `.to(<target>)` (multi-bound tokens such as
-`HttpInterceptor.$`), proposed. ADR-0015: element
+`HttpInterceptor.$`). ADR-0015: element
 generators find a context's libraries by their tags, not their path, through
 `resolve-context.ts`, which the composition root shares. ADR-0016: the `port` generator's
 `placement` is TD-0025 row 1, 2 or 4, defaults to `core`, and creates a
@@ -158,18 +158,18 @@ platform) of an existing, non-config port, declares the ports package in the
 runner import from `utils/module-spec.ts` and no spec under the runner
 `none`; every other library `domain` or `shared-kernel` creates with a test
 runner and no spec gets `passWithNoTests: true` through
-`utils/pass-with-no-tests.ts`; existing workspaces are not migrated. ADR-0019 (proposed): element generators find the shared
+`utils/pass-with-no-tests.ts`; existing workspaces are not migrated. ADR-0019: element generators find the shared
 `contracts` and the platform-free shared `infrastructure` by `scope:shared` and
 `type:*` tags through `resolveSharedKernel`, which never throws; the caller
-reports a missing one with `SHARED_KERNEL_COMMAND` before writing. ADR-0020 (proposed): the
+reports a missing one with `SHARED_KERNEL_COMMAND` before writing. ADR-0020: the
 `resolver` generator writes `application/ports/<x>.port.ts`, an `@injectable()`
 `HttpResolver` in `infrastructure/resolvers/<x>.resolver.ts` and its spec into a
 context's core, binds it in `<name>CoreModule`, declares the shared contracts in
-the core manifest through `declareWorkspacePackage`, and requires the shared kernel. ADR-0021 (proposed): the
+the core manifest through `declareWorkspacePackage`, and requires the shared kernel. ADR-0021: the
 `interceptor` generator writes a core interceptor bound on `HttpInterceptor.$`
 with `target` when `domain` is given, else a shared one in
 `shared/infrastructure` with its barrel export and a logged root line; an empty
-`domain` answer means shared. ADR-0022 (proposed): the docs site publishes
+`domain` answer means shared. ADR-0022: the docs site publishes
 `llms.txt`, `llms-full.txt` and `llms-small.txt` through `starlight-llms-txt`
 (pinned, dev-only), and the landing page's own `llms.txt`, built in
 `apps/landing/src/data/llms.ts` from the English docs' frontmatter, links to

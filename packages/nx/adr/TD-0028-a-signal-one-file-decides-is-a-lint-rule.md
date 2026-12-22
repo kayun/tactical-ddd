@@ -325,6 +325,10 @@ How the rows are read:
 | TD-0017 | 12  | lifecycle method on a facade interface; token typed as a class             | lint + review         | `@tactical-ddd/no-lifecycle-on-facade`                                                    |
 | TD-0017 | 13  | start hook or disposer names `HttpInterceptor` or the transport            | lint                  | `@tactical-ddd/no-http-in-start-hook`                                                     |
 | TD-0017 | 14  | token key without its owner prefix                                         | lint                  | `@tactical-ddd/token-key-names-its-owner`                                                 |
+| TD-0017 | 15  | module without its sibling spec; spec without `load`/`expect`              | check                 | `module-spec-present`                                                                     |
+| TD-0017 | 16  | a bound token its module spec never resolves                               | check                 | `module-spec-resolves-bindings`                                                           |
+| TD-0017 | 17  | module spec loads another module; `container.load(` elsewhere in a lib     | lint                  | `@tactical-ddd/module-spec-loads-its-sibling`                                             |
+| TD-0017 | 18  | `passWithNoTests` in the test config of a module library                   | check                 | `module-library-without-pass-with-no-tests`                                               |
 | TD-0018 | 1   | features or core row allows infrastructure, or features allows core        | check                 | `boundary-table-rows`                                                                     |
 | TD-0018 | 2   | `type:app` on a library, or an app without a root                          | check                 | `app-has-composition-root`                                                                |
 | TD-0018 | 3   | a source tag other than app, testing or core allows `type:core`            | check                 | `boundary-table-rows`                                                                     |

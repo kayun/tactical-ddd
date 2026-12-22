@@ -1,6 +1,6 @@
 # ADR-0019 — Element generators locate the shared kernel's contracts and platform-free infrastructure by their `scope:shared` and `type:*` tags through `resolveSharedKernel`
 
-- **Status:** proposed
+- **Status:** accepted
 - **Date:** 2026-12-22
 - **Scope:** how this repository's element generators find the shared `contracts` library and the platform-free shared `infrastructure` library before they import from, declare or write into one: `resolveSharedKernel`, `SharedKernel` and `SHARED_KERNEL_COMMAND` in `packages/nx/src/utils/resolve-context.ts`, their cases in `resolve-context.spec.ts`, and every element generator that calls them (`resolver` and `interceptor` first). How a bounded context's own libraries are found is [ADR-0015](./0015-element-generators-locate-a-contexts-libraries-by-their-tags.md) and is not restated here. What the shared kernel holds and where it lives is [TD-0005](../../packages/nx/adr/TD-0005-shared-kernel-stays-business-agnostic.md), [TD-0020](../../packages/nx/adr/TD-0020-platform-specific-layers-are-separate-libraries.md) and [TD-0026](../../packages/nx/adr/TD-0026-the-shared-kernel-scaffolds-a-fetch-http-transport.md), and is not changed. A repository record: it describes how the generators are built and is not shipped to scaffolded workspaces
 
