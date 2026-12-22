@@ -19,6 +19,7 @@ describe('@tactical-ddd/eslint-plugin', () => {
   it('ships its rules', () => {
     expect(Object.keys(plugin.rules)).toEqual([
       'bind-own-facade-only',
+      'config-port-bound-by-root',
       'container-in-composition-root-only',
       'contracts-types-only',
       'core-barrel-exports-the-module',
@@ -41,6 +42,7 @@ describe('@tactical-ddd/eslint-plugin', () => {
       'ports-types-only',
       'token-key-names-its-owner',
       'token-typed-as-service-token',
+      'transport-bound-by-root',
     ]);
   });
 });

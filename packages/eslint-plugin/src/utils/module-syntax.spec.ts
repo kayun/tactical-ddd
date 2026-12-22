@@ -1,7 +1,9 @@
 import { AST_NODE_TYPES, type TSESTree } from '@typescript-eslint/utils';
 import { parseNodes } from '../../test/parse-nodes.js';
 import {
+  boundTokenOwner,
   hasFunctionKeyword,
+  importedNames,
   isBareSpecifier,
   isPackage,
   isValueImport,
@@ -85,5 +87,42 @@ describe('hasFunctionKeyword', () => {
     ['class C { get v() { return 1; } }', false],
   ])('%s: %s', (code, expected) => {
     expect(hasFunctionKeyword(functionExpression(code))).toBe(expected);
+  });
+});
+
+describe('importedNames', () => {
+  it('maps every local name of a named import to its imported name', () => {
+    const [program] = parseNodes(
+      "import { A as B, C } from 'x';\nimport D from 'y';\nimport * as E from 'z';",
+    );
+    if (program?.type !== AST_NODE_TYPES.Program) throw new Error('no program');
+    expect([...importedNames(program)]).toEqual([
+      ['B', 'A'],
+      ['C', 'C'],
+    ]);
+  });
+});
+
+describe('boundTokenOwner', () => {
+  function call(code: string): TSESTree.CallExpression {
+    const node = parseNodes(code).find(
+      (candidate): candidate is TSESTree.CallExpression =>
+        candidate.type === AST_NODE_TYPES.CallExpression,
+    );
+    if (node === undefined) throw new Error(`no call in "${code}"`);
+    return node;
+  }
+
+  it.each([
+    ['bind(X.$);', 'X'],
+    ['c.bind(X.$);', 'X'],
+    ['bind(X);', undefined],
+    ['bind(a.b.$);', undefined],
+    ['bind(X[$]);', undefined],
+    ['c[bind](X.$);', undefined],
+    ['bind();', undefined],
+    ['rebind(X.$);', undefined],
+  ])('%s gives %s', (code, expected) => {
+    expect(boundTokenOwner(call(code))).toBe(expected);
   });
 });

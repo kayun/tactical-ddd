@@ -44,6 +44,33 @@ options.bind(OrdersFacade.$).to(CoreOrdersFacade).inSingletonScope(); // allowed
 
 **Opting out:** set `'@tactical-ddd/bind-own-facade-only': 'off'` in the config block of the library concerned and record why in the workspace's `docs/adr/`. Never use an inline `eslint-disable` (TD-0028).
 
+### `@tactical-ddd/config-port-bound-by-root`
+
+A config port is bound by the application in its composition root, never by a library's module. It reports, with one message per bullet:
+
+- [TD-0025](https://github.com/kayun/tactical-ddd/blob/main/packages/nx/adr/TD-0025-a-port-and-its-adapter-have-one-placement-table.md), Signals #6: `ConfigPort.$` in a `bind(` call of a `*.module.ts` under `libs/**`. A context's config port is implemented and bound by the application in `apps/<app>/src/composition-root.ts`; a module spec binds a `toConstantValue` double.
+- [TD-0005](https://github.com/kayun/tactical-ddd/blob/main/packages/nx/adr/TD-0005-shared-kernel-stays-business-agnostic.md), Signals #6: a config port bound by a shared library's module instead of the composition root. A shared adapter's config port is bound by the application as well.
+
+The reported construct is a call of `bind(…)` or `x.bind(…)` whose first argument is `<Name>.$`, where `<Name>` — or the name it was imported under (aliased imports included) — ends in `ConfigPort`.
+
+**Precedence and token split:** both bullets match one node, which is reported once. A module of a library under `libs/shared/` gets TD-0005 (the shared-kernel record); any other library, a context's or one directly under `libs/`, gets TD-0025. `FetchHttpTransportConfigPort` is left to `@tactical-ddd/transport-bound-by-root` (TD-0026 Signals #4), so a bind of it is reported there and not here.
+
+**Where it is enabled:** every library layer (`contracts`, `ports`, `core`, `ui`, `features`, `infrastructure`, `utils`), source files whose name ends in `.module.ts` only; specs (`*.module.spec.ts` included), `*.testing.*` files and ESLint configs are not checked.
+
+**What it leaves alone:** the application (its composition root binds every config port), a library file that is not a `*.module.ts`, a namespace access (`P.XConfigPort.$`), a token reached under another local name without an import, and `rebind(…)`.
+
+```ts
+// libs/orders/core/src/lib/orders-core.module.ts
+options.bind(PaymentConfigPort.$).toConstantValue({ url: '/pay' }); // reported: TD-0025
+```
+
+```ts
+// apps/web/src/composition-root.ts
+container.bind(PaymentConfigPort.$).toConstantValue({ url: '/pay' }); // allowed
+```
+
+**Opting out:** set `'@tactical-ddd/config-port-bound-by-root': 'off'` in the config block of the library concerned and record why in the workspace's `docs/adr/`. Never use an inline `eslint-disable` (TD-0028).
+
 ### `@tactical-ddd/container-in-composition-root-only`
 
 The one inversify `Container` is created in the application's composition root. It reports, with one message:
@@ -657,3 +684,31 @@ export const OrdersFacade = {
 ```
 
 **Opting out:** set `'@tactical-ddd/token-typed-as-service-token': 'off'` in the config block of the library concerned and record why in the workspace's `docs/adr/`. Never use an inline `eslint-disable` (TD-0028).
+
+### `@tactical-ddd/transport-bound-by-root`
+
+The HTTP transport and its config are bound by the application's composition root only. It reports, with one message:
+
+- [TD-0026](https://github.com/kayun/tactical-ddd/blob/main/packages/nx/adr/TD-0026-the-shared-kernel-scaffolds-a-fetch-http-transport.md), Signals #4: `bind(FetchHttpTransportConfigPort.$)` or `bind(HttpTransport.$)` outside an application's `src/composition-root.ts`. The root binds `HttpTransport.$` to `FetchHttpTransport` and `FetchHttpTransportConfigPort.$` to its config.
+
+The reported construct is a call of `bind(…)` or `x.bind(…)` whose first argument is `HttpTransport.$` or `FetchHttpTransportConfigPort.$`, or `<Alias>.$` where `<Alias>` was imported under one of those names.
+
+**The spec exception:** a call in a spec (`*.spec.*`, `*.test.*`) that is the object of a called `.toConstantValue(…)` is a double and is not reported. The bullet names a `*.module.spec.ts`; the rule reads it as any spec, after TD-0017 Consequences ("a spec that needs the container builds a fresh one and binds constants"), because the scaffolded `fetch-http-transport.adapter.spec.ts` binds `FetchHttpTransportConfigPort.$` that way. A `.to(Fake)` in a spec and any bind in a `*.testing.*` file are reported.
+
+**Token split:** `@tactical-ddd/config-port-bound-by-root` leaves `FetchHttpTransportConfigPort` to this rule, so one node is reported once.
+
+**Where it is enabled:** every library layer (`contracts`, `ports`, `core`, `ui`, `features`, `infrastructure`, `utils`) and the application. The application's `src/composition-root.ts` and ESLint configs are not checked.
+
+**What it leaves alone:** every other token, a spec's `toConstantValue` double, and a token reached under another local name without an import.
+
+```ts
+// libs/shared/infrastructure/src/lib/shared-infrastructure.module.ts
+options.bind(HttpTransport.$).to(FetchHttpTransport); // reported: TD-0026
+```
+
+```ts
+// apps/web/src/composition-root.ts
+container.bind(HttpTransport.$).to(FetchHttpTransport).inSingletonScope(); // allowed
+```
+
+**Opting out:** set `'@tactical-ddd/transport-bound-by-root': 'off'` in the config block of the library or application concerned and record why in the workspace's `docs/adr/`. Never use an inline `eslint-disable` (TD-0028).

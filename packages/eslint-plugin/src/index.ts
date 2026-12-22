@@ -1,6 +1,7 @@
 import type { TSESLint } from '@typescript-eslint/utils';
 import { packageMeta } from './package-meta.js';
 import { bindOwnFacadeOnly } from './rules/bind-own-facade-only.js';
+import { configPortBoundByRoot } from './rules/config-port-bound-by-root.js';
 import { containerInCompositionRootOnly } from './rules/container-in-composition-root-only.js';
 import { contractsTypesOnly } from './rules/contracts-types-only.js';
 import { coreBarrelExportsTheModule } from './rules/core-barrel-exports-the-module.js';
@@ -23,11 +24,13 @@ import { noUseCaseInAdapter } from './rules/no-use-case-in-adapter.js';
 import { portsTypesOnly } from './rules/ports-types-only.js';
 import { tokenKeyNamesItsOwner } from './rules/token-key-names-its-owner.js';
 import { tokenTypedAsServiceToken } from './rules/token-typed-as-service-token.js';
+import { transportBoundByRoot } from './rules/transport-bound-by-root.js';
 
 const plugin = {
   meta: packageMeta,
   rules: {
     'bind-own-facade-only': bindOwnFacadeOnly,
+    'config-port-bound-by-root': configPortBoundByRoot,
     'container-in-composition-root-only': containerInCompositionRootOnly,
     'contracts-types-only': contractsTypesOnly,
     'core-barrel-exports-the-module': coreBarrelExportsTheModule,
@@ -50,6 +53,7 @@ const plugin = {
     'ports-types-only': portsTypesOnly,
     'token-key-names-its-owner': tokenKeyNamesItsOwner,
     'token-typed-as-service-token': tokenTypedAsServiceToken,
+    'transport-bound-by-root': transportBoundByRoot,
   },
 } satisfies TSESLint.FlatConfig.Plugin;
 

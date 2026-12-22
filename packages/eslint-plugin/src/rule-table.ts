@@ -56,6 +56,21 @@ export const RULE_TABLE: Readonly<Record<string, RuleTableRow>> = {
       'utils',
     ],
   },
+  'config-port-bound-by-root': {
+    cites: [
+      { record: 'TD-0025', signals: [6] },
+      { record: 'TD-0005', signals: [6] },
+    ],
+    layers: [
+      'contracts',
+      'ports',
+      'core',
+      'ui',
+      'features',
+      'infrastructure',
+      'utils',
+    ],
+  },
   'container-in-composition-root-only': {
     cites: [{ record: 'TD-0017', signals: [1] }],
     layers: [
@@ -196,5 +211,18 @@ export const RULE_TABLE: Readonly<Record<string, RuleTableRow>> = {
   'token-typed-as-service-token': {
     cites: [{ record: 'TD-0017', signals: [9] }],
     layers: ['contracts', 'ports', 'core', 'infrastructure'],
+  },
+  'transport-bound-by-root': {
+    cites: [{ record: 'TD-0026', signals: [4] }],
+    layers: [
+      'contracts',
+      'ports',
+      'core',
+      'ui',
+      'features',
+      'infrastructure',
+      'utils',
+      'application',
+    ],
   },
 };
