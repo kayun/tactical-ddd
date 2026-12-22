@@ -1,0 +1,219 @@
+---
+/**
+ * The signal inventory of TD-0028: every violation signal of every record,
+ * with the check that catches each of its clauses and the id of the rule.
+ *
+ * The rows are read at build time from the appendix of the record itself
+ * (`packages/nx/adr/TD-0028-…md`), so the page cannot drift from the
+ * reference; the signal texts are therefore in English in every language.
+ * Each run of rows opens with the record's id and title; the title links to
+ * the record's page once that page exists.
+ */
+import { getCollection } from 'astro:content';
+
+import record from '../../../../packages/nx/adr/TD-0028-a-signal-one-file-decides-is-a-lint-rule.md?raw';
+import CheckTag from './CheckTag.astro';
+import type { Check } from './record-checks';
+import { recordTitle } from './record-titles';
+
+// Not `locals.starlightRoute`: the llms.txt routes render the page outside a
+// Starlight route, where it is not defined.
+const ru = Astro.currentLocale === 'ru';
+
+interface Clause {
+  check: Check;
+  /** The lint rule or the workspace rule; review has none. */
+  rule?: string;
+}
+interface Row {
+  number: string;
+  signal: string;
+  clauses: Clause[];
+}
+
+const escapeHtml = (text: string): string =>
+  text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+/** A table cell of the record as HTML: only inline code is marked up there. */
+const cellHtml = (cell: string): string =>
+  escapeHtml(cell).replace(/`([^`]+)`/g, '<code>$1</code>');
+
+const groups = new Map<string, Row[]>();
+for (const line of record.matchAll(/^\| (TD-\d{4}) .*$/gm)) {
+  const [id, number, signal, classes, rules] = line[0]
+    .slice(1, -1)
+    .split('|')
+    .map((cell) => cell.trim());
+  // One class per clause, joined by "+"; one rule per clause that is not
+  // review, in the same order.
+  const ids = [...rules.matchAll(/`([^`]+)`/g)].map((match) => match[1]);
+  const clauses = classes.split(' + ').map((check): Clause =>
+    check === 'review'
+      ? { check }
+      : { check: check as Check, rule: ids.shift() },
+  );
+  groups.set(id, [...(groups.get(id) ?? []), { number, signal, clauses }]);
+}
+if (groups.size === 0) {
+  throw new Error('SignalInventory: no rows found in the appendix of TD-0028.');
+}
+
+// The slug of the page of each record that has one in this language, by id.
+const pages = new Map<string, string>();
+for (const entry of await getCollection('docs')) {
+  const file = entry.data.record;
+  if (!file || entry.id.startsWith('ru/') !== ru) continue;
+  pages.set(file.slice(0, 'TD-0000'.length), entry.id.split('/').at(-1) ?? '');
+}
+const titleOf = (id: string): string => {
+  const title = recordTitle[id]?.[ru ? 1 : 0];
+  if (!title) {
+    throw new Error(`SignalInventory: record-titles.ts has no title for ${id}.`);
+  }
+  return title;
+};
+---
+
+<!--
+  The wrapper, not the table, opts out of Starlight's content styles: those
+  turn a table into a scrolling block, inside which a sticky row cannot stick
+  to the page.
+-->
+<div class="not-content">
+<table class="inventory">
+  <thead>
+    <tr>
+      <th scope="col">{ru ? '№' : '#'}</th>
+      <th scope="col">{ru ? 'Признак' : 'Signal'}</th>
+      <th scope="col">{ru ? 'Кто ловит' : 'Checked by'}</th>
+    </tr>
+  </thead>
+  {
+    [...groups].map(([id, rows]) => {
+      const slug = pages.get(id);
+      const title = titleOf(id);
+      return (
+        <tbody>
+          <tr class="group">
+            <th colspan="3" scope="rowgroup" id={`inventory-${id.toLowerCase()}`}>
+              <span class="record-tag">{id}</span>
+              {slug ? <a href={`../${slug}/`}>{title}</a> : <span>{title}</span>}
+            </th>
+          </tr>
+          {rows.map(({ number, signal, clauses }) => (
+            <tr>
+              <td class="number">{number}</td>
+              <td class="signal" set:html={cellHtml(signal)} />
+              <td class="clauses">
+                {clauses.map(({ check, rule }) => (
+                  <span class="clause">
+                    <CheckTag check={check} tip={false} />
+                    {rule && <code>{rule}</code>}
+                  </span>
+                ))}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      );
+    })
+  }
+</table>
+</div>
+
+<style>
+  .inventory {
+    width: 100%;
+    margin-top: 1rem;
+    border-collapse: collapse;
+    font-size: var(--sl-text-sm);
+    line-height: 1.5;
+  }
+  th,
+  td {
+    padding: 0.5rem 0.75rem;
+    border-bottom: 1px solid var(--sl-color-hairline);
+    text-align: start;
+    vertical-align: top;
+  }
+  thead th {
+    color: var(--sl-color-gray-3);
+    font-weight: 400;
+    white-space: nowrap;
+  }
+  /* The record a run of rows belongs to stays in view under the page header. */
+  .group th {
+    position: sticky;
+    top: calc(var(--sl-nav-height) + var(--sl-mobile-toc-height));
+    z-index: 1;
+    padding-top: 0.6rem;
+    padding-bottom: 0.6rem;
+    background: var(--sl-color-bg-inline-code);
+    color: var(--sl-color-white);
+    font-weight: 600;
+    scroll-margin-top: calc(var(--sl-nav-height) + var(--sl-mobile-toc-height));
+  }
+  .group a {
+    color: inherit;
+    text-decoration: none;
+  }
+  .group a:hover {
+    color: var(--sl-color-text-accent);
+    text-decoration: underline;
+  }
+  .number {
+    color: var(--sl-color-gray-3);
+    font-variant-numeric: tabular-nums;
+  }
+  .signal {
+    color: var(--sl-color-gray-1);
+  }
+  .signal :global(code),
+  .clause code {
+    font-size: 0.9em;
+  }
+  .signal :global(code) {
+    background: var(--sl-color-bg-inline-code);
+    padding: 0.1em 0.3em;
+    border-radius: 0.25rem;
+  }
+  .clauses {
+    width: 52%;
+  }
+  /* The tag in a column of its own, so every rule starts on one vertical. */
+  .clause {
+    display: grid;
+    grid-template-columns: 5.6rem 1fr;
+    align-items: baseline;
+    gap: 0 0.5rem;
+  }
+  .clause :global(.check-tag) {
+    justify-self: start;
+  }
+  .clause + .clause {
+    margin-top: 0.35rem;
+  }
+  .clause code {
+    color: var(--sl-color-gray-2);
+    overflow-wrap: anywhere;
+  }
+  /* On a narrow screen a row is a block: the signal, then who catches it. */
+  @media (max-width: 40rem) {
+    thead {
+      display: none;
+    }
+    tr:not(.group) {
+      display: grid;
+      grid-template-columns: 2rem 1fr;
+      padding: 0.5rem 0;
+      border-bottom: 1px solid var(--sl-color-hairline);
+    }
+    tr:not(.group) td {
+      padding: 0 0.5rem 0.3rem;
+      border: 0;
+    }
+    .clauses {
+      grid-column: 2;
+      width: auto;
+    }
+  }
+</style>

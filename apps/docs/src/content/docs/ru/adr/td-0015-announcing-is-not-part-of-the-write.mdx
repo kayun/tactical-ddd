@@ -1,0 +1,418 @@
+---
+title: Оповещение не входит в запись
+description: Use case сначала сохраняет агрегат и последней инструкцией публикует его события. Публикация не может сорвать запись и не обязана пережить процесс. Факт, который должен пережить процесс, сохраняют вместе с агрегатом в outbox.
+record: TD-0015-announcing-is-not-part-of-the-write.md
+sidebar:
+  label: Оповещение не входит в запись
+  attrs:
+    data-record: TD-0015
+---
+
+import { CardGrid } from '@astrojs/starlight/components';
+import RecordCard from '../../../../components/RecordCard.astro';
+import RecordMeta from '../../../../components/RecordMeta.astro';
+import Signal from '../../../../components/Signal.astro';
+
+<RecordMeta enforced={['lint', 'review']}>
+  Use case в `<domain>/core/application`, адаптеры репозиториев в `<domain>/core/infrastructure` и каждый обработчик, который реагирует на событие
+</RecordMeta>
+
+:::tip[Коротко]
+Use case **сначала сохраняет, потом публикует**: один `save`, затем один `publishAll` последней инструкцией. Репозиторий только пишет и не знает о существовании шины. Подписчик не может сорвать команду, а событие, опубликованное в памяти, может потеряться, когда процесс завершится. Факт, который терять нельзя, сохраняют вместе с агрегатом — в **outbox**.
+:::
+
+## Проблема
+
+Агрегат записывает, что произошло, а use case сохраняет агрегат и затем оповещает о записанном ([TD-0013](../td-0013-aggregate-is-the-unit-of-change/)). У шины свои гарантии с момента вызова `publishAll` ([TD-0014](../td-0014-the-bus-carries-facts-only/)). Между этими двумя решениями остаются три вопроса. Если ответы не записаны, в каждой команде на них отвечают по-своему.
+
+- **Кто вызывает `publishAll`.** Это может быть use case или репозиторий. Если репозиторий, то он зависит от шины, у метода с именем `save` появляется скрытый побочный эффект, а каждый адаптер каждого хранилища реализует публикацию заново и немного по-своему.
+- **Что происходит в промежутке.** `save` и `publishAll` — два шага, и ничто не делает их атомарными. Это проблема двойной записи.
+- **Что значит для команды сбой подписчика.** Обработчики выполняются синхронно внутри `publishAll`, а он — внутри use case, до завершения команды. Если use case завершается ошибкой оттого, что подписчик бросил исключение, или ждёт асинхронную работу подписчика, его успех зависит от кода, о существовании которого он не знает.
+
+Промежуток хорошо виден в правильном коде:
+
+```ts
+await this.repository.save(beneficiary); // запись зафиксирована
+// Здесь закрывается вкладка: факт лежит в хранилище, но о нём никто не узнал.
+this.bus.publishAll(beneficiary.pullEvents());
+```
+
+В приложении с офлайн-режимом все три вопроса стоят острее. Шина по умолчанию работает в памяти, поэтому перезагрузка теряет всё, что было в пути. При этом некоторые факты должны пережить процесс, потому что от них зависит синхронизация.
+
+## Решение
+
+Публикация — отдельный шаг. Он идёт после записи, не может её сорвать, и рассчитывать на то, что он переживёт процесс, нельзя. Пять правил:
+
+1. **Публикует use case, и только он.** Он делает один `save` и один `publishAll`, и `publishAll` — его последняя инструкция. Репозиторий не знает о существовании шины. Фасад тоже не публикует: он тонкий по [TD-0002](../td-0002-facade-is-the-only-public-surface/).
+2. **Промежуток между `save` и `publishAll` допустим для реакций внутри процесса.** Шина не источник истины. Экран получает состояние из потока, который перечитывает хранилище ([TD-0008](../td-0008-value-and-freshness-are-one-state/), [TD-0009](../td-0009-notifications-go-to-the-bus/)), поэтому потерянное событие — это потерянная реакция соседа, но не данные. Доставка в памяти — **не более одного раза**.
+3. **Факт, который должен пережить процесс, сохраняют вместе с агрегатом.** Это outbox: адаптер репозитория пишет записанные события в той же транзакции, что и снимок агрегата, а ретранслятор читает их обратно и доставляет.
+4. **Подписчик не может сорвать или откатить команду.** Когда обработчик выполняется, запись уже сделана. Ошибка обработчика уходит в `onError` шины.
+5. **Обработчики идемпотентны.** В памяти факт приходит не более одного раза, через outbox — не менее одного раза. Повтор обработчик воспринимает как пустую операцию.
+
+## В коде
+
+### Use case сохраняет, затем публикует
+
+```ts title="libs/beneficiaries/core/src/lib/application/use-cases/remove-beneficiary.use-case.ts"
+import type { UseCase } from '@tactical-ddd/core';
+import { EventBus } from '@acme/shared-contracts';
+import type { BeneficiariesEvent } from '@acme/beneficiaries-contracts';
+import { inject, injectable } from 'inversify';
+
+@injectable()
+export class RemoveBeneficiaryUseCase implements UseCase<
+  [id: string],
+  Promise<void>
+> {
+  constructor(
+    @inject(BeneficiaryRepositoryPort.$)
+    private readonly repository: BeneficiaryRepositoryPort,
+    @inject(EventBus.$) private readonly bus: EventBus<BeneficiariesEvent>,
+  ) {}
+
+  async execute(id: string): Promise<void> {
+    const beneficiary = await this.repository.findById(id);
+    if (beneficiary === null) {
+      throw new BeneficiaryNotFoundError(id);
+    }
+
+    beneficiary.remove();
+    await this.repository.save(beneficiary);
+    this.bus.publishAll(beneficiary.pullEvents()); // последняя инструкция
+  }
+}
+```
+
+Use case меняет один агрегат, поэтому в нём один `save` и один `publishAll`. `pullEvents()` отдаёт записанные события и очищает список, поэтому его вызывают один раз, после завершения `save`.
+
+Конец use case портят тремя способами. Здесь убраны все три:
+
+```ts title="libs/beneficiaries/core/src/lib/application/use-cases/remove-beneficiary.use-case.ts" del={2,4-9} ins={10}
+beneficiary.remove();
+const events = beneficiary.pullEvents(); // события забраны до записи
+await this.repository.save(beneficiary);
+try {
+  this.bus.publishAll(events);
+} catch {
+  throw new AnnouncementFailedError(id); // шина не бросает исключений
+}
+await this.audit.record(id); // команда теперь ждёт ещё одну работу
+this.bus.publishAll(beneficiary.pullEvents());
+```
+
+### Репозиторий пишет, и больше ничего
+
+Порт репозитория расширяет `Repository` из ядра, поэтому `save` возвращает `Promise<void>`, и его единственный эффект — запись. Конструктор адаптера шину не принимает.
+
+```ts title="libs/beneficiaries/core/src/lib/infrastructure/repositories/stored-beneficiary.repository.ts" del={6,13}
+@injectable()
+export class StoredBeneficiaryRepository implements BeneficiaryRepositoryPort {
+  constructor(
+    @inject(BeneficiaryStorePort.$)
+    private readonly store: BeneficiaryStorePort,
+    @inject(EventBus.$) private readonly bus: EventBus<BeneficiariesEvent>,
+  ) {}
+
+  async save(beneficiary: Beneficiary): Promise<void> {
+    await this.store.transaction(async (tx) => {
+      await tx.put(beneficiary.id, toStored(beneficiary));
+    });
+    this.bus.publishAll(beneficiary.pullEvents());
+  }
+
+  // findById, remove
+}
+```
+
+`BeneficiaryStorePort` — порт, который рабочее пространство объявляет для хранилища под репозиторием. Его место определяет [TD-0025](../td-0025-a-port-and-its-adapter-have-one-placement-table/).
+
+### Подписчик не может сорвать команду
+
+Команда завершается после того, как отработала синхронная часть каждого обработчика, и независимо от того, что сделал обработчик. Это фиксирует тест: один обработчик бросает исключение, команда всё равно завершается успешно, и запись остаётся.
+
+```ts title="libs/beneficiaries/core/src/lib/application/use-cases/remove-beneficiary.use-case.spec.ts"
+it('resolves even though a subscriber throws', async () => {
+  const bus = new DomainEventBus<BeneficiariesEvent>({
+    onError: () => undefined,
+  });
+  bus.on('beneficiaries.BeneficiaryRemoved', () => {
+    throw new Error('subscriber broke');
+  });
+  // `repository` — адаптер в памяти из этого теста, в нём лежит получатель 42
+  const useCase = new RemoveBeneficiaryUseCase(repository, bus);
+
+  await expect(useCase.execute('42')).resolves.toBeUndefined();
+  expect(await repository.findById('42')).toBeNull(); // запись осталась
+});
+```
+
+Асинхронный обработчик выполняется внутри `publishAll` до своего первого `await`. Остальное выполняется позже, и use case этого не ждёт. Промис, который обработчик отклонил, попадает в `onError` так же, как брошенная ошибка.
+
+### Факт, который должен пережить процесс
+
+Событие в памяти, которое не успели доставить до перезагрузки, пропало. Если факт терять нельзя — например, от него зависит синхронизация с сервером, — адаптер репозитория сохраняет его вместе с агрегатом:
+
+```ts title="libs/beneficiaries/core/src/lib/infrastructure/repositories/stored-beneficiary.repository.ts" ins={2,5}
+async save(beneficiary: Beneficiary): Promise<void> {
+  const events = beneficiary.pullEvents(); // забраны один раз, пишутся со снимком
+  await this.store.transaction(async (tx) => {
+    await tx.put(beneficiary.id, toStored(beneficiary));
+    await tx.appendToOutbox(events);
+  });
+}
+```
+
+Адаптер по-прежнему не публикует. Сохранённые факты читает обратно и доставляет ретранслятор. Ретранслятор — это `EventTransport` из `@tactical-ddd/core`, поэтому подписчики не видят разницы:
+
+```ts
+import type { DomainEvent, EventTransport, Unsubscribe } from '@tactical-ddd/core';
+
+// Локальные публикации проходят насквозь. Сохранённые факты доставляются
+// из outbox: сразу после записи и ещё раз после перезапуска.
+export class OutboxTransport implements EventTransport {
+  constructor(
+    private readonly local: EventTransport,
+    private readonly outbox: OutboxReaderPort, // объявляет рабочее пространство
+  ) {}
+
+  send(event: DomainEvent): void {
+    this.local.send(event);
+  }
+
+  receive(handler: (event: DomainEvent) => void): Unsubscribe {
+    const stopLocal = this.local.receive(handler);
+    const stopDrain = this.outbox.drain((event) => handler(event));
+    return () => {
+      stopLocal();
+      stopDrain();
+    };
+  }
+}
+```
+
+Composition Root передаёт ретранслятор единственной шине, которую создаёт ([TD-0022](../td-0022-one-event-bus-per-composition-root/)):
+
+```ts title="apps/web/src/composition-root.ts"
+// `outbox`: адаптер приложения, который читает сохранённые факты обратно.
+// `onError`: обработчик ошибок, который Composition Root уже передаёт шине.
+const transport = new OutboxTransport(new InMemoryEventTransport(), outbox);
+const bus = new DomainEventBus<AppEvent>({ transport, onError });
+container.bind(EventBus.$).toConstantValue(bus);
+```
+
+Use case одинаков в обоих режимах. Он по-прежнему заканчивается вызовом `publishAll`, которому нечего публиковать: события уже забрал адаптер. Use case не может определить, в каком режиме он работает: долговечность — решение инфраструктуры, а не приложения.
+
+| | Шина в памяти | Outbox |
+| --- | --- | --- |
+| Кто забирает события методом `pullEvents()` | Use case, после `save` | Адаптер репозитория, внутри своей транзакции |
+| Кто доставляет | Шина, внутри `publishAll` | Ретранслятор — в первый раз и при каждом повторе |
+| Доставка | Не более одного раза | Не менее одного раза |
+| Переживает перезагрузку | Нет | Да |
+
+:::caution[Отклонённый `save` не повторяют на том же экземпляре]
+Отклонённая транзакция отклоняет `save`, поэтому команда завершается ошибкой. Экземпляр агрегата уже отдал свои события, и второй `save` этого экземпляра сохранил бы снимок без фактов. Команду запускают заново: она загружает агрегат новым вызовом `findById` и записывает события ещё раз.
+:::
+
+Ядро даёт точку расширения, а не outbox: `EventTransport` и опцию `transport` у `DomainEventBus`. Адаптер, который пишет в outbox, и ретранслятор рабочее пространство пишет само и размещает по их импортам ([TD-0025](../td-0025-a-port-and-its-adapter-have-one-placement-table/)). Каким событиям нужна долговечность — продуктовое решение, его записывают в ADR самого рабочего пространства.
+
+### Обработчики идемпотентны
+
+Обработчик должен выдерживать оба режима: факт, который не пришёл, и факт, который пришёл дважды. Он решает по идентификатору в событии и по состоянию, которое оставил первый запуск, а не по счётчику.
+
+```ts title="libs/payments/core/src/lib/application/event-handlers/cancel-drafts-on-beneficiary-removed.event-handler.ts"
+@injectable()
+export class CancelDraftsOnBeneficiaryRemovedEventHandler {
+  constructor(
+    @inject(EventBus.$) private readonly bus: EventBus<BeneficiariesEvent>,
+    @inject(CancelDraftsUseCase)
+    private readonly cancelDrafts: CancelDraftsUseCase,
+  ) {}
+
+  start(): Unsubscribe {
+    return this.bus.on('beneficiaries.BeneficiaryRemoved', ({ beneficiaryId }) =>
+      // отмена уже отменённых черновиков ничего не меняет: повтор безопасен
+      this.cancelDrafts.execute(beneficiaryId),
+    );
+  }
+}
+```
+
+Обработчик, который может получить факт дважды, хранит отметку «уже сделано» там же, где результат: в том же хранилище, в той же записи. В этом примере черновики одного получателя — один агрегат, и отметкой служит их собственное состояние:
+
+```ts title="libs/payments/core/src/lib/application/use-cases/cancel-drafts.use-case.ts"
+async execute(beneficiaryId: string): Promise<void> {
+  const drafts = await this.repository.findById(beneficiaryId);
+  if (drafts === null || !drafts.hasOpenDrafts) {
+    return; // уже сделано: об этом говорит состояние, сохранённое в первый раз
+  }
+
+  drafts.cancelAll();
+  await this.repository.save(drafts); // результат и отметка — одна запись
+  this.bus.publishAll(drafts.pullEvents());
+}
+```
+
+### Событие несёт идентификаторы
+
+Полезная нагрузка называет, что произошло и с каким объектом. Подписчик, которому нужно больше, перечитывает это сам.
+
+```ts title="libs/beneficiaries/contracts/src/lib/events/beneficiary-removed.event.ts"
+export type BeneficiaryRemoved = DomainEvent<
+  'beneficiaries.BeneficiaryRemoved',
+  { beneficiaryId: string }
+>;
+
+export type BeneficiariesEvent = BeneficiaryRemoved;
+```
+
+Поэтому же потерянное событие можно восполнить. Состояние лежит в хранилище, а не в событии, и сосед, пропустивший факт, может вычислить всё заново из потока.
+
+## Признаки нарушения
+
+Нарушения бывают трёх видов. Публикация происходит не там: в репозитории или с событиями, забранными до записи. Команда зависит от своих подписчиков: после `publishAll` идёт код, вокруг него ловят ошибку, или тест ждёт, что обработчик отклонит команду. Шине доверяют то, чего она не гарантирует: она переносит данные вместо идентификаторов, ею синхронизируют, или обработчик не выдерживает один факт дважды.
+
+<Signal
+  by="lint"
+  rule={{
+    id: '@tactical-ddd/no-bus-in-repository',
+    message:
+      'TD-0015: StoredBeneficiaryRepository injects EventBus, so save announces as well as writes — remove the bus from the repository and call bus.publishAll(root.pullEvents()) as the last statement of the use case',
+  }}
+>
+  `EventBus` в конструкторе репозитория или `publish` внутри `save`.
+
+  Убрать шину из репозитория. Публикует use case — после `save`, последней инструкцией.
+</Signal>
+
+<Signal by="review">
+  Код в use case после `publishAll`, особенно `await`.
+
+  Сделать `publishAll` последней инструкцией. Работу перенести до `save` или в обработчик, который реагирует на факт.
+</Signal>
+
+<Signal by="review">
+  `try`/`catch` вокруг `publishAll`.
+
+  Убрать. Шина не бросает исключений: ошибка обработчика уходит в `onError` шины.
+</Signal>
+
+<Signal by="review">
+  Тест ждёт, что команда завершится ошибкой из-за сбоя обработчика.
+
+  Проверять обратное: команда завершается успешно, и запись остаётся.
+</Signal>
+
+<Signal by="review">
+  Полезная нагрузка события существует для того, чтобы подписчик не перечитывал состояние: шина как канал данных.
+
+  Оставить в полезной нагрузке идентификаторы. Нужное подписчик перечитывает сам.
+</Signal>
+
+<Signal by="review">
+  Шина в памяти служит механизмом синхронизации с сервером или между устройствами.
+
+  Сохранять такие факты в outbox и доставлять их через ретранслятор — `EventTransport`.
+</Signal>
+
+<Signal by="review">
+  Обработчик, получив одно событие дважды, выполняет действие дважды.
+
+  Сделать повтор пустой операцией. Решать по идентификатору в событии и по состоянию, которое оставил первый запуск.
+</Signal>
+
+<Signal by="review">
+  `pullEvents()` вызван в use case до записи, или `save` повторён на экземпляре, чей предыдущий `save` был отклонён.
+
+  Вызывать `pullEvents()` после завершения `save`. После отклонённого `save` запускать команду заново, с новым `findById`.
+</Signal>
+
+## Альтернативные подходы
+
+<details>
+<summary>Почему не публиковать из репозитория, внутри транзакции?</summary>
+
+Это выглядит атомарно. Но так хранилище оказывается связано с шиной, в `save` прячется побочный эффект, и всё это повторяется в каждом адаптере. К тому же это противоречит [TD-0012](../td-0012-what-a-repository-is/): репозиторий — доступ по идентичности, и ничего больше.
+
+</details>
+
+<details>
+<summary>Почему не сохранять каждое событие по умолчанию?</summary>
+
+Это хранилище событий в миниатюре. Большинство событий нужны для реакции внутри процесса; их хранение стоит места, миграций и ретранслятора и ничего не даёт. Долговечность включают для каждого факта отдельно.
+
+</details>
+
+<details>
+<summary>Почему не публиковать до сохранения и не компенсировать, если оно не удалось?</summary>
+
+Так объявляют неправду, которую потом приходится брать назад ([TD-0013](../td-0013-aggregate-is-the-unit-of-change/)). Это первое, что предлагают, когда замечают промежуток.
+
+</details>
+
+<details>
+<summary>Почему не дожидаться обработчиков в use case?</summary>
+
+Успех записи начинает зависеть от подписчиков, о которых домен не знает. Медленный подписчик задерживает команду, сломанный — срывает её. От этого TD-0014 защищает шину, а здесь то же самое уровнем выше.
+
+</details>
+
+<details>
+<summary>Почему не откатывать запись, когда подписчик дал сбой?</summary>
+
+Это распределённая транзакция внутри одного процесса, а остальные подписчики уже отработали.
+
+</details>
+
+<details>
+<summary>Почему не повторять `publishAll` из use case?</summary>
+
+Шина не бросает исключений ([TD-0014](../td-0014-the-bus-carries-facts-only/)), поэтому повторять нечего. Повтор, который имеет значение, принадлежит ретранслятору outbox — там он и живёт.
+
+</details>
+
+## Связанные записи
+
+<CardGrid>
+  <RecordCard
+    id="TD-0013"
+    title="Агрегат — единица изменения"
+    description="Правило, которое эта запись завершает: сначала сохранить, потом оповестить."
+    href="../td-0013-aggregate-is-the-unit-of-change/"
+  />
+  <RecordCard
+    id="TD-0014"
+    title="Шина переносит только факты"
+    description="Что гарантирует шина с момента вызова publishAll."
+    href="../td-0014-the-bus-carries-facts-only/"
+  />
+  <RecordCard
+    id="TD-0009"
+    title="Уведомления идут в шину событий"
+    description="Почему потерянное событие не теряет состояние."
+    href="../td-0009-notifications-go-to-the-bus/"
+  />
+  <RecordCard
+    id="TD-0012"
+    title="Репозиторий — идентичность, а не хранилище"
+    description="Почему репозиторий не публикует."
+    href="../td-0012-what-a-repository-is/"
+  />
+  <RecordCard
+    id="TD-0017"
+    title="inversify — контейнер"
+    description="Декораторы @injectable() и @inject(Token.$) в use case."
+    href="../td-0017-inversify-is-the-container/"
+  />
+  <RecordCard
+    id="TD-0022"
+    title="Одна шина событий на Composition Root"
+    description="Токен EventBus.$, имена фактов и шина, которой передают ретранслятор."
+    href="../td-0022-one-event-bus-per-composition-root/"
+  />
+  <RecordCard
+    id="TD-0025"
+    title="Одна таблица размещения порта и адаптера"
+    description="Где размещают репозиторий, порт его хранилища и ретранслятор."
+    href="../td-0025-a-port-and-its-adapter-have-one-placement-table/"
+  />
+</CardGrid>

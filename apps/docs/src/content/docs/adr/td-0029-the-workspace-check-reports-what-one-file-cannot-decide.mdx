@@ -1,0 +1,373 @@
+---
+title: The workspace check reports what one file cannot decide
+description: The workspace check, nx g @tactical-ddd/nx:check, reports the violation signals that need the project graph, tags, a manifest or two files read together. It writes nothing, it fails when it reports anything, and a workspace turns one of its rules off in nx.json.
+record: TD-0029-the-workspace-check-reports-what-one-file-cannot-decide.md
+sidebar:
+  label: The workspace check reports what one file cannot decide
+  attrs:
+    data-record: TD-0029
+---
+
+import { CardGrid, FileTree } from '@astrojs/starlight/components';
+import CheckTag from '../../../components/CheckTag.astro';
+import RecordCard from '../../../components/RecordCard.astro';
+import RecordMeta from '../../../components/RecordMeta.astro';
+import Signal from '../../../components/Signal.astro';
+
+<RecordMeta enforced={['review']}>
+  The workspace check `nx g @tactical-ddd/nx:check`: which signals it reports, what a Workspace rule states, what the check may change in a workspace (nothing), how its result fails a CI job, and how a workspace turns one Workspace rule off
+</RecordMeta>
+
+:::tip[In short]
+`nx g @tactical-ddd/nx:check` reads the whole workspace and reports the signals that **one file cannot decide**: a library path, a missing tag, a version range in a manifest, an event nobody handles. It **writes nothing**, and a run that reports anything fails, so a CI job can gate on it. A team that departs from one Workspace rule lists its id under `skip` in `nx.json` and records why.
+:::
+
+## The problem
+
+[TD-0028](../td-0028-a-signal-one-file-decides-is-a-lint-rule/) sorts every violation signal three ways. A signal that one file's syntax and path decide is an ESLint rule. A signal that needs judgement stays with review. The rest goes to the workspace check, which TD-0028 names and does not describe.
+
+Those signals are facts about the workspace as a whole:
+
+- a library path that is not `libs/<context>/<layer>` ([TD-0019](../td-0019-libraries-are-organised-by-bounded-context/));
+- a project without one `scope:*` and one `type:*` tag, or a boundary table that lacks a row ([TD-0006](../td-0006-boundaries-enforced-by-tags/));
+- a `platform:*` tag that does not match the library's suffix ([TD-0021](../td-0021-platform-boundaries-are-tag-rules/));
+- an `inversify` range below `^8` in a generated `package.json` ([TD-0017](../td-0017-inversify-is-the-container/));
+- an event type that no `.on(` call in the workspace handles ([TD-0022](../td-0022-one-event-bus-per-composition-root/));
+- a facade implementation without its interface in `contracts`, or a stale record copy or guide section ([TD-0007](../td-0007-generators-own-scaffolding/)).
+
+Each needs more than the file lint is reading, so a reviewer had to remember them.
+
+```json title="libs/orders/infrastructure-web/project.json"
+{
+  "name": "@acme/orders-infrastructure-web",
+  "tags": ["scope:domain", "domain:orders", "type:infrastructure"]
+}
+```
+
+The library is named `-web` and carries no `platform:web` tag, so no platform boundary applies to it. Every source file in it passes lint, because the mistake is in no source file.
+
+Two constraints shape a tool that reports such signals.
+
+- **A report must not become a second way to change a workspace.** Generators own the scaffolding, and they add to what a team wrote without rewriting it.
+- **A team must be able to depart from one Workspace rule** without departing from the others, and in a place a reviewer sees. TD-0028 puts the same constraint on ESLint rules.
+
+`agents-context-sync --check` already has this shape: it compares, reports the drift, writes nothing and fails.
+
+## The decision
+
+### What the check reports
+
+`nx g @tactical-ddd/nx:check` reports exactly the signals TD-0028 assigns to it, and nothing else.
+
+| A signal the check decides | What it has to read | Workspace rule |
+| --- | --- | --- |
+| A library at `libs/orders/web/ui` | The paths of the projects | `library-path` |
+| A library with no `type:*` tag | The `tags` of a project | `scope-and-type-tags` |
+| `libs/orders/infrastructure-web` without `platform:web` | A path and the `tags` together | `platform-tag-matches-suffix` |
+| `"inversify": "^7.0.0"` in a library's `package.json` | A manifest | `inversify-range` |
+| An event type that no `.on(` call handles | The event file and every subscriber | `event-has-handler` |
+| `CoreOrdersFacade` with no `OrdersFacade` in `contracts` | Two libraries | `facade-interface-in-contracts` |
+
+A signal that one file decides belongs to <CheckTag check="lint" tip={false} />, and a signal that needs judgement belongs to <CheckTag check="review" tip={false} />. The check reports neither, and no signal is both an ESLint rule and a Workspace rule. The complete list is the signal inventory on the [TD-0028](../td-0028-a-signal-one-file-decides-is-a-lint-rule/) page.
+
+### What the check reads, and what it writes
+
+<FileTree>
+
+- nx.json the `skip` list of the check, written by the team
+- package.json
+- **eslint.config.mjs** the boundary table
+- AGENTS.md an agent file
+- docs/adr/td/ the copies of the records
+- apps/web
+  - **project.json** `tags`
+  - src
+    - **composition-root.ts**
+- libs/orders
+  - contracts
+    - **project.json** `tags`
+    - **package.json** a manifest
+    - **eslint.config.mjs**
+  - core
+    - …
+
+</FileTree>
+
+The check reads project configurations and their `tags`, the root and library `eslint.config.*`, manifests, the composition root and the agent files. It creates, updates and deletes no file. After a run, `git status` is what it was before.
+
+### What follows for a run and for a rule
+
+- **A non-empty report fails the run.** The generator prints what it found and then throws, so `nx g` exits non-zero. With nothing to report, it prints a one-line pass.
+- **A Workspace rule is named after what it enforces.** Its id is a bare kebab-case name, such as `library-path` or `scope-and-type-tags`.
+- **A Workspace rule cites bullets, as an ESLint rule does.** Several Workspace rules may cite different bullets of the "Signals" list of one record, and each report names the record of the bullet it reports. The cited bullet is the rule's specification: a rule that reports more than its record states requires a change to the record first.
+- **Every message has the shape of a lint message.** It reads `<record id>: <what is wrong> — <where the code goes instead, or which generator writes it>`.
+- **`skip` in `nx.json` is how a workspace opts out.** The team lists the id there and records why in its own `docs/adr/`.
+- **The workspace runs the check.** A team runs it locally and in its CI, after `nx lint`. No generator writes a `check` target, a CI step or a hook.
+
+## In code
+
+### Running the check
+
+Run the check after lint:
+
+```sh
+npx nx run-many -t lint
+npx nx g @tactical-ddd/nx:check
+```
+
+With nothing to report, the check prints one line that says so. Otherwise it prints the message of each Workspace rule that reports, and fails. This is the message of `facade-interface-in-contracts`:
+
+```text wrap
+TD-0007: libs/orders/core has a facade implementation but libs/orders/contracts has no interface for it — nx g @tactical-ddd/nx:domain orders --layers=contracts
+```
+
+The text before the dash says what is wrong. The text after it names the generator that writes the missing piece.
+
+### A step of its own in CI
+
+The team adds the step to its pipeline by hand, and the exit code of the check fails the job:
+
+```yaml title=".github/workflows/ci.yml" ins={9-10}
+jobs:
+  main:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+      - run: npm ci
+      - run: npx nx run-many -t lint test build
+      # a step of its own, after lint: a non-zero exit fails the job
+      - run: npx nx g @tactical-ddd/nx:check
+```
+
+A step never swallows the failure:
+
+```yaml title=".github/workflows/ci.yml"
+# ✗ the job stays green whatever the check reports
+- run: npx nx g @tactical-ddd/nx:check || true
+
+# ✗ the same, said to the CI system
+- run: npx nx g @tactical-ddd/nx:check
+  continue-on-error: true
+```
+
+The check is a command, not an Nx target: no `project.json` holds a `check` target.
+
+### The check writes nothing
+
+The check is run with `nx g`, and it is still read-only:
+
+```sh
+git status --short   # the working tree before the run
+npx nx g @tactical-ddd/nx:check
+git status --short   # the same list
+```
+
+Nx prints a `CREATE`, `UPDATE` or `DELETE` line for every file a generator writes, and the output of the check holds none. Any change that appears after a run came from something else.
+
+### Fixing what a report says
+
+When a generator writes the missing piece, the message names the command, and the team runs it:
+
+```sh
+npx nx g @tactical-ddd/nx:domain orders --layers=contracts
+```
+
+A rerun of `domain` adds only the libraries that are missing, so `libs/orders/core` stays as the team wrote it.
+
+When no generator can help, the team moves the code or corrects the configuration, as the message says. Suppose `domain-tag-matches-folder` reports `libs/orders/core`: the library lies in the folder of `orders`, and its tag says `domain:checkout`. The fix is the tag of the context the library belongs to:
+
+```json title="libs/orders/core/project.json" del={3} ins={4}
+{
+  "name": "@acme/orders-core",
+  "tags": ["scope:domain", "domain:checkout", "type:core"],
+  "tags": ["scope:domain", "domain:orders", "type:core"]
+}
+```
+
+Deleting what the rule looks at is never the fix. A diff that removes the `domain:checkout` tag leaves nothing to compare, and it leaves the library outside every context boundary. The same holds for a row of the boundary table and for an entry of a library's `eslint.config.*`. A team that does not intend to follow the rule turns it off by its id.
+
+### Turning one Workspace rule off
+
+A team that does not follow a Workspace rule says so in two places. The id goes into the `skip` list of the check, under the generator defaults in `nx.json`:
+
+```json title="nx.json" ins={3-5}
+{
+  "generators": {
+    "@tactical-ddd/nx:check": {
+      "skip": ["event-has-handler"]
+    }
+  }
+}
+```
+
+And a line in the workspace's own `docs/adr/` names the id and the reason:
+
+```md title="docs/adr/0009-order-facts-are-handled-outside-the-workspace.md"
+`event-has-handler` is in the `skip` list of `@tactical-ddd/nx:check`: the
+facts of `orders` are handled by the back-office application, which lives
+in another repository.
+```
+
+An ESLint rule is turned off in the config block of one library. A skipped Workspace rule is off for the whole workspace: its id is not reported anywhere, and every other Workspace rule still is.
+
+The list belongs to the team. No generator and no migration writes, reorders or removes a `skip` entry.
+
+### Reading the report from a script
+
+A script or an agent asks for JSON and never parses the text output:
+
+```sh
+npx nx g @tactical-ddd/nx:check --format=json
+```
+
+Standard output then holds one JSON document and nothing else. Each entry describes one report: the `id` of the Workspace rule, exactly one `record`, the `project`, the `message`, and two optional fields. `file` is the file the report points at. `fix` is the exact generator command, when a generator writes the missing piece.
+
+```json wrap
+{
+  "id": "facade-interface-in-contracts",
+  "record": "TD-0007",
+  "project": "@acme/orders-core",
+  "message": "TD-0007: libs/orders/core has a facade implementation but libs/orders/contracts has no interface for it — nx g @tactical-ddd/nx:domain orders --layers=contracts",
+  "fix": "nx g @tactical-ddd/nx:domain orders --layers=contracts"
+}
+```
+
+A run with `--format=json` that reports anything still fails.
+
+## Signals of a violation
+
+Violations come in three kinds. The check stops being a read-only command the team runs: it changes files, a generator edits its `skip` list, or it becomes a target. Its result is silenced: a CI step swallows the failure, an id is skipped with no reason written down, or a tag is deleted so that a report disappears. A Workspace rule breaks its own form: its message names no record, or its id repeats the id of an ESLint rule.
+
+<Signal by="review">
+  A `git diff` or new files after `nx g @tactical-ddd/nx:check`, or `CREATE`, `UPDATE` or `DELETE` lines in its output.
+
+  Find what wrote the files: a change after a run came from something else. When the lines are in the output of the check itself, discard the changes and treat it as a defect of the check.
+</Signal>
+
+<Signal by="review">
+  A CI step that swallows the failure of the check: `grep -rnE 'nx:check.*(\|\| true|; exit 0)' .github .gitlab-ci.yml` finds one, and so does `continue-on-error: true` on the step that runs the check.
+
+  Remove the suffix or the key, so that a non-zero exit fails the job. A team that does not follow one Workspace rule adds its id to `skip`.
+</Signal>
+
+<Signal by="review">
+  An id under `"@tactical-ddd/nx:check"` → `"skip"` in `nx.json`, with no matching line in the workspace's `docs/adr/`.
+
+  Add the line that names the id and the reason, or remove the id from `skip`.
+</Signal>
+
+<Signal by="review">
+  A diff from a generator or a migration that touches the `skip` list of `@tactical-ddd/nx:check` in `nx.json`.
+
+  Revert the change and treat it as a defect of the generator. Only the team writes, reorders or removes a `skip` entry.
+</Signal>
+
+<Signal by="review">
+  A `check` target, or an executor named `@tactical-ddd/nx:check`, in a `project.json` or in `targetDefaults` of `nx.json`.
+
+  Remove the target. Run `npx nx g @tactical-ddd/nx:check` as a command, in a CI step the team writes.
+</Signal>
+
+<Signal by="review">
+  A message of a Workspace rule that carries no `TD-` record id, or a Workspace rule whose id is also the id of a `@tactical-ddd/*` ESLint rule.
+
+  Treat it as a defect of the check. Every message states one record, what is wrong and where the code goes, and a signal is either an ESLint rule or a Workspace rule.
+</Signal>
+
+<Signal by="review">
+  A `tags` entry, a `depConstraints` row or a `domain:<name>` tag removed in the same diff that makes a report of the check disappear, with no `skip` entry.
+
+  Put it back. Run the command the report names or move the code where its message says. A team that departs from the rule adds its id to `skip` and records why.
+</Signal>
+
+## Alternative approaches
+
+<details>
+<summary>Why not give every project a `check` target, through an executor or an inferred-task plugin?</summary>
+
+The Workspace rules span projects: the layers of one context, the composition root and the modules it loads. A per-project target would read the same files many times. A target also needs a target entry or a plugin entry, which a generator would have to write into the workspace.
+
+</details>
+
+<details>
+<summary>Why not make it an Nx sync generator, run by `nx sync:check`?</summary>
+
+A sync generator exists to bring files up to date by writing them, and `nx sync` applies it. A report here needs a person to move code between libraries. No generator may do that to code the team owns.
+
+</details>
+
+<details>
+<summary>Why not add a `--fix` mode?</summary>
+
+Most fixes are a move across libraries or a choice of context. When a generator does write the missing piece, the `fix` field of the report names the command, and the team runs it.
+
+</details>
+
+<details>
+<summary>Why not report only and exit with zero?</summary>
+
+A CI job cannot gate on such a run. The report is read once and forgotten.
+
+</details>
+
+<details>
+<summary>Why not write graph-aware and type-aware lint rules in place of a check?</summary>
+
+[TD-0028](../td-0028-a-signal-one-file-decides-is-a-lint-rule/) rejected it: every lint run would need the TypeScript program or the project graph.
+
+</details>
+
+<details>
+<summary>Why not keep the opt-outs in an ignore file of the check's own, or in an inline comment?</summary>
+
+An ignore file is a new file the generators would have to know about. An inline comment hides the opt-out in one source file. The generator defaults in `nx.json` already exist, and `nx g` reads them.
+
+</details>
+
+## Related records
+
+<CardGrid>
+  <RecordCard
+    id="TD-0028"
+    title="A signal one file decides is a lint rule"
+    description="The split that gives the check its signals; the message shape and the opt-out it mirrors."
+    href="../td-0028-a-signal-one-file-decides-is-a-lint-rule/"
+  />
+  <RecordCard
+    id="TD-0007"
+    title="Generators own scaffolding"
+    description="Generators add and never rewrite; the agents-context-sync drift the check also reports."
+    href="../td-0007-generators-own-scaffolding/"
+  />
+  <RecordCard
+    id="TD-0006"
+    title="Boundaries are enforced by tags"
+    description="The tags and the boundary table the check reads."
+    href="../td-0006-boundaries-enforced-by-tags/"
+  />
+  <RecordCard
+    id="TD-0019"
+    title="Libraries are organised by bounded context"
+    description="The library paths the check reads."
+    href="../td-0019-libraries-are-organised-by-bounded-context/"
+  />
+  <RecordCard
+    id="TD-0021"
+    title="Platform boundaries are tag rules"
+    description="The platform tags and the node:* block the check reads."
+    href="../td-0021-platform-boundaries-are-tag-rules/"
+  />
+  <RecordCard
+    id="TD-0017"
+    title="inversify is the container"
+    description="The inversify range the check reads from the manifests."
+    href="../td-0017-inversify-is-the-container/"
+  />
+  <RecordCard
+    id="TD-0022"
+    title="One event bus per composition root"
+    description="The event types and the .on( calls the check matches across files."
+    href="../td-0022-one-event-bus-per-composition-root/"
+  />
+</CardGrid>

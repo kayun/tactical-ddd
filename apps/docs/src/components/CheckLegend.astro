@@ -1,0 +1,86 @@
+---
+/**
+ * Opens the "Signals of a violation" section of a decision record's page: the
+ * checks that catch this record's violations, each with the tag its signal
+ * cards carry and what stands behind the tag. One wording on every page.
+ */
+import CheckTag from './CheckTag.astro';
+import type { Check } from './record-checks';
+
+interface Props {
+  /** The checks named on the page, as in its `<RecordMeta enforced>`. */
+  checks: Check[];
+}
+
+const { checks } = Astro.props;
+// Not `locals.starlightRoute`: the llms.txt routes render the page outside a
+// Starlight route, where it is not defined.
+const ru = Astro.currentLocale === 'ru';
+
+const meaning: Record<Check, [en: string, ru: string]> = {
+  compiler: [
+    'The code does not compile: the kernel types encode the rule.',
+    'Код не компилируется: правило зашито в типы ядра.',
+  ],
+  lint: [
+    '<code>nx lint</code> reports it while you write the code: one file and its path decide the signal.',
+    'Сообщает <code>nx lint</code>, пока вы пишете код: признак решается по одному файлу и его пути.',
+  ],
+  check: [
+    '<code>nx g @tactical-ddd/nx:check</code> reports it: the signal needs the project graph, tags, a manifest or two files read together.',
+    'Сообщает <code>nx g @tactical-ddd/nx:check</code>: признаку нужен граф проектов, теги, манифест или два файла сразу.',
+  ],
+  review: [
+    'A reviewer finds it: the signal needs judgement.',
+    'Находит ревьюер: признак требует суждения.',
+  ],
+};
+---
+
+<ul class="check-legend not-content">
+  {
+    checks.map((check) => (
+      <li>
+        <CheckTag check={check} tip={false} />
+        <span set:html={meaning[check][ru ? 1 : 0]} />
+      </li>
+    ))
+  }
+</ul>
+
+<style>
+  .check-legend {
+    display: grid;
+    grid-template-columns: max-content 1fr;
+    gap: 0.5rem 0.9rem;
+    margin: 1rem 0 1.25rem;
+    padding: 0;
+    list-style: none;
+    font-size: var(--sl-text-sm);
+    color: var(--sl-color-gray-2);
+  }
+  li {
+    display: grid;
+    grid-template-columns: subgrid;
+    grid-column: 1 / -1;
+    align-items: baseline;
+  }
+  /* The tag keeps its own width, as everywhere else. */
+  li > :global(.check-tag) {
+    justify-self: start;
+  }
+  li :global(code) {
+    background: var(--sl-color-bg-inline-code);
+    padding: 0.1em 0.3em;
+    border-radius: 0.25rem;
+    font-size: 0.9em;
+  }
+  @media (max-width: 30rem) {
+    .check-legend {
+      grid-template-columns: 1fr;
+    }
+    li {
+      gap: 0.25rem;
+    }
+  }
+</style>

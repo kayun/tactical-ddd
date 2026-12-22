@@ -1,0 +1,449 @@
+---
+title: Агрегат — единица изменения
+description: Агрегат — группа сущностей и объектов-значений, которая меняется как одно целое и в которую входят только через корень. Корень держит инварианты, только его загружает и сохраняет репозиторий, и он записывает события, а не публикует их.
+record: TD-0013-aggregate-is-the-unit-of-change.md
+sidebar:
+  label: Агрегат — единица изменения
+  attrs:
+    data-record: TD-0013
+---
+
+import { CardGrid, FileTree } from '@astrojs/starlight/components';
+import RecordCard from '../../../../components/RecordCard.astro';
+import RecordMeta from '../../../../components/RecordMeta.astro';
+import Signal from '../../../../components/Signal.astro';
+
+<RecordMeta enforced={['review']}>
+  Слой `domain` в `<domain>/core` и репозитории, которые его хранят
+</RecordMeta>
+
+:::tip[Коротко]
+**Агрегат** — группа сущностей и объектов-значений, которая меняется как одно целое. Внешний код называет, загружает и сохраняет только его **корень** — класс, который наследует `AggregateRoot`. Всё внутри границы корректно после каждого сохранения. Всё снаружи связано с агрегатом по идентификатору и догоняет его позже, через событие. Корень **записывает**, что произошло, но не публикует это.
+:::
+
+## Проблема
+
+У доменной модели без объявленных границ одно правило согласованности: всё и всегда. До любого объекта можно дойти от любого другого, поэтому любой метод может изменить любую часть графа.
+
+```ts
+// ✗ позицию загружают и сохраняют отдельно; её заказ никто не проверяет
+const line = await this.orderLines.findById(lineId);
+line.quantity = 500;
+await this.orderLines.save(line);
+```
+
+Отсюда три проблемы, обычно в таком порядке.
+
+- **У инвариантов между объектами нет владельца.** «Сумма заказа равна сумме его позиций» выполняется, только пока каждый вызывающий код помнит об этом. Правило, которое держится на памяти, где-то уже нарушено.
+- **Неизвестно, что загружать и что сохранять.** Если репозиторий есть у каждого класса, изменение трёх классов — это три записи без атомарности. Репозиторий, который сохраняет весь достижимый граф, на каждой правке пишет половину базы.
+- **У конкурентного доступа нет единицы.** Две правки конфликтуют или не конфликтуют случайно. На вопрос «что такое одно изменение» ответа нет.
+
+В рабочем пространстве с офлайн-режимом третий пункт — практический. Что-то синхронизируется, версионируется и сливается как одно целое. Если никто не решил, что это за целое, это решает форма последнего написанного запроса.
+
+## Решение
+
+В агрегат входят только через корень. Корень — тот объект, который внешний код называет, загружает, сохраняет и о котором рассуждает. Границу задают четыре правила.
+
+1. **Внутри — инварианты, снаружи — согласованность в конечном счёте.** Всё внутри границы корректно после каждого сохранения. Всё за её пределами может отставать и догоняет через событие ([TD-0009](../td-0009-notifications-go-to-the-bus/)).
+2. **Корень — единственная точка входа.** Внутренние сущности не отдают наружу для изменения, и собственного репозитория у них нет. Позицию меняют через `order.changeLine(…)`, потому что правило живёт там.
+3. **На другие агрегаты ссылаются по идентификатору.** `Order` хранит `customerId`, а не `Customer`. Иначе загрузка одного агрегата тянет за собой следующий, и граница существует только на бумаге.
+4. **Одна транзакция меняет один агрегат.** Use case, которому нужно изменить два, меняет первый, а второй изменяется в ответ на событие.
+
+Корень записывает, что произошло, и не публикует это. Публикация из метода домена объявила бы об изменении, которое ещё не сохранено и которое нельзя отозвать, если сохранение не удастся.
+
+<FileTree>
+
+- libs/orders/core/src/lib
+  - domain
+    - aggregates
+      - **order.aggregate.ts** корень, `extends AggregateRoot`
+    - entities
+      - order-line.entity.ts внутри границы, без репозитория
+    - errors
+      - too-many-lines.error.ts
+  - application
+    - ports
+      - **order-repository.port.ts** один репозиторий, типизирован корнем
+    - use-cases
+      - add-order-line.use-case.ts сохраняет корень, затем публикует
+    - event-handlers/ запускают изменение второго агрегата
+  - infrastructure
+    - repositories
+      - stored-order.repository.ts загружает и сохраняет корень с позициями
+
+</FileTree>
+
+### Как провести границу
+
+Три вопроса, первым идёт самый надёжный.
+
+- Что должно быть верно **сразу после каждого изменения**? Это множество — один агрегат.
+- Удаляется ли оно вместе с корнем? Тогда оно внутри.
+- Можно ли найти это и работать с ним отдельно? Тогда это самостоятельный агрегат.
+
+**Предпочитайте маленькие агрегаты.** Если заключить в границу всё связанное, в ней сталкиваются несвязанные правки, ничего нельзя загрузить частично, а каждая запись велика. Если сомневаетесь, разделите и свяжите событиями.
+
+## В коде
+
+### Корень держит инвариант и записывает факт
+
+Корень наследует `AggregateRoot<TId, TEvent>` из `@tactical-ddd/core`. Второй аргумент типа — объединение событий, которые корень может записать. Здесь это `OrdersEvent` — объединение фактов, которые контекст объявляет в своих `contracts`.
+
+```ts title="libs/orders/core/src/lib/domain/aggregates/order.aggregate.ts"
+import { AggregateRoot } from '@tactical-ddd/core';
+
+import type { OrdersEvent } from '@acme/orders-contracts';
+
+import type { OrderLine } from '../entities/order-line.entity';
+import { TooManyLinesError } from '../errors/too-many-lines.error';
+
+const MAX_LINES = 50;
+
+export class Order extends AggregateRoot<string, OrdersEvent> {
+  private constructor(
+    id: string,
+    readonly customerId: string,
+    private items: OrderLine[],
+  ) {
+    super(id);
+  }
+
+  static place(id: string, customerId: string, lines: OrderLine[]): Order {
+    const order = new Order(id, customerId, [...lines]);
+
+    order.recordEvent({ type: 'orders.OrderPlaced', orderId: id, customerId });
+
+    return order;
+  }
+
+  // Снаружи корня — только чтение: изменить массив оттуда нельзя.
+  get lines(): readonly OrderLine[] {
+    return this.items;
+  }
+
+  // Вычисляется из позиций, поэтому разойтись с ними не может.
+  get total(): number {
+    return this.items.reduce((sum, line) => sum + line.subtotal, 0);
+  }
+
+  addLine(line: OrderLine): void {
+    if (this.items.length >= MAX_LINES) {
+      throw new TooManyLinesError(); // инвариант живёт здесь
+    }
+
+    this.items.push(line);
+    this.recordEvent({ type: 'orders.OrderLineAdded', orderId: this.id });
+  }
+
+  changeLine(lineId: string, quantity: number): void {
+    this.items = this.items.map((line) =>
+      line.id === lineId ? line.withQuantity(quantity) : line,
+    );
+  }
+}
+```
+
+Метод `recordEvent` объявлен как `protected`. Заявить, что что-то произошло, могут только методы самого агрегата:
+
+```ts
+// @ts-expect-error — recordEvent защищён: use case не может записать факт
+order.recordEvent({ type: 'orders.OrderLineAdded', orderId: order.id });
+```
+
+Записать — не значит опубликовать. Шины у корня нет:
+
+```ts
+// ✗ корень объявляет об изменении, которое ещё не сохранено
+addLine(line: OrderLine): void {
+  this.items.push(line);
+  this.bus.publish({ type: 'orders.OrderLineAdded', orderId: this.id });
+}
+```
+
+Если после такого `publish` сохранение не удалось, другие домены уже отреагировали на изменение, которого не было.
+
+### Правило о позициях принадлежит корню
+
+Правило, которое охватывает объекты одного агрегата, проверяет корень, а не use case, который его вызывает. Если `lines` — публичный изменяемый массив, проверку приходится повторять в каждом use case, и в одном из них её не окажется:
+
+```ts title="libs/orders/core/src/lib/application/use-cases/add-order-line.use-case.ts" del={1-4} ins={5}
+if (order.lines.length >= MAX_LINES) {
+  throw new TooManyLinesError(); // следующий use case забудет эту проверку
+}
+order.lines.push(line);
+order.addLine(line);
+await this.orders.save(order);
+```
+
+Корень выше закрывает обе лазейки. `lines` объявлен как `readonly`, поэтому `push` не компилируется. У `OrderLine` нет сеттера: `withQuantity` возвращает новую позицию, а поставить её на место может только `changeLine`.
+
+### Один репозиторий на агрегат
+
+Порт репозитория типизирован корнем ([TD-0012](../td-0012-what-a-repository-is/)).
+
+```ts title="libs/orders/core/src/lib/application/ports/order-repository.port.ts"
+import type { Repository, ServiceToken } from '@tactical-ddd/core';
+
+import type { Order } from '../../domain/aggregates/order.aggregate';
+
+export interface OrderRepositoryPort extends Repository<Order> {
+  findOpenByCustomer(customerId: string): Promise<Order[]>;
+}
+
+export const OrderRepositoryPort = {
+  $: Symbol.for('orders/OrderRepositoryPort') as ServiceToken<OrderRepositoryPort>,
+};
+```
+
+```ts
+// ✗ OrderLine живёт внутри Order: её сохраняют вместе с корнем, а не отдельно
+export interface OrderLineRepositoryPort extends Repository<OrderLine> {}
+```
+
+Адаптер загружает и сохраняет корень вместе с позициями и никогда — позиции отдельно. Один снимок содержит весь агрегат, поэтому сохранение — это одна запись:
+
+```ts title="libs/orders/core/src/lib/infrastructure/repositories/stored-order.repository.ts"
+@injectable()
+export class StoredOrderRepository implements OrderRepositoryPort {
+  constructor(
+    @inject(OrderStoragePort.$) private readonly storage: OrderStoragePort,
+  ) {}
+
+  async findById(id: string): Promise<Order | null> {
+    const stored = await this.storage.read(`orders/${id}`);
+    return stored === null ? null : orderFromStored(stored); // корень и позиции
+  }
+
+  async save(order: Order): Promise<void> {
+    await this.storage.write(`orders/${order.id}`, orderToStored(order));
+  }
+
+  // remove, findOpenByCustomer
+}
+```
+
+### Другой агрегат — это идентификатор
+
+```ts title="libs/orders/core/src/lib/domain/aggregates/order.aggregate.ts" del={4} ins={5}
+export class Order extends AggregateRoot<string, OrdersEvent> {
+  private constructor(
+    id: string,
+    readonly customer: Customer,
+    readonly customerId: string,
+    private items: OrderLine[],
+  ) {
+    super(id);
+  }
+}
+```
+
+Со ссылкой на объект достижимость становится транзитивной: вместе с заказом загружается покупатель, остальные его заказы и так далее. Use case, которому нужен покупатель, загружает его по `customerId` через репозиторий самого покупателя.
+
+### Use case сначала сохраняет, потом публикует
+
+События забирает методом `pullEvents()` тот код, которому принадлежит запись, — после успешного сохранения. `pullEvents()` не читает список, а опустошает его, поэтому повторная публикация не отправит один факт дважды.
+
+```ts title="libs/orders/core/src/lib/application/use-cases/add-order-line.use-case.ts"
+@injectable()
+export class AddOrderLineUseCase
+  implements UseCase<[orderId: string, dto: OrderLineDto], Promise<void>>
+{
+  constructor(
+    @inject(OrderRepositoryPort.$) private readonly orders: OrderRepositoryPort,
+    @inject(EventBus.$) private readonly bus: EventBus<OrdersEvent>,
+  ) {}
+
+  async execute(orderId: string, dto: OrderLineDto): Promise<void> {
+    const order = await this.orders.findById(orderId);
+    if (order === null) {
+      throw new OrderNotFoundError(orderId);
+    }
+
+    order.addLine(OrderLine.create(dto)); // правило выполняется внутри корня
+    await this.orders.save(order); // корень и его позиции, одна запись
+    this.bus.publishAll(order.pullEvents()); // оповещение после сохранения
+  }
+}
+```
+
+Рабочее пространство, которое хранит события в outbox, забирает их внутри транзакции сохранения. Кто забирает события, кто публикует и чего стоит промежуток после `save`, описывает [TD-0015](../td-0015-announcing-is-not-part-of-the-write/).
+
+### Второй агрегат изменяется в ответ на событие
+
+При оформлении заказа нужно ещё очистить корзину покупателя. `Order` и `Cart` — два агрегата, поэтому один use case не сохраняет оба.
+
+```ts title="libs/orders/core/src/lib/application/use-cases/place-order.use-case.ts" del={4-5}
+const order = Order.place(orderId, cart.customerId, lines);
+
+await this.orders.save(order);
+cart.clear();
+await this.carts.save(cart); // может не удаться, когда заказ уже сохранён
+this.bus.publishAll(order.pullEvents());
+```
+
+Use case меняет заказ, а заказ записывает факт. Факт несёт идентификаторы, а не сущность. Подписчик, которому нужно больше, читает это сам, и шина не превращается в канал данных.
+
+```ts title="libs/orders/contracts/src/lib/events/order-placed.event.ts"
+import type { DomainEvent } from '@tactical-ddd/core';
+
+import type { OrderLineAdded } from './order-line-added.event';
+
+export type OrderPlaced = DomainEvent<
+  'orders.OrderPlaced',
+  { orderId: string; customerId: string }
+>;
+
+export type OrdersEvent = OrderPlaced | OrderLineAdded;
+```
+
+Обработчик события реагирует на факт и запускает второй use case, который меняет корзину отдельной записью:
+
+```ts title="libs/orders/core/src/lib/application/event-handlers/clear-cart-on-order-placed.event-handler.ts"
+@injectable()
+export class ClearCartOnOrderPlacedEventHandler {
+  constructor(
+    @inject(EventBus.$) private readonly bus: EventBus<OrdersEvent>,
+    @inject(ClearCartUseCase) private readonly clearCart: ClearCartUseCase,
+  ) {}
+
+  start(): Unsubscribe {
+    return this.bus.on('orders.OrderPlaced', ({ customerId }) =>
+      this.clearCart.execute(customerId),
+    );
+  }
+}
+```
+
+Генератор `event` пишет факт, обработчик, его привязку в `ordersCoreModule` и его запуск в `startOrders`:
+
+```sh
+npx nx g @tactical-ddd/nx:event order-placed \
+  --domain=orders --subscriber=orders --handler=clear-cart
+```
+
+:::caution[Второе изменение может не удаться]
+Между двумя записями агрегаты на мгновение расходятся, а вторая запись может не случиться вовсе. Там, где им нельзя расходиться, компенсирующее действие — часть проекта: решите, что отменяет первое изменение, и напишите это вместе с функцией.
+:::
+
+:::note[Офлайн-режим]
+В рабочем пространстве с офлайн-режимом агрегат — единица синхронизации и разрешения конфликтов. Проведённая здесь граница прямо видна в поведении слияния: два устройства, которые правят один агрегат, конфликтуют, а два устройства, которые правят разные агрегаты, — нет.
+:::
+
+## Признаки нарушения
+
+Нарушения бывают трёх видов. Корень обходят: у внутренней сущности появляется свой репозиторий, внутреннее состояние можно изменить снаружи, или правило об объектах агрегата проверяет use case. Граница проведена не там: корень хранит другой корень как объект, один use case сохраняет два корня, или агрегат настолько широк, что его сохранения велики, а правки сталкиваются. Факт объявляют не вовремя: до сохранения или второй раз после повтора.
+
+<Signal by="review">
+  Репозиторий для сущности, которая живёт внутри другого агрегата: `OrderLineRepositoryPort` рядом с `OrderRepositoryPort`.
+
+  Убрать репозиторий. Загружать и сохранять сущность вместе с корнем, а менять её методом корня.
+</Signal>
+
+<Signal by="review">
+  Поле с типом корня другого агрегата, а не его идентификатора: `readonly customer: Customer` в `Order`.
+
+  Хранить идентификатор. Другой агрегат загружать через его собственный репозиторий там, где он нужен use case.
+</Signal>
+
+<Signal by="review">
+  Use case сохраняет два корня и надеется, что обе записи пройдут.
+
+  Сохранить первый корень и опубликовать его события. Второе изменение перенести в use case, который запускает обработчик события, и спроектировать, что происходит при его сбое.
+</Signal>
+
+<Signal by="review">
+  Сеттер или изменяемая коллекция, доступные снаружи корня: `order.lines.push(…)`, `line.quantity = 3`.
+
+  Отдавать коллекцию как `readonly`, а каждое изменение сделать методом корня, который проверяет правило.
+</Signal>
+
+<Signal by="review">
+  События опубликованы до сохранения или опубликованы дважды после повтора.
+
+  Публиковать то, что вернул `pullEvents()`, один раз, после завершения `save`. Не хранить копию событий, чтобы опубликовать их снова.
+</Signal>
+
+<Signal by="review">
+  Сохранение агрегата пишет сотни строк, или его правки постоянно конфликтуют.
+
+  Граница слишком широка. Разделить агрегат по тому, что должно быть верно сразу, и связать части событиями.
+</Signal>
+
+<Signal by="review">
+  Инвариант, охватывающий объекты одного агрегата, проверяется в use case: use case считает позиции перед вызовом `addLine`.
+
+  Перенести проверку в корень. Тогда второй use case не сможет её пропустить.
+</Signal>
+
+## Альтернативные подходы
+
+<details>
+<summary>Почему не оставить репозиторий на каждую сущность, без агрегатов?</summary>
+
+Это состояние, которое запись заменяет. У инвариантов между объектами нет владельца, а «одно изменение» — то, что случилось написать вызывающему коду.
+
+</details>
+
+<details>
+<summary>Почему не сделать один большой агрегат на ограниченный контекст?</summary>
+
+Каждая правка соперничает с каждой, и конкурентной работы не остаётся. Каждое чтение загружает весь граф. В офлайн-режиме любой конфликт синхронизации становится конфликтом по всему сразу.
+
+</details>
+
+<details>
+<summary>Почему не хранить ссылки на объекты других агрегатов?</summary>
+
+Это удобно в месте вызова и уничтожает границу. Достижимость становится транзитивной, и единицей изменения снова оказывается весь граф.
+
+</details>
+
+<details>
+<summary>Почему не публиковать события прямо из методов домена?</summary>
+
+Так объявляют об изменениях, которые могут не сохраниться. После неудачного сохранения другим доменам уже сообщили неправду.
+
+</details>
+
+<details>
+<summary>Почему не сделать `AggregateRoot` классом-маркером и не оставить события каждому рабочему пространству?</summary>
+
+Маркер не даёт системе типов ничего проверить и ничему не учит. По правилу [TD-0011](../td-0011-one-primitive-per-concept/) он не стоит отдельного примитива.
+
+</details>
+
+<details>
+<summary>Почему не вывести границу из схемы базы данных?</summary>
+
+Форму таблиц определяют задачи хранения. Требования к согласованности — решение домена, и оно должно пережить смену хранилища.
+
+</details>
+
+## Связанные записи
+
+<CardGrid>
+  <RecordCard
+    id="TD-0011"
+    title="Одному понятию — один примитив ядра"
+    description="Примитивы, из которых строится агрегат."
+    href="../td-0011-one-primitive-per-concept/"
+  />
+  <RecordCard
+    id="TD-0012"
+    title="Репозиторий — идентичность, а не хранилище"
+    description="Почему репозиторий следует за агрегатом, а не за классом."
+    href="../td-0012-what-a-repository-is/"
+  />
+  <RecordCard
+    id="TD-0009"
+    title="Уведомления идут в шину событий"
+    description="Как догоняет мир за пределами границы."
+    href="../td-0009-notifications-go-to-the-bus/"
+  />
+  <RecordCard
+    id="TD-0015"
+    title="Оповещение не входит в запись"
+    description="Кто забирает и публикует события, чего стоит промежуток после save и когда факту нужен outbox."
+    href="../td-0015-announcing-is-not-part-of-the-write/"
+  />
+</CardGrid>

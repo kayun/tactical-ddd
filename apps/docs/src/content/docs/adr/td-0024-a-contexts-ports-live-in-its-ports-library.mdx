@@ -1,0 +1,471 @@
+---
+title: A context's ports live in its ports library
+description: A port that a platform adapter or the application implements is declared in the ports library of its context. Only that context and the application can import the library, so the port never becomes public.
+record: TD-0024-a-contexts-ports-live-in-its-ports-library.md
+sidebar:
+  label: A context's ports live in its ports library
+  attrs:
+    data-record: TD-0024
+---
+
+import { CardGrid, FileTree } from '@astrojs/starlight/components';
+import RecordCard from '../../../components/RecordCard.astro';
+import RecordMeta from '../../../components/RecordMeta.astro';
+import Signal from '../../../components/Signal.astro';
+
+<RecordMeta enforced={['lint', 'check', 'review']}>
+  The `ports` library of a context, `libs/<context>/ports`: its name and tags, what it holds, its file names, its manifest and who may import it
+</RecordMeta>
+
+:::tip[In short]
+Some ports of a context are implemented outside its `core`: by an `infrastructure-<platform>` library, or by the application. Such a port is declared in **`libs/<context>/ports`**, a library of types and `$` tokens that only the context itself and the application can import. `contracts` stays the published language: the facade, the events, the DTOs and the enums.
+:::
+
+## The problem
+
+Most ports are declared and implemented inside `core`. Two kinds are implemented outside it.
+
+- **A storage or device port.** Its adapter imports a platform SDK, so it lives in an `infrastructure-<platform>` library, and that library cannot import `core` ([TD-0020](../td-0020-platform-specific-layers-are-separate-libraries/)).
+- **A config port.** The application implements it, and the application should not import `core` to get one type.
+
+Such a port cannot stay in `core/src/lib/application/ports/`. It needs a library that both sides can import.
+
+`contracts` looks like that library, and it is the wrong one. `contracts` is the one library of a context that every other context may import ([TD-0003](../td-0003-cross-domain-through-contracts/)). The application also loads every context's modules into one container ([TD-0017](../td-0017-inversify-is-the-container/)). A storage port in `orders/contracts` therefore makes this legal:
+
+```ts title="libs/billing/core/src/lib/application/use-cases/close-invoice.use-case.ts"
+// ✗ billing reads and writes the storage of orders
+import { DraftStoragePort } from '@acme/orders-contracts';
+
+@injectable()
+export class CloseInvoiceUseCase {
+  constructor(@inject(DraftStoragePort.$) private drafts: DraftStoragePort) {}
+}
+```
+
+Lint reports nothing, because the import is of a `type:contracts` library. The container reports nothing, because the platform module of `orders` binds the token in the same container. `billing` now reads and writes the storage of `orders` behind the `orders` facade. That is a second public surface beside the facade, which [TD-0002](../td-0002-facade-is-the-only-public-surface/) forbids.
+
+## The decision
+
+A context's ports for adapters outside `core` live in `libs/<context>/ports`.
+
+<FileTree>
+
+- libs/orders
+  - contracts/ the published language: the facade, events, DTOs, enums
+  - **ports**
+    - package.json `@acme/orders-ports`
+    - src
+      - index.ts re-exports every port
+      - lib
+        - **draft-storage.port.ts** a port a platform adapter implements
+        - **orders-config.port.ts** a config port the application implements
+  - core/ injects both ports
+  - infrastructure-web/ implements `DraftStoragePort`
+- apps/shop/src
+  - composition-root.ts implements and binds `OrdersConfigPort`
+
+</FileTree>
+
+The package and the project are named `<prefix>/<context>-ports`, and the project carries three tags:
+
+```json
+{
+  "name": "@acme/orders-ports",
+  "tags": ["scope:domain", "domain:orders", "type:ports"]
+}
+```
+
+- **No platform.** The library carries no `platform:*` tag and takes no platform suffix. Like `contracts` and `core`, it imports no platform SDK ([TD-0021](../td-0021-platform-boundaries-are-tag-rules/)). A context has at most one `ports` library.
+- **Two kinds of ports.** The ports an `infrastructure-<platform>` library of the same context implements (a storage, a device, a driver), and the config ports the application implements. Both are implemented outside `core` and consumed inside it.
+- **Types and `$` tokens only.** The rule of [TD-0001](../td-0001-contracts-contain-types-only/) applies unchanged: interfaces and type aliases, one `$` token per port, a string `enum` where a signature needs a closed set. No class, no function, no body, no `*.spec.ts`.
+- **One port per file.** Each file is `src/lib/<x>.port.ts` and holds one port and its token. `src/index.ts` re-exports them.
+
+### Who may import it
+
+The boundary table of [TD-0006](../td-0006-boundaries-enforced-by-tags/) decides it. The `type:ports` row itself may depend on `type:contracts` and `type:ports`.
+
+| Importing project | Lists `type:ports` | Reason |
+| --- | --- | --- |
+| `type:core` | yes | `core` consumes the port |
+| `type:infrastructure` | yes | an infrastructure library implements it |
+| `type:testing` | yes | a testing library doubles it |
+| `type:app` | yes | the application binds the adapter and implements the config ports |
+| `type:features`, `type:ui` | no | a screen reaches its context through the facade |
+| `type:utils` | no | a helper has no reason to name a port |
+| `type:contracts` | no | a `contracts` library that imported `ports` would publish it again |
+| `domain:<context>` | no | this is what keeps other contexts out |
+
+Every constraint that matches a project has to permit a dependency. The `core` of `billing` matches two rows: `type:core`, which lists `type:ports`, and `domain:billing`, which lists `domain:billing`, `scope:shared` and `type:contracts`. `@acme/orders-ports` carries none of those three tags, so the import is rejected. The `type:core` row therefore opens only the context's own `ports`.
+
+A shared library cannot reach any context's `ports`. The application carries no `domain:*` tag and sees every context's `ports`, as the composition root has to.
+
+:::note[Not every port goes here]
+A context with no platform adapter and no config port needs no `ports` library. A port whose adapter lives in `core` stays in `core`, and the port of a business-agnostic shared adapter stays in `shared/contracts`: there is no `libs/shared/ports`. The full placement table is [TD-0025](../td-0025-a-port-and-its-adapter-have-one-placement-table/).
+:::
+
+## In code
+
+### Creating the library
+
+The `domain` generator creates the library when `--layers` includes `ports`, or when the run writes an `infrastructure` library and the context has none. The `port` generator adds a port, and creates the library first when it is missing.
+
+```bash
+npx nx g @tactical-ddd/nx:domain orders --directory=libs/orders --prefix=@acme \
+  --layers=ports
+
+npx nx g @tactical-ddd/nx:port draft-storage --domain=orders --placement=ports
+npx nx g @tactical-ddd/nx:port orders --domain=orders --placement=config
+```
+
+The new library has an empty barrel, and its manifest declares no package of its own. `@tactical-ddd/core` is declared with the first port, for the type of its token.
+
+### A port file
+
+```ts title="libs/orders/ports/src/lib/draft-storage.port.ts"
+import type { ServiceToken } from '@tactical-ddd/core';
+
+export interface DraftStoragePort {
+  read(key: string): Promise<string | null>;
+  write(key: string, value: string): Promise<void>;
+}
+
+export const DraftStoragePort = {
+  $: Symbol.for('orders/DraftStoragePort') as ServiceToken<DraftStoragePort>,
+};
+```
+
+```ts title="libs/orders/ports/src/index.ts"
+export * from './lib/draft-storage.port';
+```
+
+The file imports `contracts` libraries and the `ServiceToken` type, and nothing else. Nothing comes from `inversify`: the kernel types the token ([TD-0017](../td-0017-inversify-is-the-container/)).
+
+A port's signatures speak platform-neutral values: strings, numbers, `Uint8Array`, DTOs from `contracts`. They never name a domain object, which the library cannot import, or a platform type.
+
+```ts title="libs/orders/ports/src/lib/draft-storage.port.ts"
+// ✗ a value import from a package
+import { ServiceToken } from '@tactical-ddd/core';
+
+// ✗ a class in a ports library
+export class NoDraftStorage implements DraftStoragePort {
+  async read(): Promise<string | null> {
+    return null;
+  }
+
+  async write(): Promise<void> {}
+}
+
+// ✗ a function with a body
+export function draftKey(id: string): string {
+  return `drafts/${id}`;
+}
+```
+
+The class and the function move to the library that implements the port. The import becomes `import type`.
+
+### The adapter implements the port, `core` injects it
+
+The adapter imports its port from `@acme/orders-ports`, never from `core`.
+
+```ts title="libs/orders/infrastructure-web/src/lib/local-storage-draft-storage.adapter.ts" del={3} ins={4}
+import { injectable } from 'inversify';
+
+import type { DraftStoragePort } from '@acme/orders-core';
+import type { DraftStoragePort } from '@acme/orders-ports';
+
+@injectable()
+export class LocalStorageDraftStorage implements DraftStoragePort {
+  async read(key: string): Promise<string | null> {
+    return window.localStorage.getItem(key);
+  }
+
+  async write(key: string, value: string): Promise<void> {
+    window.localStorage.setItem(key, value);
+  }
+}
+```
+
+The module of the infrastructure library binds the adapter to the port's token.
+
+```ts title="libs/orders/infrastructure-web/src/lib/orders-infrastructure-web.module.ts"
+import { ContainerModule } from 'inversify';
+
+import { DraftStoragePort } from '@acme/orders-ports';
+
+import { LocalStorageDraftStorage } from './local-storage-draft-storage.adapter';
+
+export const ordersWebInfrastructureModule = new ContainerModule((options) => {
+  options.bind(DraftStoragePort.$).to(LocalStorageDraftStorage).inSingletonScope();
+});
+```
+
+`core` injects the same token and never names the adapter.
+
+```ts title="libs/orders/core/src/lib/infrastructure/repositories/stored-draft.repository.ts"
+import { inject, injectable } from 'inversify';
+
+import { DraftStoragePort } from '@acme/orders-ports';
+
+@injectable()
+export class StoredDraftRepository implements DraftRepositoryPort {
+  constructor(
+    @inject(DraftStoragePort.$) private readonly storage: DraftStoragePort,
+  ) {}
+  // findById() and save() read and write through this.storage
+}
+```
+
+`core`, the infrastructure library and the application each declare `@acme/orders-ports` in `package.json` from their first file that imports it, as for any sibling library: `workspace:*`, or `*` under npm, which has no workspace protocol. `@nx/dependency-checks` reports a missing declaration and also one that no file uses, and `nx lint --fix` adds the missing one. A library the generator has just written therefore declares no `ports` package yet.
+
+### A config port and the application
+
+A config port is declared like any other port of the library. No library knows the values, so the application implements it and binds it.
+
+```ts title="libs/orders/ports/src/lib/orders-config.port.ts"
+import type { ServiceToken } from '@tactical-ddd/core';
+
+export type OrdersConfig = Readonly<{ pageSize: number }>;
+
+export type OrdersConfigPort = Readonly<{
+  getOrdersConfig(): OrdersConfig;
+}>;
+
+export const OrdersConfigPort = {
+  $: Symbol.for('orders/OrdersConfigPort') as ServiceToken<OrdersConfigPort>,
+};
+```
+
+```ts title="apps/shop/src/composition-root.ts"
+import { Container } from 'inversify';
+
+import { ordersCoreModule, startOrders } from '@acme/orders-core';
+import { ordersWebInfrastructureModule } from '@acme/orders-infrastructure-web';
+import { OrdersConfigPort } from '@acme/orders-ports';
+
+export const initAppContainer = () => {
+  const container = new Container();
+
+  // the application implements the config port and binds it
+  container.bind(OrdersConfigPort.$).toConstantValue({
+    getOrdersConfig: () => ({ pageSize: 20 }),
+  });
+
+  // the infrastructure module binds DraftStoragePort.$ to its adapter
+  container.load(ordersWebInfrastructureModule, ordersCoreModule);
+
+  return { container, dispose: startOrders(container) };
+};
+```
+
+### A port leaves `contracts`
+
+No `contracts` library declares a platform port or a config port, and none holds a `*.port.ts`. A port found there moves to `libs/<context>/ports/src/lib/`.
+
+```ts title="libs/orders/contracts/src/index.ts" del={3-4}
+export * from './lib/interfaces/orders-facade.interface';
+export * from './lib/events/order-placed.event';
+export * from './lib/draft-storage.port';
+export * from './lib/orders-config.port';
+```
+
+The files that used the port then import it from `@acme/orders-ports`. A `.port.ts` in a context means "not published": the file is either in `core/src/lib/application/ports/` or in the `ports` library ([TD-0023](../td-0023-a-files-role-is-in-its-name/)).
+
+### Another context asks the facade
+
+`features`, `ui`, `utils` and `contracts` libraries, the shared kernel and every other context never import a `-ports` package. A context that needs something from `orders` calls its facade.
+
+```ts title="libs/billing/core/src/lib/application/use-cases/close-invoice.use-case.ts" del={1,7} ins={2,8}
+import { DraftStoragePort } from '@acme/orders-ports';
+import { OrdersFacade } from '@acme/orders-contracts';
+
+@injectable()
+export class CloseInvoiceUseCase {
+  constructor(
+    @inject(DraftStoragePort.$) private readonly drafts: DraftStoragePort,
+    @inject(OrdersFacade.$) private readonly orders: OrdersFacade,
+  ) {}
+}
+```
+
+Inside the context, the `type:features` row rejects a hook that imports `@acme/orders-ports`. The hook calls the facade.
+
+## Signals of a violation
+
+Violations come in four kinds. A library that has no right to a port imports a `-ports` package: another context, a screen, a `contracts` library or the shared kernel. A port sits in the wrong library: it is published from `contracts`, or an adapter reaches into `core` for it. The `ports` library holds more than port types: code, a platform, a file with another role. The boundary table is loosened so that the import passes.
+
+<Signal
+  by="lint"
+  rule={{
+    id: '@nx/enforce-module-boundaries',
+    message:
+      'A project tagged with "domain:billing" can only depend on libs tagged with "domain:billing", "scope:shared", "type:contracts"',
+  }}
+>
+  `from '@acme/orders-ports'` in a file under `libs/billing/**`: a context imports another context's ports.
+
+  Use the facade of the other context from its `contracts`, or subscribe to its events.
+</Signal>
+
+<Signal
+  by="lint"
+  rule={{
+    id: '@nx/enforce-module-boundaries',
+    message:
+      'A project tagged with "type:features" can only depend on libs tagged with "type:contracts", "type:utils", "type:ui", "type:testing", "type:features"',
+  }}
+>
+  An import that ends in `-ports'` in a file under `libs/*/features*/**`, `libs/*/ui*/**`, `libs/*/contracts/**` or `libs/shared/**`.
+
+  A screen calls the facade. A `contracts` library or a shared library drops the import: neither has a reason to name a context's port.
+</Signal>
+
+<Signal
+  by="lint"
+  rule={{
+    id: '@tactical-ddd/ports-types-only',
+    message:
+      'TD-0024: a class in a ports library, which holds port types and their $ tokens only — move classes and functions to the core or infrastructure library that implements the port, and import packages with import type',
+  }}
+>
+  `class`, `function`, `@injectable` or an import without `type` from a package in a file under `libs/*/ports/src/**`.
+
+  Move the class or the function to the library that implements the port. Write the import as `import type`.
+</Signal>
+
+<Signal
+  by="lint"
+  rule={{
+    id: '@nx/enforce-module-boundaries',
+    message:
+      'A project tagged with "domain:billing" can only depend on libs tagged with "domain:billing", "scope:shared", "type:contracts"',
+  }}
+>
+  `@inject(DraftStoragePort.$)` in the `core` of `billing`, while the port belongs to `orders`.
+
+  Inject the facade of the owning context. The import of its `-ports` package is the line lint reports.
+</Signal>
+
+<Signal
+  by="lint"
+  rule={{
+    id: '@nx/enforce-module-boundaries',
+    message:
+      'A project tagged with "type:infrastructure" can only depend on libs tagged with "type:contracts", "type:utils", "type:ports", "type:infrastructure"',
+  }}
+>
+  An import of `@acme/orders-core` in a file under `libs/orders/infrastructure-*/**`, made to reach a port type.
+
+  Move the port to `libs/orders/ports/src/lib/` and import it from `@acme/orders-ports`.
+</Signal>
+
+<Signal by="check" rule="port-exported-from-contracts">
+  `ConfigPort` or `StoragePort` exported from `libs/<context>/contracts/src/index.ts`.
+
+  Move the port to the context's `ports` library and remove the export from the `contracts` barrel.
+</Signal>
+
+<Signal by="check" rule={['no-platform-tag-on-core-layers', 'library-path']}>
+  `"platform:` in the tags of a project that carries `type:ports`, or a directory `libs/*/ports-<platform>`.
+
+  Remove the tag and keep one `libs/<context>/ports`. What differs by platform is the adapter, not the port.
+</Signal>
+
+<Signal by="check" rule="boundary-table-rows">
+  `type:ports` in the `onlyDependOnLibsWithTags` of a `type:features`, `type:ui`, `type:utils` or `type:contracts` constraint, or of a `domain:<name>` constraint.
+
+  Remove it from that list. Only the `type:ports`, `type:core`, `type:infrastructure`, `type:testing` and `type:app` rows name `type:ports`.
+</Signal>
+
+<Signal by="review">
+  A `*.port.ts` under `libs/*/contracts/**`, or a file under `libs/*/ports/src/lib/` whose name does not end in `.port.ts`.
+
+  Move the port file to the `ports` library, or to `core/src/lib/application/ports/` when its adapter lives in `core`. A file with another role leaves `ports`: a DTO goes to `contracts`.
+</Signal>
+
+## Alternative approaches
+
+<details>
+<summary>Why not keep these ports in `contracts`?</summary>
+
+Every context can then import another context's storage port and inject it through the one container. There is no lint error and no resolution error, and the context gets a second public surface beside its facade.
+
+</details>
+
+<details>
+<summary>Why not publish them as a sub-path export of `contracts`?</summary>
+
+An entry point such as `@acme/orders-contracts/ports` belongs to the same project. One project has one set of tags, and `@nx/enforce-module-boundaries` judges the project, not the entry point. Lint cannot tell an import of the sub-path from an import of the published language. [TD-0020](../td-0020-platform-specific-layers-are-separate-libraries/) rejects sub-path exports for platform variants for the same reason.
+
+</details>
+
+<details>
+<summary>Why not let `infrastructure-<platform>` import its own `core` and keep the ports there?</summary>
+
+Three things break. `type:infrastructure` would have to list `type:core`, which reopens what [TD-0018](../td-0018-only-the-composition-root-depends-on-core-and-infrastructure/) closes. The `core` barrel would export its ports beside the module and the start hook, which widens the barrel that TD-0017 narrows. And the application would still import `core` for the type of a config port.
+
+</details>
+
+## Related records
+
+<CardGrid>
+  <RecordCard
+    id="TD-0001"
+    title="Contracts contain types only"
+    description="The rule a ports library follows: types, tokens and string enums only."
+    href="../td-0001-contracts-contain-types-only/"
+  />
+  <RecordCard
+    id="TD-0002"
+    title="The facade is the only public surface"
+    description="Contracts publishes the facade and the published language, not the wiring seams."
+    href="../td-0002-facade-is-the-only-public-surface/"
+  />
+  <RecordCard
+    id="TD-0003"
+    title="Cross-domain through contracts"
+    description="The per-domain constraint that lets only contracts out of a context."
+    href="../td-0003-cross-domain-through-contracts/"
+  />
+  <RecordCard
+    id="TD-0006"
+    title="Boundaries are enforced by tags"
+    description="The constraint table with the type:ports rows."
+    href="../td-0006-boundaries-enforced-by-tags/"
+  />
+  <RecordCard
+    id="TD-0017"
+    title="inversify is the container"
+    description="The container, the ServiceToken type of a token and sibling declarations."
+    href="../td-0017-inversify-is-the-container/"
+  />
+  <RecordCard
+    id="TD-0018"
+    title="Only the composition root depends on core and infrastructure"
+    description="Why an infrastructure library cannot import core."
+    href="../td-0018-only-the-composition-root-depends-on-core-and-infrastructure/"
+  />
+  <RecordCard
+    id="TD-0020"
+    title="Platform layers are separate libraries"
+    description="The platform libraries whose ports live here."
+    href="../td-0020-platform-specific-layers-are-separate-libraries/"
+  />
+  <RecordCard
+    id="TD-0021"
+    title="Platform boundaries are tag rules"
+    description="Why a ports library carries no platform tag."
+    href="../td-0021-platform-boundaries-are-tag-rules/"
+  />
+  <RecordCard
+    id="TD-0023"
+    title="A file's role is in its name"
+    description="The .port.ts suffix means the port is not published."
+    href="../td-0023-a-files-role-is-in-its-name/"
+  />
+  <RecordCard
+    id="TD-0025"
+    title="One placement table for a port and its adapter"
+    description="The placement table; rows 2 and 4 are the ports declared here."
+    href="../td-0025-a-port-and-its-adapter-have-one-placement-table/"
+  />
+</CardGrid>

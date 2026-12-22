@@ -1,0 +1,300 @@
+---
+title: Команды не возвращают данных
+description: Команда фасада завершается ничем или исходом (Outcome), который говорит, как прошёл вызов. Данные домена она не возвращает — изменённое читают через запрос или поток.
+record: TD-0010-commands-return-no-data.md
+sidebar:
+  label: Команды не возвращают данных
+  attrs:
+    data-record: TD-0010
+---
+
+import { CardGrid } from '@astrojs/starlight/components';
+import RecordCard from '../../../../components/RecordCard.astro';
+import RecordMeta from '../../../../components/RecordMeta.astro';
+import Signal from '../../../../components/Signal.astro';
+
+<RecordMeta enforced={['compiler', 'review']}>
+  Методы-команды фасадов, объявленных в `<domain>/contracts`
+</RecordMeta>
+
+:::tip[Коротко]
+Команда меняет состояние и завершается **ничем**. Если вызывающему коду нужно ветвиться по тому, как прошёл вызов, команда завершается **исходом (`Outcome`)**: статус и несколько примитивов. Данных домена команда не возвращает. То, что она изменила, читают через запрос или поток.
+:::
+
+## Проблема
+
+Запись, которая отвечает тем, что записала, удобна в месте вызова:
+
+```ts
+// ✗ команда отдаёт запись, которую создала
+createBeneficiary(dto: NewBeneficiaryDto): Promise<Beneficiary>;
+```
+
+Во всех остальных местах она обходится дороже.
+
+- **Одни и те же данные приходят двумя путями.** Вызывающий код узнаёт о получателе и из результата команды, и из потока со списком. Возвращённая копия — снимок. Следующая запись меняет список, а экран, который отрисовал копию, показывает старое значение.
+- **Команду нельзя поставить в очередь.** Приложение с офлайн-режимом принимает запись без сети и отправляет её позже. Команда, которая по типу завершается данными сервера, так не умеет: придётся менять сигнатуру и каждый вызов.
+- **Некоторым командам есть что ответить.** «Неверный PIN, осталось две попытки» — не данные домена. Это описание конкретного вызова, поэтому ни один запрос его не вернёт. Бросать ради этого исключение — значит превращать ожидаемый результат в `try`/`catch`.
+
+Решение сохраняет третий пункт и убирает первые два.
+
+## Решение
+
+По умолчанию команда завершается ничем, в остальных случаях — исходом. Оба типа лежат в `@tactical-ddd/core`:
+
+```ts
+import type { Command, Outcome } from '@tactical-ddd/core';
+
+// Command            = Promise<void>
+// Command<TOutcome>  = Promise<TOutcome>, где TOutcome собран из Outcome<…>
+```
+
+Исход — это статус и необязательные примитивные детали. Тип несёт бренд, который ставит только функция ядра `outcome(status, detail?)`, поэтому правило держит компилятор:
+
+- Объект не становится исходом оттого, что у него есть поле `status`. DTO, `Loadable` и литерал `{ status }` результатом команды не компилируются.
+- В деталях допустимы только примитивы, поэтому завернуть данные в исход нельзя.
+- Значение, которое возвращает `outcome()`, заморожено.
+
+То, что команда изменила, читают из единственного источника истины: через запрос или поток того же фасада ([TD-0008](../td-0008-value-and-freshness-are-one-state/)).
+
+## В коде
+
+### Команда, которая только меняет состояние
+
+Это основной случай. Команда имеет тип `Command`, а результат экран узнаёт из потока.
+
+```ts title="libs/beneficiaries/contracts/src/lib/interfaces/beneficiaries-facade.interface.ts"
+import type { Command, Facade, Watch } from '@tactical-ddd/core';
+
+export type BeneficiariesFacade = Facade<{
+  watches: { readonly beneficiaries$: Watch<BeneficiaryDto[]> };
+  commands: {
+    addBeneficiary(id: string, dto: NewBeneficiaryDto): Command;
+    removeBeneficiary(id: string): Command;
+  };
+}>;
+```
+
+```tsx title="libs/beneficiaries/features/src/lib/beneficiary-list.tsx"
+const facade = useBeneficiariesFacade();
+const beneficiaries = useWatch(facade.beneficiaries$);
+
+// Обработчик не ждёт ничего, что стал бы рисовать. Список выше обновится,
+// потому что домен записал в источник, за которым следит поток.
+const onAdd = (dto: NewBeneficiaryDto) =>
+  facade.addBeneficiary(crypto.randomUUID(), dto);
+```
+
+Идентификатор создаёт вызывающий код и передаёт в команду. Вернуть его команде нечем, а приложению с офлайн-режимом идентификатор всё равно нужен раньше, чем запись дойдёт до сервера.
+
+### Команда, которая сообщает, как прошёл вызов
+
+Статусы объявляют строковым `enum`, а каждый результат — типом `Outcome`, рядом с фасадом в `contracts`:
+
+```ts title="libs/auth/contracts/src/lib/types/verify-pin-outcome.type.ts"
+import type { Outcome } from '@tactical-ddd/core';
+
+import type { VerifyStatus } from '../enums/verify-status.enum';
+
+export type PinVerified = Outcome<VerifyStatus.Verified>;
+export type PinRejected = Outcome<
+  VerifyStatus.Rejected,
+  { attemptsRemaining: number }
+>;
+export type VerifyPinOutcome = PinVerified | PinRejected;
+```
+
+```ts title="libs/auth/contracts/src/lib/interfaces/pin-facade.interface.ts"
+export type PinFacade = Facade<{
+  commands: {
+    setupPin(pin: string): Command; // завершается ничем
+    verifyPin(pin: string): Command<VerifyPinOutcome>;
+  };
+}>;
+```
+
+Use case собирает значение функцией `outcome()`:
+
+```ts title="libs/auth/core/src/lib/application/use-cases/verify-pin.use-case.ts"
+import { outcome } from '@tactical-ddd/core';
+
+return matches
+  ? outcome(VerifyStatus.Verified)
+  : outcome(VerifyStatus.Rejected, { attemptsRemaining: attemptsLeft });
+```
+
+Вызывающий код ветвится по статусу. Благодаря `enum` оператор `switch` проверяется на полноту, а опечатка — ошибка компиляции:
+
+```ts
+const result = await pin.verifyPin(value);
+
+switch (result.status) {
+  case VerifyStatus.Verified:
+    return goHome();
+  case VerifyStatus.Rejected:
+    return showAttempts(result.attemptsRemaining);
+}
+```
+
+:::note[Исход или ошибка?]
+Исход — результат, по которому вызывающий код должен ветвиться. Отказ, нарушающий инвариант, по-прежнему бросают как `DomainError`: «так нельзя» — ошибка, «PIN неверный» — исход.
+:::
+
+### Что отклоняет компилятор
+
+```ts
+// @ts-expect-error — команда не может завершаться сущностью
+type Bad = Command<Beneficiary>;
+
+// @ts-expect-error — и голым значением тоже: токеном, идентификатором
+type AlsoBad = Command<string>;
+
+// @ts-expect-error — и состоянием чтения, у которого случайно есть `status`
+type Disguised = Command<Loadable<Beneficiary>>;
+
+// @ts-expect-error — и данными, завёрнутыми в исход
+type StillBad = Outcome<VerifyStatus.Verified, { created: Beneficiary }>;
+
+// @ts-expect-error — исход собирает `outcome()`, литералом его не записать
+const verified: PinVerified = { status: VerifyStatus.Verified };
+```
+
+### Отмена долгой команды
+
+Команду, которая ждёт устройство, удалённую сторону или пользователя на другом экране, отменяет **другая команда**, а не её собственный параметр. Отмена называет то, над чем работает долгая команда, а отменённая команда **отклоняет промис**.
+
+```ts title="libs/devices/contracts/src/lib/interfaces/devices-facade.interface.ts" del={3} ins={4-5}
+export type DevicesFacade = Facade<{
+  commands: {
+    setupDevice(params: SetupParams, signal: AbortSignal): Command<SetupOutcome>;
+    setupDevice(params: SetupParams): Command<SetupOutcome>;
+    cancelDeviceOperation(deviceId: string): Command;
+  };
+}>;
+```
+
+Отмена — такая же запись, как любая другая. Её может вызвать код, который работу не начинал, она ложится в очередь, и в контракте нет токена отмены. Внутри домена реализация вольна использовать `AbortController`, пока он не попадает в `contracts`.
+
+## Признаки нарушения
+
+Команда нарушает правило, когда отдаёт данные домена: в сигнатуре, в деталях или статусе исхода, либо когда вызывающий код пользуется её результатом как чтением. Отдельная группа — отмена: её передают параметром или возвращают исходом, хотя это отдельная команда. Ещё одно нарушение — исход, собранный в обход `outcome()`.
+
+<Signal by="compiler">
+  В деталях `Outcome` лежит объект.
+
+  Оставить в деталях примитивы. Объект относится к чтению.
+</Signal>
+
+<Signal by={['compiler', 'review']}>
+  В сигнатуре команды есть DTO, сущность или коллекция: `login(): Promise<TokenSetDto>`.
+
+  В группе `commands` типа `Facade` это отклоняет компилятор. Ревью находит запись, которую положили в `queries`, чтобы обойти проверку. Вернуть `Command` или `Outcome` с примитивными деталями. Данные отдать через запрос или поток.
+</Signal>
+
+<Signal by={['compiler', 'review']}>
+  Исход записан литералом `{ status: … }` или приведён через `as`.
+
+  Литерал отклоняет компилятор; приведение его обходит и остаётся ревью. Собирать функцией `outcome()`.
+</Signal>
+
+<Signal by="review">
+  Экран или use case рисует, сохраняет или проверяет в тесте то, чем завершилась команда.
+
+  Прочитать значение заново через поток или запрос.
+</Signal>
+
+<Signal by="review">
+  Команда отдаёт состояние, которое уже читает другой метод.
+
+  Убрать возвращаемое значение и оставить один путь чтения.
+</Signal>
+
+<Signal by="review">
+  Член `enum` статусов, означающий «вот данные».
+
+  Статус описывает, как прошёл вызов. Данные перенести в чтение.
+</Signal>
+
+<Signal by="review">
+  Команду нельзя убрать за очередь, не меняя вызывающий код.
+
+  Посмотреть, что вызывающий код берёт из результата. Эта часть относится к чтению.
+</Signal>
+
+<Signal by="review">
+  `AbortSignal`, токен отмены или тайм-аут в параметрах команды.
+
+  Добавить отдельную команду отмены с ключом — тем, над чем идёт операция.
+</Signal>
+
+<Signal by="review">
+  Член `Cancelled` или `Aborted` в исходе команды.
+
+  Отменённая команда отклоняет промис. Этого исхода никто не ждёт.
+</Signal>
+
+<Signal by="review">
+  Долгая команда без отмены или отмена, которая останавливает и операцию, начатую после неё.
+
+  Отмена действует только на операции, которые шли в момент вызова.
+</Signal>
+
+## Альтернативные подходы
+
+<details>
+<summary>Почему не бросать ошибку на каждый ожидаемый результат?</summary>
+
+`Promise<void>` с ошибками `WrongPinError` и `LockedOutError` — самое чистое разделение команд и запросов. Но оно превращает обычную ветку в `try`/`catch` и смешивает нарушенные инварианты с нормальными результатами. `DomainError` должна означать «так нельзя».
+
+</details>
+
+<details>
+<summary>Почему не вернуть записанную сущность или хотя бы её идентификатор?</summary>
+
+Возврат сущности как раз и создаёт второй путь чтения, и он не переживает очередь. Возврат идентификатора решается тем, что его создаёт вызывающий код, — приложению с офлайн-режимом это нужно в любом случае.
+
+</details>
+
+<details>
+<summary>Почему не дать каждой команде свой тип результата?</summary>
+
+Без фиксированной формы «исход» снова становится «тем, что оказалось под рукой у use case», и компилятор не отличает одно от другого.
+
+</details>
+
+<details>
+<summary>Почему не передать `AbortSignal` или тайм-аут?</summary>
+
+Сигнал работает для кода, который запустил команду, и больше ни для кого. Он не проходит через очередь и границу процесса и кладёт объект времени выполнения в контракт, где остальное — типы и примитивы. Сколько ждать, решает реализация: кто перестал ждать раньше, вызывает отмену.
+
+</details>
+
+<details>
+<summary>Почему не добавить в исход статус `Cancelled`?</summary>
+
+Каждому вызывающему коду пришлось бы ветвиться по результату, который нужен только отменившему, — а он единственный, кто уже не ждёт.
+
+</details>
+
+## Связанные записи
+
+<CardGrid>
+  <RecordCard
+    id="TD-0008"
+    title="Значение и свежесть — единое состояние"
+    description="Как читают результат команды."
+    href="../td-0008-value-and-freshness-are-one-state/"
+  />
+  <RecordCard
+    id="TD-0009"
+    title="Уведомления идут в шину событий"
+    description="Та же ошибка — одно узнают двумя путями — со стороны событий."
+    href="../td-0009-notifications-go-to-the-bus/"
+  />
+  <RecordCard
+    id="TD-0002"
+    title="Фасад — единственная публичная поверхность"
+    description="Поверхность, на которой живут эти команды."
+    href="../td-0002-facade-is-the-only-public-surface/"
+  />
+</CardGrid>

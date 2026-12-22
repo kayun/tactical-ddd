@@ -1,0 +1,358 @@
+---
+title: Notifications go to the bus
+description: An event states a fact that happened and travels on the event bus to the code that must act on it. A watch publishes current state from a facade to the code that must display it. Neither stands in for the other.
+record: TD-0009-notifications-go-to-the-bus.md
+sidebar:
+  label: Notifications go to the bus
+  attrs:
+    data-record: TD-0009
+---
+
+import { CardGrid } from '@astrojs/starlight/components';
+import RecordCard from '../../../components/RecordCard.astro';
+import RecordMeta from '../../../components/RecordMeta.astro';
+import Signal from '../../../components/Signal.astro';
+
+<RecordMeta enforced={['review']}>
+  Domain events published between domains, and the watches of facades
+</RecordMeta>
+
+:::tip[In short]
+A domain pushes information out through two channels. An **event** states a fact that happened: it is a type in `contracts`, published on the bus, and consumed by code that must **act**. A **watch** publishes current state: it is a member of a facade, returns `Watch<T>`, and is consumed by code that must **display** that state or **recompute** from it. Neither channel is used in place of the other.
+:::
+
+## The problem
+
+A workspace with domain events and watches has two push channels. Both deliver asynchronously, both are called "reactive", and both can be described as "telling someone that something changed". Without a rule for which is which, they start to replace each other, and each replacement does damage.
+
+- **An event that carries no fact.** `BeneficiariesChanged` with an empty payload is a watch in disguise. Every subscriber has to go and read the data again.
+- **A domain that assembles state from another domain's events.** It rebuilds a projection that every other subscriber needs too, and it has no initial value.
+- **A screen subscribed to the bus.** It reconstructs a list from facts and races with its own mount.
+
+```ts
+// ✗ no fact in the name, nothing in the payload: every subscriber re-reads the list
+export type BeneficiariesChanged = DomainEvent<
+  'beneficiaries.BeneficiariesChanged'
+>;
+```
+
+The two channels do not differ in transport. They differ in what a message means and in what its consumer does with it.
+
+## The decision
+
+An **event** states a fact that happened. It belongs to the published language of its domain: a type declared in `contracts`, published on the [event bus](../../concepts/event-bus/), and consumed by whoever must _act_ in response.
+
+A **watch** publishes current state. It is a member of a facade, returns `Watch<T>` ([TD-0008](../td-0008-value-and-freshness-are-one-state/)), and is consumed by whoever must _display_ that state or _recompute from_ it.
+
+| | Watch | Event on the bus |
+| --- | --- | --- |
+| Answers | "how things are now" | "what happened" |
+| A new subscriber receives | the current state at once (`loading`, then `ready`) | only what happens after it subscribed |
+| Parameterised | yes: `observeOne(id)`, a selection per call | no, one event for every subscriber |
+| Carries | a value and its freshness | a fact that is already true |
+| Coupling | the consumer knows whose data it wants | the publisher does not know who listens |
+| Consumer | renders, or recomputes from state | performs an action in response |
+
+In CQRS terms the two stand on opposite sides and cannot collide. **The bus connects the command sides of domains. Watches publish the query side outward.** An event updates a read model; a watch hands that read model to a consumer.
+
+Three questions choose the channel:
+
+1. Does the consumer need an answer immediately, before anything changes? Then it needs a watch.
+2. Does it care about "what changed" or about "how things are now"? "What changed" is an event.
+3. Does it perform an action, or does it display and recompute? An action is triggered by an event.
+
+Each piece has one place:
+
+| Piece | Where it lives |
+| --- | --- |
+| A fact, as a `DomainEvent` type | `libs/<publisher>/contracts/src/lib/events/<name>.event.ts` |
+| A watch | The `watches` group of `<Name>Facade`, in the domain's `contracts` |
+| A bus subscription | `libs/<subscriber>/core/src/lib/application/`, or the composition root |
+| A component, a hook, a screen | Subscribes to watches only, never to the bus |
+
+## In code
+
+### A fact is named in the past tense and declared in `contracts`
+
+An event name holds a business fact: `BeneficiaryRemoved`, `PinReset`. It never ends in `Changed` or `Updated`. If no business fact fits into the name, the consumer probably wanted state, and state is a watch.
+
+```ts title="libs/beneficiaries/contracts/src/lib/events/beneficiary-removed.event.ts"
+import type { DomainEvent } from '@tactical-ddd/core';
+
+export type BeneficiaryRemoved = DomainEvent<
+  'beneficiaries.BeneficiaryRemoved',
+  { beneficiaryId: string }
+>;
+
+export type BeneficiariesEvent = BeneficiaryRemoved;
+```
+
+The publisher sends the fact through the bus and does not know who listens:
+
+```ts title="libs/beneficiaries/core/src/lib/application/use-cases/remove-beneficiary.use-case.ts"
+@injectable()
+export class RemoveBeneficiaryUseCase implements UseCase<[string], Promise<void>> {
+  constructor(
+    @inject(BeneficiaryRepositoryPort.$)
+    private readonly beneficiaries: BeneficiaryRepositoryPort,
+    @inject(EventBus.$) private readonly bus: EventBus<BeneficiariesEvent>,
+  ) {}
+
+  async execute(beneficiaryId: string): Promise<void> {
+    await this.beneficiaries.remove(beneficiaryId);
+    this.bus.publish({ type: 'beneficiaries.BeneficiaryRemoved', beneficiaryId });
+  }
+}
+```
+
+A facade does not grow methods for events. The `Facade` type has the groups `queries`, `watches` and `commands`, and an invented fourth group is a compile error:
+
+```ts
+// @ts-expect-error — `events` is not a facade group: notifications go to the bus
+export type BeneficiariesFacade = Facade<{
+  watches: { readonly beneficiaries$: Watch<BeneficiaryDto[]> };
+  events: { onRemoved(): Watch<BeneficiaryDto> };
+}>;
+```
+
+### A watch carries a value, read from the domain's own source of truth
+
+`Watch<T>` is `Subscribable<Loadable<T>>`. A new subscriber gets the current state at once: `loading` first, then `ready` with the value. A stream with no value in it, such as `Subscribable<void>`, is a notification wearing the wrong type.
+
+```ts title="libs/beneficiaries/contracts/src/lib/interfaces/beneficiaries-facade.interface.ts" del={3} ins={4}
+export type BeneficiariesFacade = Facade<{
+  watches: {
+    readonly changed$: Subscribable<void>;
+    readonly beneficiaries$: Watch<BeneficiaryDto[]>;
+  };
+  commands: { removeBeneficiary(id: string): Command };
+}>;
+```
+
+When consumers only have to know that something happened, the stream becomes an event. When they need the data, the data is published as a watch.
+
+A watch is built over the domain's own source of truth: its cache, its database, its live query. It is never built over the bus.
+
+```ts title="libs/beneficiaries/core/src/lib/application/beneficiaries.facade.ts"
+@injectable()
+export class CoreBeneficiariesFacade implements BeneficiariesFacade {
+  readonly beneficiaries$: Watch<BeneficiaryDto[]>;
+
+  constructor(
+    // the adapter of this port observes the domain's cache or database
+    @inject(BeneficiaryListPort.$) list: BeneficiaryListPort,
+    @inject(RemoveBeneficiaryUseCase)
+    private readonly remove: RemoveBeneficiaryUseCase,
+  ) {
+    this.beneficiaries$ = list.observeAll();
+  }
+
+  removeBeneficiary(id: string): Command {
+    return this.remove.execute(id);
+  }
+}
+```
+
+The use case above removed the record from that source, so `beneficiaries$` emits the new list. Nobody has to tell the screen to read again.
+
+### One channel in, the other out
+
+The payments domain keeps payment drafts. When a beneficiary is removed, the drafts addressed to that beneficiary have to be cancelled. That is an action in response to a fact, so payments subscribes to the event. The `event` generator declares the fact and writes the subscriber:
+
+```sh
+npx nx g @tactical-ddd/nx:event beneficiary-removed \
+  --domain=beneficiaries --subscriber=payments --handler=cancel-drafts
+```
+
+```ts title="libs/payments/core/src/lib/application/event-handlers/cancel-drafts-on-beneficiary-removed.event-handler.ts"
+@injectable()
+export class CancelDraftsOnBeneficiaryRemovedEventHandler {
+  constructor(
+    @inject(EventBus.$) private readonly bus: EventBus<BeneficiariesEvent>,
+    @inject(CancelDraftsUseCase) private readonly cancelDrafts: CancelDraftsUseCase,
+  ) {}
+
+  start(): Unsubscribe {
+    return this.bus.on('beneficiaries.BeneficiaryRemoved', ({ beneficiaryId }) =>
+      this.cancelDrafts.execute(beneficiaryId),
+    );
+  }
+}
+```
+
+`CancelDraftsUseCase` deletes the drafts in the payments store. The `drafts$` watch of `PaymentsFacade` observes that store, so it emits the new list. The fact came in over the bus, and the state goes out through a watch.
+
+:::note[This chain is not duplication]
+A domain may listen to another domain's event, update its own source of truth, and let its own watch emit the new state. The event and the watch carry different things to different consumers. Duplication starts when one consumer receives the same data through both channels.
+:::
+
+### The handler connects a fact to a use case and decides nothing
+
+What subscribes is named `*EventHandler`, after the fact it handles: `BeneficiaryRemovedEventHandler`. When one domain handles the same fact twice, the action goes into the name: `CancelDraftsOnBeneficiaryRemovedEventHandler`. The handler only passes the fact to a use case. It holds no rule of its own, which is why it is not domain code.
+
+Two roles look like a handler at first and are not. A domain takes them on deliberately, not by growing a handler:
+
+| Role | What sets it apart |
+| --- | --- |
+| Process manager | It carries state and time: it waits for several facts, sets timeouts, compensates |
+| Projector | It maintains a read model from events instead of calling a use case |
+
+### Whoever creates a subscription owns its lifetime
+
+An application-wide handler is started by the start hook of its domain, and the function the hook returns ends the subscription. The `event` generator adds the line that starts the handler:
+
+```ts title="libs/payments/core/src/lib/payments-core.module.ts"
+export const startPayments = (container: Container): (() => void) => {
+  container.get(PaymentsFacade.$);
+
+  const stops: Array<() => void> = [];
+  stops.push(container.get(CancelDraftsOnBeneficiaryRemovedEventHandler).start());
+
+  return () => {
+    stops
+      .splice(0)
+      .reverse()
+      .forEach((stop) => stop());
+  };
+};
+```
+
+A subscription that needs nothing injected needs no class. The composition root makes it on its own bus and ends it with the other disposers:
+
+```ts title="apps/web/src/composition-root.ts"
+export type AppEvent = AuthEvent | BeneficiariesEvent;
+
+// inside initAppContainer(), after container.load(…)
+const disposers: Array<() => void> = [
+  startAuth(container),
+  startBeneficiaries(container),
+  startPayments(container),
+  bus.on('auth.SessionEnded', () => window.location.assign('/login')),
+];
+```
+
+A subscription that lives for one session is started and ended by whatever owns the session: the `entry` and `exit` of a state machine, or a session scope. The use case that ends the session publishes `auth.SessionEnded` and knows nothing about the listeners. How a long-lived subscription is started and ended is described in [TD-0022](../td-0022-one-event-bus-per-composition-root/).
+
+### A screen subscribes to watches only
+
+Bus subscriptions live in `core/src/lib/application/` of the subscribing domain or in the composition root, never in `ui` or `features`.
+
+```tsx title="libs/beneficiaries/features/src/lib/beneficiary-list.tsx" del={2-3,6-12} ins={4}
+const facade = useBeneficiariesFacade();
+const bus = useInjection(EventBus.$) as EventBus<BeneficiariesEvent>;
+const [items, setItems] = useState<BeneficiaryDto[]>([]);
+const state = useWatch(facade.beneficiaries$);
+
+useEffect(
+  () =>
+    bus.on('beneficiaries.BeneficiaryRemoved', ({ beneficiaryId }) =>
+      setItems((list) => list.filter((item) => item.id !== beneficiaryId)),
+    ),
+  [bus],
+);
+```
+
+The removed code has nothing to show until the first fact arrives, because a bus does not replay the current state to a new subscriber. The watch hands the component the current list at once, and every later one after it.
+
+:::caution[The bus is not closed to `features` by a tag]
+`EventBus.$` lives in `shared/contracts`, which every library may import. Neither the compiler nor a boundary rule stops a component from injecting it. This rule is held in review.
+:::
+
+## Signals of a violation
+
+Violations come in three kinds. A notification sits on the state side: a facade stream that carries no state, or an event that names no fact and only tells subscribers to read again. State travels on the event side: a domain accumulates facts into state, or a payload grows until it is the state. A consumer uses the wrong channel: a component subscribes to the bus, or one consumer receives the same data through both channels.
+
+<Signal by="review">
+  An event whose name ends in `Changed`, `Updated` or `Invalidated` and whose payload is empty.
+
+  Find the business fact and name the event after it, in the past tense, with its identifiers in the payload. When there is no fact, the consumers wanted state: publish a watch and delete the event.
+</Signal>
+
+<Signal by="review">
+  A repository or a use case builds state by accumulating bus events.
+
+  Take that state from a watch of the domain that owns it. A fact may still trigger a use case that updates the domain's own source of truth.
+</Signal>
+
+<Signal by="review">
+  A component, a hook or a screen subscribes to the bus.
+
+  Subscribe it to a watch of the facade. Move the reaction to the fact into an `*EventHandler` in the `core` of the subscribing domain, or into the composition root.
+</Signal>
+
+<Signal by="review">
+  A facade method returns `Subscribable<void>` or `Subscribable<SomeEvent>`.
+
+  Declare the notification as an event and publish it on the bus. When consumers need the data, return a `Watch<T>` that carries the data.
+</Signal>
+
+<Signal by="review">
+  The same data is reachable both ways for the same consumer: it subscribes to a watch and also handles an event about it.
+
+  Keep one channel. Code that displays or recomputes keeps the watch; code that performs an action keeps the event.
+</Signal>
+
+<Signal by="review">
+  An event payload grew so large that subscribers stopped querying.
+
+  Cut the payload back to the identifiers and the few values that make the fact meaningful. Subscribers read the rest through the publisher's facade.
+</Signal>
+
+## Alternative approaches
+
+<details>
+<summary>Why not keep one channel, the bus only?</summary>
+
+A bus does not replay the current state to a new subscriber, so a screen has nothing to show until the first change arrives. Every consumer then writes the same composition again: fetch once, then patch from events. Each copy drifts from the others.
+
+</details>
+
+<details>
+<summary>Why not keep one channel, watches only?</summary>
+
+A consumer that only has to act on a fact would subscribe to state and compare versions of it to find out what happened. The publisher could no longer notify several domains without each of them naming it.
+
+</details>
+
+<details>
+<summary>Why not let an event carry the full new state?</summary>
+
+Event-carried state transfer is a real integration pattern. Here it turns the bus into a data channel: payloads grow, subscribers couple to the shape of another domain's data, and a subscriber that starts late still has no current value.
+
+</details>
+
+<details>
+<summary>Why not add a watch that republishes the event stream?</summary>
+
+A watch such as `observeLastEvent()` gives up the one thing a watch is for, a current value. It keeps none of the decoupling the bus is for, because the consumer still has to name the publisher's facade.
+
+</details>
+
+## Related records
+
+<CardGrid>
+  <RecordCard
+    id="TD-0003"
+    title="Cross-domain through contracts"
+    description="Why traffic between domains is limited to published language."
+    href="../td-0003-cross-domain-through-contracts/"
+  />
+  <RecordCard
+    id="TD-0008"
+    title="Value and freshness are one state"
+    description="What a watch carries and why."
+    href="../td-0008-value-and-freshness-are-one-state/"
+  />
+  <RecordCard
+    id="TD-0002"
+    title="The facade is the only public surface"
+    description="The surface a watch belongs to."
+    href="../td-0002-facade-is-the-only-public-surface/"
+  />
+  <RecordCard
+    id="TD-0022"
+    title="One event bus per composition root"
+    description="Where a fact is declared, and who starts and ends a long-lived subscription."
+    href="../td-0022-one-event-bus-per-composition-root/"
+  />
+</CardGrid>

@@ -1,0 +1,450 @@
+---
+title: Contracts contain types only
+description: A contracts library exports types and interfaces, plus two kinds of inert constants, DI tokens and string enums. It holds no behaviour, so importing a type from it pulls no code behind it.
+record: TD-0001-contracts-contain-types-only.md
+sidebar:
+  label: Contracts contain types only
+  attrs:
+    data-record: TD-0001
+---
+
+import { CardGrid, FileTree } from '@astrojs/starlight/components';
+import RecordCard from '../../../components/RecordCard.astro';
+import RecordMeta from '../../../components/RecordMeta.astro';
+import Signal from '../../../components/Signal.astro';
+
+<RecordMeta enforced={['lint', 'review']}>
+  Every `type:contracts` library: `shared/contracts` and `<domain>/contracts`
+</RecordMeta>
+
+:::tip[In short]
+A `contracts` library exports **types and interfaces**. It also exports two kinds of **inert constants**: DI tokens and string enums. It holds no class, no function and no other code that does something, so a consumer that imports a type from it gets the type and nothing behind it.
+:::
+
+## The problem
+
+A domain publishes a language: its facade, its DTOs, its events. Other domains and the UI import that language. They must be able to do so without loading the code that implements it.
+
+A helper next to a type looks harmless:
+
+```ts title="libs/orders/contracts/src/lib/dto/order.dto.ts"
+// ✗ a helper beside the DTO: contracts imports a library and has code to run
+import { formatDate } from '@acme/shared-utils';
+
+export interface OrderDto {
+  id: string;
+  placedAt: string;
+}
+
+export function formatPlacedAt(order: OrderDto): string {
+  return formatDate(order.placedAt);
+}
+```
+
+Once a `contracts` library holds runtime code, importing one type pulls a module graph behind it.
+
+- **The consumer inherits dependencies it never asked for.** Everything the helper imports becomes a transitive dependency of every library that reads `OrderDto`.
+- **Bundlers can no longer treat the library as side-effect free.**
+- **A compile-time relationship becomes a runtime cycle.** Two domains that import each other's types are fine while those imports are erased. They form a cycle when the imported modules carry code.
+
+Two things in a published language do need a runtime value. Dependency injection needs a value to key a binding by, and a type cannot be that value. A closed set of published values, such as the statuses a command may resolve to, needs a type to check against and a value to compare with.
+
+Neither of these is behaviour. A token and an enum are inert constants: they have no side effects, import nothing and leave nothing to test.
+
+## The decision
+
+A `type:contracts` library exports types and interfaces, plus two kinds of inert constants: **DI tokens** and **string enums**. Nothing else in it has a runtime shape.
+
+| Construct | In `contracts` | Condition |
+| --- | --- | --- |
+| `type`, `interface` | Yes | |
+| DI token | Yes | In the file of the type it keys, under the same name, cast to `ServiceToken<T>` |
+| String `enum` | Yes | Every member has an explicit string initializer |
+| `class`, `function`, `namespace` with a body | No | |
+| Numeric `enum`, `const enum` | No | |
+| `*.spec.ts` | No | There is no behaviour to test |
+
+The rule is "no behaviour", not "no emitted JavaScript". A `contracts` library is compiled by `tsc` like every other library of the workspace, and it is almost never published on its own. Whether a construct survives type-stripping is therefore not a constraint here, and `enum` is allowed.
+
+<FileTree>
+
+- libs/orders/contracts
+  - package.json declares `@tactical-ddd/core`
+  - src
+    - **index.ts** the barrel
+    - lib
+      - interfaces
+        - **orders-facade.interface.ts** the facade type and its `$` token
+      - dto
+        - order.dto.ts a data shape
+      - events
+        - order-placed.event.ts event types
+      - enums
+        - order-status.enum.ts one string enum
+      - types
+        - place-order-outcome.type.ts type aliases
+
+</FileTree>
+
+The `domain` generator writes the two highlighted files and the dependency in `package.json`. The folders and suffixes of the other files come from [TD-0023](../td-0023-a-files-role-is-in-its-name/).
+
+## In code
+
+### One name for the type and its token
+
+A token is declared with declaration merging: a `type` and a `const` share one name. In a type position the name is the interface. As a value it is the object that holds the token.
+
+The `shared-kernel` generator writes the transport port of `shared/contracts` this way ([TD-0016](../td-0016-one-resolver-per-endpoint/)):
+
+```ts title="libs/shared/contracts/src/lib/interfaces/http-transport.interface.ts"
+import type {
+  HttpTransport as KernelHttpTransport,
+  ServiceToken,
+} from '@tactical-ddd/core';
+
+export type HttpTransport = KernelHttpTransport;
+
+export const HttpTransport = {
+  $: Symbol.for('shared/HttpTransport') as ServiceToken<HttpTransport>,
+};
+```
+
+Three details matter.
+
+- **The port and its token live in one file, under one name.** A consumer imports one symbol and uses it in both positions.
+- **The type is an alias, not a re-export.** A re-exported name cannot merge with a local `const` ([TD-0022](../td-0022-one-event-bus-per-composition-root/)).
+- **The import is type-only.** After compilation the file holds the token and nothing else.
+
+```ts title="libs/orders/core/src/lib/infrastructure/resolvers/find-order.resolver.ts"
+import { HttpMethod, HttpResolver } from '@tactical-ddd/core';
+import { HttpTransport } from '@acme/shared-contracts';
+import { inject, injectable } from 'inversify';
+
+@injectable()
+export class FindOrderResolver extends HttpResolver<string, OrderDto> {
+  protected readonly method = HttpMethod.Get;
+
+  // one name: the token as a value, the port as a type
+  constructor(@inject(HttpTransport.$) transport: HttpTransport) {
+    super(transport);
+  }
+
+  protected url(id: string): string {
+    return `/orders/${id}`;
+  }
+}
+```
+
+### The token is typed without the container
+
+The cast to `ServiceToken` ties the token to the type it keys, so a resolution site needs no type argument:
+
+```ts
+// the token carries the type: `transport` is an HttpTransport
+const transport = container.get(HttpTransport.$);
+```
+
+`ServiceToken` is a type of the kernel ([TD-0017](../td-0017-inversify-is-the-container/)). It emits nothing, and a `contracts` library that uses it imports nothing from the container package.
+
+```ts title="libs/orders/contracts/src/lib/interfaces/orders-facade.interface.ts" del={1-2,10} ins={3,11}
+import { ServiceIdentifier } from 'inversify';
+import type { Facade, Query } from '@tactical-ddd/core';
+import type { Facade, Query, ServiceToken } from '@tactical-ddd/core';
+
+export type OrdersFacade = Facade<{
+  queries: { orders(): Query<OrderDto[]> };
+}>;
+
+export const OrdersFacade = {
+  $: Symbol.for('orders/OrdersFacade') as ServiceIdentifier<OrdersFacade>,
+  $: Symbol.for('orders/OrdersFacade') as ServiceToken<OrdersFacade>,
+};
+```
+
+Writing `import type` in the first line does not make it legal: any import from `inversify` is a violation. The same ESLint rule reports the type-only form with a message that cites TD-0017.
+
+The library's `package.json` declares `@tactical-ddd/core`. The imports are type-only, but `@nx/dependency-checks` counts them all the same. The generators add the entry when they create the library.
+
+### A closed set of values is a string enum
+
+An enum names a closed set of values that crosses the boundary. A consumer can `switch` over it exhaustively, and a typo is a compile error.
+
+```ts title="libs/auth/contracts/src/lib/enums/verify-status.enum.ts"
+export enum VerifyStatus {
+  Verified = 'verified',
+  Rejected = 'rejected',
+}
+```
+
+Every member has an explicit string initializer. The other forms of enum are not used:
+
+```ts
+// ✗ numeric: accepts any number, emits a reverse mapping,
+//   and renumbers itself when a member is inserted
+export enum OrderStatus {
+  Draft,
+  Placed,
+}
+
+// ✗ const enum: incompatible with isolatedModules
+export const enum PaymentMethod {
+  Card = 'card',
+  Cash = 'cash',
+}
+
+// ✗ an enum used as a namespace for helpers: a function in contracts
+export namespace VerifyStatus {
+  export function isFinal(status: VerifyStatus): boolean {
+    return status === VerifyStatus.Verified;
+  }
+}
+```
+
+A helper over an enum belongs to the code that uses it, outside `contracts`.
+
+### A shape is an interface, not a class
+
+A DTO has no behaviour. When a rule about the data appears, the rule goes to the domain in `core` and the shape stays in `contracts`.
+
+```ts title="libs/orders/contracts/src/lib/dto/order.dto.ts" del={1-10} ins={11-14}
+export class OrderDto {
+  constructor(
+    readonly id: string,
+    readonly totalCents: number,
+  ) {}
+
+  get isFree(): boolean {
+    return this.totalCents === 0;
+  }
+}
+export interface OrderDto {
+  readonly id: string;
+  readonly totalCents: number;
+}
+```
+
+The same holds for a `function` and for a `namespace` with a body. The only values a `contracts` library exports are DI tokens and enums.
+
+### Errors cross the boundary as types
+
+A consumer that handles an error needs its type. The class that constructs the error lives where the error is thrown: in `core` for a domain error, in the kernel for `HttpError`.
+
+`shared/contracts` re-exports the kernel's `HttpError` as a type ([TD-0027](../td-0027-the-http-boundary-interceptors-by-multi-binding-and-one-http-error/)):
+
+```ts title="libs/shared/contracts/src/lib/interfaces/http-transport.interface.ts"
+import type { HttpError, HttpNext } from '@tactical-ddd/core';
+
+export type { HttpError, HttpNext };
+```
+
+```ts
+// ✗ a value re-export: contracts now loads the class and the kernel module
+export { HttpError } from '@tactical-ddd/core';
+```
+
+A signature takes the type from `@acme/shared-contracts`. Code that tests `instanceof` needs the class, and takes it from the kernel:
+
+```ts title="libs/auth/core/src/lib/infrastructure/resolvers/sign-in.resolver.ts"
+import { HttpError } from '@tactical-ddd/core';
+
+// inside SignInResolver
+protected override failure(error: unknown): unknown {
+  if (error instanceof HttpError && error.status === 401) {
+    return new SignInRejected(SignInFailure.WrongCredentials);
+  }
+  return error;
+}
+```
+
+A domain error follows the same split. The type is declared in `contracts`, the class in `core`:
+
+```ts title="libs/payments/contracts/src/lib/types/payment-declined-error.type.ts"
+import type { DeclineReason } from '../enums/decline-reason.enum';
+
+export interface PaymentDeclinedError extends Error {
+  readonly reason: DeclineReason;
+}
+```
+
+```ts title="libs/payments/core/src/lib/domain/errors/payment-declined.error.ts"
+import { DomainError } from '@tactical-ddd/core';
+
+import type { DeclineReason, PaymentDeclinedError } from '@acme/payments-contracts';
+
+export class PaymentDeclined extends DomainError implements PaymentDeclinedError {
+  constructor(readonly reason: DeclineReason) {
+    super('PaymentDeclinedError', `Payment declined: ${reason}`);
+  }
+}
+```
+
+:::caution[`import type` from the kernel, never a value]
+The kernel also exports values: `HttpMethod`, `HttpError`, `outcome()`. A `contracts` library imports their types only. Code that needs the value imports it from `@tactical-ddd/core` in the library where it runs.
+:::
+
+### No spec files
+
+A `contracts` library has no `*.spec.ts`, because it has nothing that runs. The generators create it without a test runner.
+
+When a type needs an expectation, assert it with `@ts-expect-error`. The compiler checks the line on every build, and fails the build when the line stops being an error:
+
+```ts
+// @ts-expect-error — a command may not resolve to a DTO
+type PlaceOrderResult = Command<OrderDto>;
+```
+
+## Signals of a violation
+
+Violations come in three kinds. The library reaches outside its layer: it imports a library that is not `contracts`, a value of the kernel, or the container package. The library holds behaviour: a class, a function, an enum with numeric members or with helpers attached, a spec that tests what the code does. A token sits where its consumers cannot import it: in `core`, beside the class that implements the type.
+
+<Signal
+  by="lint"
+  rule={[
+    {
+      id: '@nx/enforce-module-boundaries',
+      message:
+        'A project tagged with "type:contracts" can only depend on libs tagged with "type:contracts"',
+    },
+    {
+      id: '@tactical-ddd/contracts-types-only',
+      message:
+        'TD-0001: a value import from @tactical-ddd/core in a contracts library, which holds types, DI tokens and string enums only — import the kernel types with import type, and use the kernel values in the core library',
+    },
+  ]}
+>
+  A `contracts` library imports anything but another `type:contracts` library and type-only imports of `@tactical-ddd/core`: `from '@acme/shared-utils'`, or `export { HttpError } from '@tactical-ddd/core'`.
+
+  Move the code that needs the import to the library where it runs. From the kernel, import with `import type`.
+</Signal>
+
+<Signal
+  by="lint"
+  rule={{
+    id: '@tactical-ddd/contracts-types-only',
+    message:
+      "TD-0001: a value import of inversify in a contracts library, which declares no injectable and no binding — move the import to the core library, whose ContainerModule binds the contract's token",
+  }}
+>
+  Any import from `inversify` in a `contracts` library.
+
+  Type the token with `ServiceToken` from `@tactical-ddd/core`. Decorators and bindings belong to `core`.
+</Signal>
+
+<Signal
+  by="lint"
+  rule={{
+    id: '@tactical-ddd/contracts-types-only',
+    message:
+      'TD-0001: a class or function in a contracts library — move it to core/src/lib/domain/ (or the use case it serves) and keep a type or interface here',
+  }}
+>
+  The `class` or `function` keyword appears in a `contracts` library.
+
+  Keep the interface or the type here. Move the behaviour to `core`: to `core/src/lib/domain/`, or to the use case it serves.
+</Signal>
+
+<Signal
+  by="lint"
+  rule={{
+    id: '@tactical-ddd/contracts-types-only',
+    message:
+      'TD-0001: a numeric enum member, or an enum merged with a namespace of helpers, in a contracts library — give every member an explicit string initializer and move the helpers to the core library',
+  }}
+>
+  An enum with a numeric member, or an enum used as a namespace for helpers.
+
+  Give every member an explicit string initializer. Move the helpers to `core`.
+</Signal>
+
+<Signal by="review">
+  A DI token is declared in `core` next to its implementation.
+
+  Declare the token in the file of the type it keys, under the same name. For an interface that other libraries consume, that file is the `.interface.ts` in `contracts`.
+</Signal>
+
+<Signal by="review">
+  A `contracts` library grows a spec file that asserts behaviour rather than types.
+
+  The behaviour under test does not belong here. Move it, and its spec, to the library that owns it.
+</Signal>
+
+:::note[A port's token in `core` is not this signal]
+A consumer can import `contracts` and cannot import `core`. A token declared in the file of a class is therefore out of reach for the code that should inject it. A port that only `core` uses is a different case: its token sits in the port's own `.port.ts`, beside the type ([TD-0025](../td-0025-a-port-and-its-adapter-have-one-placement-table/)).
+:::
+
+## Alternative approaches
+
+<details>
+<summary>Why not use abstract classes as contracts?</summary>
+
+An abstract class forces inheritance on every implementer and emits runtime code. It also makes a test double heavier than an object literal.
+
+</details>
+
+<details>
+<summary>Why not skip the contracts layer and depend on interfaces declared in `core`?</summary>
+
+Importing a type would bring the implementation library into the consumer's graph. That is the coupling this layer exists to prevent.
+
+</details>
+
+<details>
+<summary>Why not make contracts `.d.ts`-only libraries?</summary>
+
+That gives zero runtime, and leaves nowhere to declare DI tokens. They would move to `core`, where consumers cannot reach them.
+
+</details>
+
+<details>
+<summary>Why not use `as const` objects instead of `enum`?</summary>
+
+An `as const` object is erasable and structurally typed, so a raw `'verified'` from a JSON payload is accepted without a cast. It costs two declarations per set and `typeof X.Member` in every generic position. What it buys is the ability to run unbuilt under a type-stripping runtime, which a compiled, unpublished library never needs. The choice is revisited if TypeScript itself stops emitting enums, that is, if `erasableSyntaxOnly` becomes the default. The migration is mechanical.
+
+</details>
+
+## Related records
+
+<CardGrid>
+  <RecordCard
+    id="TD-0002"
+    title="The facade is the only public surface"
+    description="What contracts publish."
+    href="../td-0002-facade-is-the-only-public-surface/"
+  />
+  <RecordCard
+    id="TD-0003"
+    title="Cross-domain through contracts"
+    description="Why other domains see only this layer."
+    href="../td-0003-cross-domain-through-contracts/"
+  />
+  <RecordCard
+    id="TD-0010"
+    title="Commands return no data"
+    description="The status enums that outcomes are built from."
+    href="../td-0010-commands-return-no-data/"
+  />
+  <RecordCard
+    id="TD-0016"
+    title="One resolver per endpoint"
+    description="The HttpTransport port the token example shows."
+    href="../td-0016-one-resolver-per-endpoint/"
+  />
+  <RecordCard
+    id="TD-0017"
+    title="inversify is the container"
+    description="The container the token is typed for."
+    href="../td-0017-inversify-is-the-container/"
+  />
+  <RecordCard
+    id="TD-0022"
+    title="One event bus per composition root"
+    description="The other shared token of the same shape, and why the type is an alias."
+    href="../td-0022-one-event-bus-per-composition-root/"
+  />
+  <RecordCard
+    id="TD-0027"
+    title="The HTTP boundary: interceptors and one HttpError"
+    description="The kernel HttpError that is re-exported type-only."
+    href="../td-0027-the-http-boundary-interceptors-by-multi-binding-and-one-http-error/"
+  />
+</CardGrid>

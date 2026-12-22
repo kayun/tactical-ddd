@@ -1,0 +1,426 @@
+---
+title: Зависимости внутри core направлены внутрь
+description: Внутри библиотеки core папки domain, application и infrastructure зависят друг от друга в одну сторону — внутрь. Порт объявляют там, где он нужен, а класс считается адаптером, только если хранит деталь внешнего мира.
+record: TD-0004-inward-dependencies-inside-core.md
+sidebar:
+  label: Зависимости внутри core направлены внутрь
+  attrs:
+    data-record: TD-0004
+---
+
+import { CardGrid, FileTree } from '@astrojs/starlight/components';
+import RecordCard from '../../../../components/RecordCard.astro';
+import RecordMeta from '../../../../components/RecordMeta.astro';
+import Signal from '../../../../components/Signal.astro';
+
+<RecordMeta enforced={['lint', 'review']}>
+  Три папки слоёв в `<domain>/core/src/lib` (`domain`, `application`, `infrastructure`): направление между ними, папка, в которой реализуют порт, критерий адаптера и правила линтера внутри `core`
+</RecordMeta>
+
+:::tip[Коротко]
+`core` разделён на `domain/`, `application/` и `infrastructure/`, и импорты идут в одну сторону: `infrastructure/` может импортировать `application/`, `application/` — `domain/`, и никогда наоборот. Порт объявляют там, где он **нужен**, адаптер лежит там, где порт **реализуют**, а соединяет их DI. Класс — адаптер, только если он хранит деталь внешнего мира. Класс, который лишь превращает вызов в use case, — это вход в домен, и его место в `application/`.
+:::
+
+## Проблема
+
+Правила тегов `@nx/enforce-module-boundaries` работают между библиотеками, потому что теги описывают проекты. Внутри одной библиотеки им сказать нечего. Для `core` это важнее всего: это единственная библиотека, в которой лежат и бизнес-правила, и адаптеры, которые их обслуживают.
+
+Если внутри `core` нет направления, бизнес-правила обрастают вводом-выводом — по одному импорту:
+
+```ts title="libs/orders/core/src/lib/application/use-cases/place-order.use-case.ts"
+// ✗ use case называет класс, который знает url и HTTP-метод
+import {
+  CreateOrderResolver,
+} from '../../infrastructure/resolvers/create-order.resolver';
+```
+
+Код компилируется и работает, но обещание, что `core` тестируется модульно, без подключения фреймворка, перестаёт выполняться.
+
+Внутри первого вопроса есть второй. «Любая реализация порта лежит в `infrastructure/`» звучит естественно и неверно для половины портов. Класс, через который внешний мир вызывает домен, тоже реализует порт, но адаптером не является.
+
+## Решение
+
+В `core` три папки со строгим направлением: `domain` ← `application` ← `infrastructure`.
+
+<FileTree>
+
+- libs/orders/core/src/lib
+  - orders-core.module.ts привязывает каждый порт к его адаптеру
+  - domain не импортирует из `core` ничего, кроме себя
+    - entities/
+    - value-objects/
+    - services/
+  - application может импортировать `domain/`
+    - orders.facade.ts
+    - use-cases/
+    - ports/ порты, которые нужны use case'ам
+  - infrastructure может импортировать `application/` и `domain/`
+    - adapters/
+    - repositories/
+    - resolvers/
+
+</FileTree>
+
+- **`domain/`** — сущности, объекты-значения и доменные сервисы. Извне библиотеки эта папка импортирует только то, что не несёт ввода-вывода: примитивы `@tactical-ddd/core` (`Entity`, `AggregateRoot`, `ValueObject`, `DomainError`), типы из `contracts` и чистые функции из общего `utils`.
+- **`application/`** — use case'ы, реализация фасада, порты, которые нужны этим use case'ам, и любой другой вход в домен.
+- **`infrastructure/`** — адаптеры, реализующие порты, которые объявляет `core`.
+
+Три папки создаёт генератор `domain`. Вложенные папки — те, которыми пользуются генераторы элементов (`use-case`, `port`, `adapter`, `resolver`) и таблица ролей файлов из [TD-0023](../td-0023-a-files-role-is-in-its-name/).
+
+**Направление порта определяет папку, в которой его реализуют.** В типе два направления выглядят одинаково, а место у них разное.
+
+| Направление | Кто кого вызывает | Примеры | В `core` реализуют в |
+| --- | --- | --- | --- |
+| **управляемый** (исходящий, driven) | домен → внешний мир | репозиторий, резолвер, сериализатор | `infrastructure/` |
+| **управляющий** (входящий, driving) | внешний мир → домен | фасад, узкий вход, который объявляет транспорт | `application/` |
+
+**Класс — адаптер, если он хранит деталь внешнего мира**: формат передачи данных, схему хранения, протокол, вызов SDK. Резолвер знает url, HTTP-метод и форму ответа. Сериализатор знает, как снимок раскладывается в JSON. Репозиторий знает, под каким ключом и в какой форме хранится агрегат. Ни один из трёх не меняется между телефоном, браузером и процессом Node, и все три — адаптеры.
+
+:::note[Два вопроса — две записи]
+Является ли класс адаптером, зависит от того, что он **знает**: на этот вопрос отвечает эта запись. В какой библиотеке адаптер компилируется, зависит от того, что он **импортирует**: на этот вопрос отвечает таблица размещения из [TD-0025](../td-0025-a-port-and-its-adapter-have-one-placement-table/).
+:::
+
+## В коде
+
+### Порт в `application/`, адаптер в `infrastructure/`
+
+Use case объявляет то, что ему нужно, как порт и внедряет токен порта. Класс, который порт реализует, он не импортирует никогда.
+
+```ts title="libs/orders/core/src/lib/application/ports/create-order.port.ts"
+import type { Resolver, ServiceToken } from '@tactical-ddd/core';
+
+export type CreateOrderInput = Readonly<{ id: string; lines: OrderLineDto[] }>;
+export type CreateOrderPort = Resolver<CreateOrderInput, void>;
+
+export const CreateOrderPort = {
+  $: Symbol.for('orders/CreateOrderPort') as ServiceToken<CreateOrderPort>,
+};
+```
+
+```ts title="libs/orders/core/src/lib/application/use-cases/place-order.use-case.ts" del={1-3, 9} ins={4, 10}
+import {
+  CreateOrderResolver,
+} from '../../infrastructure/resolvers/create-order.resolver';
+import { CreateOrderPort } from '../ports/create-order.port';
+
+@injectable()
+export class PlaceOrderUseCase implements UseCase<[PlaceOrderDto], Promise<void>> {
+  constructor(
+    @inject(CreateOrderResolver) private readonly createOrder: CreateOrderResolver,
+    @inject(CreateOrderPort.$) private readonly createOrder: CreateOrderPort,
+  ) {}
+
+  async execute(dto: PlaceOrderDto): Promise<void> {
+    await this.createOrder.resolve({ id: dto.id, lines: dto.lines });
+  }
+}
+```
+
+Адаптер хранит детали передачи данных и импортирует типы порта из `application/`. Этот импорт направлен внутрь, поэтому разрешён.
+
+```ts title="libs/orders/core/src/lib/infrastructure/resolvers/create-order.resolver.ts"
+import type { CreateOrderInput } from '../../application/ports/create-order.port';
+
+@injectable()
+export class CreateOrderResolver extends HttpResolver<CreateOrderInput, void> {
+  protected readonly method = HttpMethod.Post;
+
+  constructor(@inject(HttpTransport.$) transport: HttpTransport) {
+    super(transport);
+  }
+
+  protected url(): string {
+    return '/orders';
+  }
+
+  protected override body(input: CreateOrderInput): unknown {
+    return { id: input.id, lines: input.lines };
+  }
+}
+```
+
+Соединяет их модуль контейнера. Это единственный файл в `core`, который называет обе стороны, и лежит он вне трёх папок.
+
+```ts title="libs/orders/core/src/lib/orders-core.module.ts"
+export const ordersCoreModule = new ContainerModule((options) => {
+  options.bind(CreateOrderPort.$).to(CreateOrderResolver).inSingletonScope();
+  options.bind(PlaceOrderUseCase).toSelf().inSingletonScope();
+  options.bind(OrdersFacade.$).to(CoreOrdersFacade).inSingletonScope();
+});
+```
+
+### Что импортирует `domain/`
+
+Сущность использует примитивы ядра, тип из `contracts` и чистую общую функцию. Так и задумано.
+
+```ts title="libs/orders/core/src/lib/domain/entities/order.entity.ts"
+import { Entity } from '@tactical-ddd/core';
+
+import type { OrderLineDto } from '@acme/orders-contracts';
+import { roundToCents } from '@acme/shared-utils';
+
+export class Order extends Entity {
+  constructor(id: string, private readonly lines: readonly OrderLineDto[]) {
+    super(id);
+  }
+
+  get total(): number {
+    return roundToCents(
+      this.lines.reduce((sum, line) => sum + line.price * line.quantity, 0),
+    );
+  }
+}
+```
+
+```ts
+// ✗ ввод-вывод в сущности: клиентская библиотека
+import { QueryClient } from '@tanstack/query-core';
+```
+
+Этот список не проверяют ни блоки слоёв, ни правила тегов. Блоки слоёв отклоняют `application/`, `infrastructure/` и `node:*`. Правила тегов из [TD-0006](../td-0006-boundaries-enforced-by-tags/) видят библиотеку `core` целиком, а не её папки. Импорт, который приносит в `domain/` ввод-вывод, всё равно остаётся нарушением: такой вызов относится к use case и идёт через порт.
+
+### Вход в домен лежит в `application/`
+
+Транспорту нужен текущий токен доступа. Он объявляет узкий управляющий порт в `shared/contracts`, а отвечает на него контекст `auth`.
+
+```ts title="libs/shared/contracts/src/lib/interfaces/access-token-provider.interface.ts"
+import type { ServiceToken } from '@tactical-ddd/core';
+
+export interface AccessTokenProviderPort {
+  accessToken(): Promise<string | null>;
+}
+export const AccessTokenProviderPort = {
+  $: Symbol.for(
+    'shared/AccessTokenProviderPort',
+  ) as ServiceToken<AccessTokenProviderPort>,
+};
+```
+
+В классе, который его реализует, нет ни url, ни ключа, ни формы данных, ни вызова SDK. Он превращает один вызов в use case — ровно то, что делает фасад. Поэтому это не адаптер, и лежит он в `application/`, рядом с фасадом.
+
+```ts title="libs/auth/core/src/lib/application/"
+@injectable()
+export class CoreAccessTokenProvider implements AccessTokenProviderPort {
+  constructor(
+    @inject(GetAccessTokenUseCase)
+    private readonly getAccessToken: GetAccessTokenUseCase,
+  ) {}
+
+  accessToken(): Promise<string | null> {
+    return this.getAccessToken.execute();
+  }
+}
+```
+
+Порт объявлен в другой библиотеке, но место класса от этого не меняется. `authCoreModule` привязывает класс к токену транспорта:
+
+```ts title="libs/auth/core/src/lib/auth-core.module.ts"
+options.bind(AccessTokenProviderPort.$).to(CoreAccessTokenProvider).inSingletonScope();
+```
+
+### Адаптер, импортирующий SDK платформы, уходит из `core`
+
+Файл попадает в `infrastructure/`, только если он хранит формат передачи данных, схему хранения, протокол или вызов SDK. Файл, который импортирует SDK платформы, уходит из `core` совсем. Репозиторий ниже — адаптер: он знает схему ключей и форму, в которой хранится черновик. Вызов keychain — второй адаптер, и компилируется он в платформенной библиотеке.
+
+```ts title="libs/orders/core/src/lib/infrastructure/repositories/stored-draft.repository.ts" del={1} ins={2}
+import * as Keychain from 'react-native-keychain';
+import { DraftStoragePort } from '@acme/orders-ports';
+
+@injectable()
+export class StoredDraftRepository implements DraftRepositoryPort {
+  constructor(
+    @inject(DraftStoragePort.$) private readonly storage: DraftStoragePort,
+  ) {}
+
+  async findById(id: string): Promise<Draft | null> {
+    const stored = await this.storage.read(`drafts/${id}`);
+    return stored === null ? null : draftFromStored(stored);
+  }
+
+  async save(draft: Draft): Promise<void> {
+    await this.storage.write(`drafts/${draft.id}`, draftToStored(draft));
+  }
+}
+```
+
+`DraftStoragePort` объявлен в библиотеке `ports` контекста. Его адаптер, `keychain-draft-storage.adapter.ts`, лежит в `libs/orders/infrastructure-native/src/lib/`, и это единственный файл, который импортирует модуль keychain.
+
+### Тесту use case не нужен адаптер
+
+`application/` зависит от портов, поэтому тест передаёт объектный литерал. Ни фреймворк для моков, ни настоящий адаптер не нужны.
+
+```ts title="libs/orders/core/src/lib/application/use-cases/place-order.use-case.spec.ts"
+it('отправляет заказ через порт', async () => {
+  const sent: CreateOrderInput[] = [];
+  const createOrder: CreateOrderPort = {
+    resolve: async (input) => {
+      sent.push(input);
+    },
+  };
+
+  await new PlaceOrderUseCase(createOrder).execute({ id: 'o-1', lines: [] });
+
+  expect(sent).toEqual([{ id: 'o-1', lines: [] }]);
+});
+```
+
+### Что проверяет линтер
+
+Генератор `domain` пишет четыре блока `no-restricted-imports` в собственный конфиг ESLint библиотеки `core`. У каждого слоя один блок для исходников и один — для спеков и тестов.
+
+| Файлы | Отклоняемые импорты |
+| --- | --- |
+| `src/lib/domain/**/*.ts`, кроме спеков и тестов | `application/`, `infrastructure/`, `node:*` |
+| `src/lib/domain/**/*.spec.ts`, `*.test.ts` | `application/`, `infrastructure/` |
+| `src/lib/application/**/*.ts`, кроме спеков и тестов | `infrastructure/`, `node:*` |
+| `src/lib/application/**/*.spec.ts`, `*.test.ts` | `infrastructure/` |
+
+- Шаблоны записаны как `../**/infrastructure` и `../**/infrastructure/*`. Импорт, который поднимается на два уровня и выше из вложенной папки, линтер отмечает так же, как импорт из соседней.
+- Блоки исходников несут шаблон `node:*` из [TD-0021](../td-0021-platform-boundaries-are-tag-rules/) рядом с шаблонами слоёв, и ни один набор не заменяет другой. В блоках спеков `node:*` нет, потому что спеки выполняются в Node.
+- Файл, который добирается до папки своей же библиотеки через алиас рабочего пространства (`@acme/orders-core`), отмечает `@nx/enforce-module-boundaries`: это правило отклоняет любой импорт проекта по его собственному алиасу. Абсолютный шаблон не нужен.
+
+О каждом таком импорте сообщает `nx lint orders-core`.
+
+:::caution[Без ESLint папки — только соглашение]
+У библиотеки `core`, сгенерированной с `--linter=none`, блоков слоёв нет. Три папки всё равно создаются, но направление между ними ничто не проверяет.
+:::
+
+## Признаки нарушения
+
+Нарушения бывают трёх видов. Импорт направлен наружу: `domain/` или `application/` тянется к папке, которая от него зависит, либо сущность импортирует то, что несёт ввод-вывод. Файл лежит не в той папке: порт объявлен рядом с адаптером, либо вход в домен оформлен как адаптер. В `core` попадает платформа: встроенный модуль Node, `react-native` или пакет драйвера. Тест use case, который не запускается без настоящего адаптера, показывает первый вид со стороны теста.
+
+<Signal
+  by="lint"
+  rule={{
+    id: 'no-restricted-imports',
+    message:
+      "'../../infrastructure/resolvers/create-order.resolver' import is restricted from being used by a pattern. Clean Architecture violation: Application layer cannot import from Infrastructure layer.",
+  }}
+>
+  `nx lint orders-core` сообщает о `no-restricted-imports` с текстом «Clean Architecture violation».
+
+  Развернуть импорт. Внутренний слой объявляет то, что ему нужно, как порт в `application/ports/`, а модуль контейнера привязывает к нему адаптер.
+</Signal>
+
+<Signal
+  by="lint"
+  rule={{
+    id: '@tactical-ddd/domain-imports-kernel-only',
+    message:
+      'TD-0004: a domain/ file imports @tanstack/query-core, which is not @tactical-ddd/core, a type from contracts or the shared utils — put the I/O behind a port in application/ports/ and its adapter under infrastructure/',
+  }}
+>
+  Сущность или объект-значение импортирует клиентскую библиотеку, общую `infrastructure` или что-то ещё извне библиотеки, кроме `@tactical-ddd/core`, типа из `contracts` и чистой функции из общего `utils`.
+
+  Перенести вызов в use case, за порт. Сущность получает результат аргументом.
+</Signal>
+
+<Signal
+  by="lint"
+  rule={{
+    id: '@tactical-ddd/no-use-case-in-adapter',
+    message:
+      'TD-0004: an infrastructure/ file imports ../application/use-cases/place-order.use-case from application/use-cases/, so it is a way into the domain filed as an adapter — move the class to application/ beside the facade; an adapter holds a wire format, a storage layout, a protocol or an SDK call',
+  }}
+>
+  Файл в `libs/*/core/src/lib/infrastructure/` импортирует из `../application/use-cases/`: реализация управляющего порта оформлена как адаптер.
+
+  Перенести класс в `application/`, рядом с фасадом. Модуль контейнера по-прежнему привязывает его к тому же токену.
+</Signal>
+
+<Signal
+  by="lint"
+  rule={{
+    id: '@tactical-ddd/platform-free-layers',
+    message:
+      'TD-0004: react-native-keychain is a platform SDK imported in a core library — move the adapter to libs/orders/infrastructure-native/src/lib/, behind a port of the ports library',
+  }}
+>
+  Импорт `node:`, `react-native` или пакета драйвера в файле под `libs/*/core/**`.
+
+  Перенести файл, которому нужен SDK, в библиотеку `infrastructure-<platform>`, за порт из библиотеки `ports` контекста ([TD-0025](../td-0025-a-port-and-its-adapter-have-one-placement-table/)).
+</Signal>
+
+<Signal by="review">
+  Интерфейс порта объявлен в папке `infrastructure/`.
+
+  Перенести порт в `application/ports/` — туда, где он нужен. Адаптер остаётся на месте и импортирует порт оттуда.
+</Signal>
+
+<Signal by="review">
+  Класс в `infrastructure/` без url, ключа, формы данных и вызова SDK, каждый метод которого перенаправляет вызов в use case.
+
+  Это вход в домен. Перенести его в `application/`, рядом с фасадом.
+</Signal>
+
+<Signal by="review">
+  Тесту use case приходится создавать настоящий адаптер, чтобы запуститься.
+
+  Сделать так, чтобы use case зависел от порта, и передавать в тесте объектный литерал.
+</Signal>
+
+## Альтернативные подходы
+
+<details>
+<summary>Почему не держать реализации репозиториев в `domain/`?</summary>
+
+Это классический active record. Он втягивает ввод-вывод, сериализацию и типы библиотек в правила, которые должны от них не зависеть.
+
+</details>
+
+<details>
+<summary>Почему не оставить одну плоскую папку на домен?</summary>
+
+Тогда ничто не отличает заменяемое от существенного, и привязки DI приходится угадывать.
+
+</details>
+
+<details>
+<summary>Почему не объявить порт рядом с его адаптером?</summary>
+
+Звучит естественно, но переворачивает владение. Бизнес-слой зависел бы от того, каким интерфейс видит инфраструктура, а замена адаптера меняла бы порт.
+
+</details>
+
+<details>
+<summary>Почему не класть любую реализацию порта в `infrastructure/`?</summary>
+
+Для входящих портов это неверно. Класс, который реализует `AccessTokenProviderPort`, делегируя в use case, не хранит никакой детали внешнего мира. В `infrastructure/` появился бы файл, который не является адаптером, а в `application/`, где лежат все остальные входы в домен, одного входа не хватало бы.
+
+</details>
+
+<details>
+<summary>Почему не считать адаптером класс, который на другой платформе был бы другим?</summary>
+
+Такой критерий смешивает то, что класс знает, с тем, где он компилируется. Резолвер и сериализатор ни к какой платформе не привязаны и поэтому оказались бы в `application/`, рядом с use case'ами, которым нельзя знать url.
+
+</details>
+
+## Связанные записи
+
+<CardGrid>
+  <RecordCard
+    id="TD-0002"
+    title="Фасад — единственная публичная поверхность"
+    description="Что core отдаёт наружу."
+    href="../td-0002-facade-is-the-only-public-surface/"
+  />
+  <RecordCard
+    id="TD-0006"
+    title="Границы проверяет линтер по тегам"
+    description="Граница между библиотеками, которую проверяют по тегам."
+    href="../td-0006-boundaries-enforced-by-tags/"
+  />
+  <RecordCard
+    id="TD-0021"
+    title="Границы платформ — правила тегов"
+    description="Шаблон node:*, который несут блоки слоёв."
+    href="../td-0021-platform-boundaries-are-tag-rules/"
+  />
+  <RecordCard
+    id="TD-0025"
+    title="Одна таблица размещения порта и адаптера"
+    description="Какая библиотека объявляет порт, где компилируется его адаптер и кто их привязывает."
+    href="../td-0025-a-port-and-its-adapter-have-one-placement-table/"
+  />
+</CardGrid>

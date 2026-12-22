@@ -1,0 +1,24 @@
+---
+/**
+ * A link card to the page of another decision record: Starlight's link card
+ * with the record's id as a tag before the title.
+ */
+import { LinkCard } from '@astrojs/starlight/components';
+
+interface Props {
+  /** The record's id, e.g. `TD-0008`. */
+  id: string;
+  /** The title of the record's page, without the id. */
+  title: string;
+  description?: string;
+  href: string;
+}
+
+const { id, title, description, href } = Astro.props;
+const escape = (text: string): string =>
+  text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+// LinkCard renders its title as HTML.
+const tagged = `<span class="record-tag">${escape(id)}</span>${escape(title)}`;
+---
+
+<LinkCard title={tagged} description={description} href={href} />

@@ -1,0 +1,475 @@
+---
+title: A signal one file decides is a lint rule
+description: A violation signal that one file's syntax and path decide is a lint rule of the tactical-ddd ESLint plugin. A signal that needs more goes to the workspace check or to review, and a workspace opts out of one rule by setting it to off in the config block of the library concerned.
+record: TD-0028-a-signal-one-file-decides-is-a-lint-rule.md
+sidebar:
+  label: A signal one file decides is a lint rule
+  attrs:
+    data-record: TD-0028
+---
+
+import { CardGrid, FileTree } from '@astrojs/starlight/components';
+import CheckTag from '../../../components/CheckTag.astro';
+import RecordCard from '../../../components/RecordCard.astro';
+import RecordMeta from '../../../components/RecordMeta.astro';
+import Signal from '../../../components/Signal.astro';
+import SignalInventory from '../../../components/SignalInventory.astro';
+
+<RecordMeta enforced={['lint', 'check', 'review']}>
+  The `@tactical-ddd/*` lint rules: which signals become rules, how a rule is named, what its message says, which keys the generators write into `eslint.config.*`, and how a workspace turns a rule off
+</RecordMeta>
+
+:::tip[In short]
+A violation signal that **one file's syntax and its path** decide is a lint rule of `@tactical-ddd/eslint-plugin`, reported by `nx lint`. A signal that needs the project graph, a manifest or two files is a Workspace rule, and a question of judgement stays with review. Each library's `eslint.config.*` holds the rule keys of its layer. A team that departs from one rule sets that key to `'off'` there and records why.
+:::
+
+## The problem
+
+Every decision record ends with a list of signals: what the code looks like when the record is violated. Until this record, lint decided only one kind of signal, an import that crosses a boundary ([TD-0006](../td-0006-boundaries-enforced-by-tags/)). Everything else was prose that a reviewer or an agent had to remember:
+
+- a `class` in a `contracts` library ([TD-0001](../td-0001-contracts-contain-types-only/));
+- a `new Container()` outside the composition root ([TD-0017](../td-0017-inversify-is-the-container/));
+- a second event bus ([TD-0022](../td-0022-one-event-bus-per-composition-root/));
+- `HttpError` in `application/` ([TD-0027](../td-0027-the-http-boundary-interceptors-by-multi-binding-and-one-http-error/)).
+
+```ts title="libs/orders/contracts/src/lib/dto/money.dto.ts"
+// ✗ a class in contracts: nothing reported it, a reviewer had to notice
+export class Money {
+  constructor(
+    readonly amount: number,
+    readonly currency: string,
+  ) {}
+}
+```
+
+Many of these signals are visible in the syntax of one file and in its path. A machine finds them faster and more reliably than a reader of a diff.
+
+Three constraints shape how such rules reach a workspace.
+
+- **Generators add, they do not rewrite.** A generator may add to the configuration a team wrote, and never replaces it ([TD-0007](../td-0007-generators-own-scaffolding/)).
+- **File names are a convention, not a boundary.** A lint rule on file names was already rejected ([TD-0023](../td-0023-a-files-role-is-in-its-name/)).
+- **A team must be able to depart from one rule** without departing from the others, and in a place a reviewer sees.
+
+## The decision
+
+### One test sorts every signal
+
+The test is whether a rule can decide from the file it is linting, its AST and its path, and nothing else.
+
+| What decides the signal | Who reports it | Example |
+| --- | --- | --- |
+| One file's syntax and its path | <CheckTag check="lint" /> a rule under the `@tactical-ddd` namespace, run by `nx lint` | A `class` in a `contracts` library |
+| The project graph, `tags`, a `package.json`, or two files read together | <CheckTag check="check" /> a Workspace rule, reported by `nx g @tactical-ddd/nx:check` | A token bound in one file and declared in another; two domains whose `core` inject each other's facade |
+| Judgement | <CheckTag check="review" /> | Whether a concept is an entity or a value object; whether a name says what the code does |
+
+Lint never needs type information or the project graph. A fact that needs either belongs to the workspace check ([TD-0029](../td-0029-the-workspace-check-reports-what-one-file-cannot-decide/)).
+
+### What follows for a rule
+
+- **A rule is named after what it enforces.** Its id is `@tactical-ddd/<what-it-enforces>` in kebab-case, for example `@tactical-ddd/contracts-types-only`.
+- **A rule cites bullets, not whole records.** It enforces numbered bullets of the "Signals" lists. Several rules may cite the same record through different bullets. One rule may cite bullets of more than one record when they guard the same thing. The cited bullets are the rule's specification: a rule that reports more than they state requires a change to the record first.
+- **Every message states the record, what is wrong, and where the code goes.** The shape is `<record id>: <what is wrong> — <where the code goes instead, or which generator writes it>`. Each cited bullet has a message of its own, so a report names exactly one record.
+- **There is no file-name rule.** A rule may read a file's path to know its layer, such as `contracts` or `core/src/lib/application/`. It never reports a name.
+
+### Where the keys live
+
+<FileTree>
+
+- package.json `@tactical-ddd/eslint-plugin` in `devDependencies`
+- **eslint.config.mjs** registers the plugin under `@tactical-ddd`
+- docs/adr/ one line per rule a library turned off
+- apps/web
+  - **eslint.config.mjs** the composition-root keys
+- libs/orders
+  - contracts
+    - **eslint.config.mjs** the `contracts` keys
+  - core
+    - **eslint.config.mjs** the `core` keys
+
+</FileTree>
+
+- **A key goes into the block of the library it applies to**, written as `'error'`.
+- **A generator adds a key only when the block lacks it.** A key already present, at any severity, is left as the workspace wrote it: on a first run, on a second run and on every `nx migrate`.
+- **`'off'` in the block is how a workspace opts out.** The team sets `'@tactical-ddd/<rule>': 'off'` in the block of each library it departs in, and records why in its own `docs/adr/`.
+
+## In code
+
+### Registering the plugin
+
+The plugin is a dev-time package. Install it next to `@tactical-ddd/nx`:
+
+```sh
+npm install --save-dev @tactical-ddd/eslint-plugin
+```
+
+The root config registers it once, under the `@tactical-ddd` namespace:
+
+```js title="eslint.config.mjs" ins={2,6}
+import nx from '@nx/eslint-plugin';
+import tacticalDdd from '@tactical-ddd/eslint-plugin';
+
+export default [
+  ...nx.configs['flat/base'],
+  { plugins: { '@tactical-ddd': tacticalDdd } },
+  // the @nx/enforce-module-boundaries block and the rest of the root config
+];
+```
+
+Only `eslint.config.*` files import the plugin. No file under `libs/**` or `apps/**` does:
+
+```ts title="libs/orders/core/src/lib/application/use-cases/place-order.use-case.ts"
+// ✗ a dev-time package in source code
+import plugin from '@tactical-ddd/eslint-plugin';
+```
+
+A rule the workspace writes itself gets a namespace of its own. The `@tactical-ddd` namespace belongs to the plugin:
+
+```js title="eslint.config.mjs"
+import tacticalDdd from '@tactical-ddd/eslint-plugin';
+
+import acmeRules from './tools/eslint-rules/index.mjs';
+
+export default [
+  // ✓ two plugins, two namespaces
+  { plugins: { '@tactical-ddd': tacticalDdd, '@acme': acmeRules } },
+];
+```
+
+### The keys of a library's block
+
+Each library has its own `eslint.config.*`. Its block holds the `@tactical-ddd/*` keys for the library's layer, each written as `'error'`. For a `contracts` library:
+
+```js title="libs/orders/contracts/eslint.config.mjs"
+import baseConfig from '../../../eslint.config.mjs';
+
+export default [
+  ...baseConfig,
+  {
+    files: ['**/*.ts'],
+    rules: {
+      '@tactical-ddd/contracts-types-only': 'error',
+      '@tactical-ddd/facade-is-a-type-alias': 'error',
+      '@tactical-ddd/facade-role-without-token': 'error',
+      '@tactical-ddd/no-config-port-in-contracts': 'error',
+      '@tactical-ddd/no-dev-time-import': 'error',
+      '@tactical-ddd/no-lifecycle-on-facade': 'error',
+      '@tactical-ddd/no-reflect-metadata': 'error',
+      '@tactical-ddd/no-resolver-port-outside-core': 'error',
+      '@tactical-ddd/token-key-names-its-owner': 'error',
+      '@tactical-ddd/token-typed-as-service-token': 'error',
+    },
+  },
+];
+```
+
+A `core` library gets the `core` keys and the application gets the composition-root keys. A key of another layer does not belong in a block: `@tactical-ddd/contracts-types-only` has no place in the config of a `core` library.
+
+The plugin ships no `recommended` preset. The keys are written into each block once, so each severity stays where the team can see it and change it.
+
+### What a second run changes
+
+A generator, or a migration run by `nx migrate`, compares the block with the keys of the layer and adds the ones that are missing. It changes nothing else.
+
+```js title="libs/orders/contracts/eslint.config.mjs" ins={12}
+import baseConfig from '../../../eslint.config.mjs';
+
+export default [
+  ...baseConfig,
+  {
+    files: ['**/*.ts'],
+    rules: {
+      '@tactical-ddd/contracts-types-only': 'error',
+      '@tactical-ddd/facade-is-a-type-alias': 'off',
+      '@tactical-ddd/token-key-names-its-owner': 'warn',
+      // the other contracts keys, untouched
+      '@tactical-ddd/no-resolver-port-outside-core': 'error',
+    },
+  },
+];
+```
+
+The missing key is added as `'error'`. The `'off'` and the `'warn'` the team wrote stay as they are.
+
+:::caution[Deleting a key is not an opt-out]
+A deleted key looks to the generator like a missing one, so the next run adds it back as `'error'`. To turn a rule off, keep the key and set it to `'off'`.
+:::
+
+### Reading a report
+
+One file can break several records at once. The rule `@tactical-ddd/contracts-types-only` cites bullets of three records, and each bullet has its own message.
+
+```ts title="libs/orders/contracts/src/lib/dto/money.dto.ts"
+// ✗ three constructs a contracts library does not hold
+import type { ServiceIdentifier } from 'inversify';
+import { ValueObject } from '@tactical-ddd/core';
+
+export class Money extends ValueObject {
+  constructor(
+    readonly amount: number,
+    readonly currency: string,
+  ) {
+    super();
+  }
+}
+```
+
+`npx nx run-many -t lint` reports three errors, all from the same rule:
+
+| Line | What `nx lint` prints |
+| --- | --- |
+| 2 | `TD-0017: an import from inversify in a contracts library, which stays free of the container — type the token with ServiceToken from an import type of @tactical-ddd/core` |
+| 3 | `TD-0001: a value import from @tactical-ddd/core in a contracts library, which holds types, DI tokens and string enums only — import the kernel types with import type, and use the kernel values in the core library` |
+| 5 | `TD-0011: a value object exported from a contracts library — move it to core/src/lib/domain/ and export a type or interface of its shape from contracts` |
+
+Each message has the same three parts. The record id says which decision is violated. The text before the dash says which construct, in which layer, breaks it. The text after the dash says where the code goes. A message never states only the rule's name, and never names two records.
+
+The fix is to do what the message says: move or rewrite the code.
+
+The class moves unchanged to `libs/orders/core/src/lib/domain/value-objects/money.value-object.ts`, where a value import of the kernel is allowed. The `contracts` library keeps the shape:
+
+```ts title="libs/orders/contracts/src/lib/dto/money.dto.ts"
+// ✓ a type, no class and no value import
+export type MoneyDto = Readonly<{ amount: number; currency: string }>;
+```
+
+An inline comment is never the fix:
+
+```ts title="libs/orders/contracts/src/lib/dto/money.dto.ts"
+// ✗ the departure is hidden in one file
+// eslint-disable-next-line @tactical-ddd/contracts-types-only
+export class Money extends ValueObject {}
+```
+
+### How a rule is named and what it cites
+
+The id of a rule says what it enforces, not which record it serves. A rule cites numbered bullets of the "Signals" lists, and the bullets may belong to more than one record:
+
+| Rule | Enforces | Cites |
+| --- | --- | --- |
+| `@tactical-ddd/contracts-types-only` | A `contracts` library holds types, DI tokens and string enums only | TD-0001 #1–#4, TD-0011 #7, TD-0017 #6 |
+| `@tactical-ddd/ports-types-only` | A `ports` library holds port types and their `$` tokens only | TD-0024 #6, TD-0017 #6 |
+| `@tactical-ddd/no-dev-time-import` | Source code does not import the dev-time packages | TD-0007 #1, TD-0028 #8 |
+| `@tactical-ddd/token-typed-as-service-token` | A DI token is cast `as ServiceToken<X>` | TD-0017 #9 |
+
+A rule that cites two records still names one record per report. `@tactical-ddd/no-dev-time-import` reports an import of `@tactical-ddd/nx` under TD-0007. For the import of the plugin shown under "Registering the plugin" it prints the message of this record:
+
+```text
+TD-0028: a source file under libs/ or apps/ imports @tactical-ddd/eslint-plugin
+— register the plugin only in an eslint.config.* file
+```
+
+The plugin builds every message from three parts a rule declares: one record id, the reason and the destination. A report without a `TD-` id is therefore a defect of the rule.
+
+### Turning one rule off for one library
+
+A team that does not follow a rule says so in two places. The key stays in the block of the library concerned, set to `'off'`:
+
+```js title="libs/payments/contracts/eslint.config.mjs" del={8} ins={9}
+import baseConfig from '../../../eslint.config.mjs';
+
+export default [
+  ...baseConfig,
+  {
+    files: ['**/*.ts'],
+    rules: {
+      '@tactical-ddd/contracts-types-only': 'error',
+      '@tactical-ddd/contracts-types-only': 'off',
+      // the other contracts keys stay 'error'
+    },
+  },
+];
+```
+
+And a line in the workspace's own `docs/adr/` names the rule and the reason:
+
+```md title="docs/adr/0007-payments-contracts-keep-the-provider-classes.md"
+`@tactical-ddd/contracts-types-only` is `off` in `libs/payments/contracts`:
+the library holds the classes generated from the payment provider's schema
+until they are replaced by plain types.
+```
+
+The opt-out covers one rule in one library. Every other library keeps the rule, and `libs/payments/contracts` keeps every other rule. A reviewer who opens the config sees the departure, and no later generator run or migration turns the rule back on.
+
+## Signals of a violation
+
+Violations come in three kinds. A departure from a rule is hidden or unexplained: an inline comment silences a report, a key is deleted, or a rule is off and nobody wrote down why. The lint configuration does not match the layout: a block holds a key of another layer, the plugin's namespace is used for something else, or the plugin is treated as a run-time package. The tooling breaks its own promise: a generator changes a key a team set or writes a rule on file names, or a rule prints a report without a record id.
+
+<Signal
+  by="lint"
+  rule={{
+    id: '@tactical-ddd/no-inline-disable',
+    message:
+      'TD-0028: an inline eslint-disable names @tactical-ddd/contracts-types-only — fix the code where the report says, or set the rule to off in the eslint.config.* block of the library and record why in docs/adr/',
+  }}
+>
+  An `eslint-disable`, `eslint-disable-line` or `eslint-disable-next-line` comment that names a `@tactical-ddd/` rule, in a file under `libs/**` or `apps/**`. `grep -rn 'eslint-disable.*@tactical-ddd/' libs apps` lists them.
+
+  Remove the comment and move or rewrite the code as the report says. A team that does not follow the rule sets it to `'off'` in the library's block.
+</Signal>
+
+<Signal
+  by={['lint', 'check']}
+  rule={[
+    {
+      id: '@tactical-ddd/no-dev-time-import',
+      message:
+        'TD-0028: a source file under libs/ or apps/ imports @tactical-ddd/eslint-plugin — register the plugin only in an eslint.config.* file',
+    },
+    'eslint-plugin-dev-dependency',
+  ]}
+>
+  `@tactical-ddd/eslint-plugin` imported from a file under `libs/**/src/**` or `apps/**/src/**`, or listed in `dependencies` in place of `devDependencies`.
+
+  Delete the import: only `eslint.config.*` files name the plugin. Move the entry to `devDependencies` of the root `package.json`.
+</Signal>
+
+<Signal by="check" rule="layer-rule-keys">
+  A `@tactical-ddd/*` key removed from a library's `eslint.config.*` instead of set to `'off'`.
+
+  Put the key back. Write `'error'` to follow the rule, or `'off'` with a line in `docs/adr/` to depart from it.
+</Signal>
+
+<Signal by="check" rule="opt-out-recorded">
+  `'@tactical-ddd/<rule>': 'off'` added to a block, with no matching line in the workspace's `docs/adr/`.
+
+  Add the line that names the rule and the reason, or set the key back to `'error'`.
+</Signal>
+
+<Signal by="check" rule="layer-rule-keys">
+  A `@tactical-ddd/*` key for another layer in a library's block, for example `@tactical-ddd/contracts-types-only` in the config of a `core` library.
+
+  Remove the key. A block holds the keys of its own library's layer and no others.
+</Signal>
+
+<Signal by="check" rule="plugin-namespace">
+  A rule of the workspace's own under the `@tactical-ddd/` namespace, or a `plugins: { '@tactical-ddd': … }` entry that points at anything but `@tactical-ddd/eslint-plugin`.
+
+  Give the workspace's rules a namespace of their own, such as `@acme`, and leave `@tactical-ddd` to the plugin.
+</Signal>
+
+<Signal by="review">
+  A diff from a generator or a migration that changes the severity of an existing `@tactical-ddd/*` key, `'off'` to `'error'` included.
+
+  Revert the line and treat it as a defect of the generator. A generator adds a missing key and nothing else.
+</Signal>
+
+<Signal by="review">
+  A file-name rule, such as `unicorn/filename-case` or `check-file/*`, that a generator writes into an `eslint.config.*`.
+
+  Remove the rule and treat it as a defect of the generator. File names stay a convention ([TD-0023](../td-0023-a-files-role-is-in-its-name/)).
+</Signal>
+
+<Signal by="review">
+  A `@tactical-ddd/*` report in the output of `nx lint` whose text carries no `TD-` record id.
+
+  Treat it as a defect of the rule. Every message states the record, what is wrong and where the code goes.
+</Signal>
+
+:::note[A path is not a name]
+A rule may read `libs/orders/contracts/…` to learn that the file is in a `contracts` library. It never reports that a file is called `order.ts` and not `order.dto.ts`. Signals raised by a file's own name stay with review.
+:::
+
+## Alternative approaches
+
+<details>
+<summary>Why not export a shared preset from the plugin, such as `recommended` or `strict`?</summary>
+
+A preset sets every severity in one object that the workspace spreads into its config. A new version of the preset changes severities the team chose, and an opt-out becomes an override that fights the preset. Keys written once into each library's block keep the team's choice where the team wrote it.
+
+</details>
+
+<details>
+<summary>Why not let rules read type information or the project graph?</summary>
+
+Such rules need the TypeScript program or the Nx graph in every lint run. Lint becomes slow and coupled to the build. A fact that spans two files belongs to the workspace check, which reads the graph once.
+
+</details>
+
+<details>
+<summary>Why not add a file-name rule, such as `unicorn/filename-case` or `check-file/*`?</summary>
+
+[TD-0023](../td-0023-a-files-role-is-in-its-name/) rejected it: names are not boundaries, and a workspace may record its own naming scheme.
+
+</details>
+
+<details>
+<summary>Why not use an inline `eslint-disable` as the opt-out?</summary>
+
+It is invisible at config level, so nobody can tell which libraries departed from which rule. [TD-0006](../td-0006-boundaries-enforced-by-tags/) already forbids it for boundary rules. One opt-out mechanism covers every lint rule.
+
+</details>
+
+<details>
+<summary>Why not have one generic `@tactical-ddd/architecture` rule?</summary>
+
+It could not be turned off one signal at a time, and its message could not name one record.
+
+</details>
+
+## Related records
+
+<CardGrid>
+  <RecordCard
+    id="TD-0006"
+    title="Boundaries are enforced by tags"
+    description="The import rules lint already owns, and why a boundary is never disabled inline."
+    href="../td-0006-boundaries-enforced-by-tags/"
+  />
+  <RecordCard
+    id="TD-0007"
+    title="Generators own scaffolding"
+    description="Generators add to a workspace's configuration and never rewrite it; the plugin is dev-time."
+    href="../td-0007-generators-own-scaffolding/"
+  />
+  <RecordCard
+    id="TD-0023"
+    title="A file's role is in its name"
+    description="Why there is no file-name rule."
+    href="../td-0023-a-files-role-is-in-its-name/"
+  />
+  <RecordCard
+    id="TD-0001"
+    title="Contracts contain types only"
+    description="The record the example rule contracts-types-only cites."
+    href="../td-0001-contracts-contain-types-only/"
+  />
+  <RecordCard
+    id="TD-0017"
+    title="inversify is the container"
+    description="Container and module signals a rule reads from one file."
+    href="../td-0017-inversify-is-the-container/"
+  />
+  <RecordCard
+    id="TD-0022"
+    title="One event bus per composition root"
+    description="The one-bus signal a rule reads from one file."
+    href="../td-0022-one-event-bus-per-composition-root/"
+  />
+  <RecordCard
+    id="TD-0027"
+    title="The HTTP boundary: interceptors and one HttpError"
+    description="HTTP boundary signals a rule reads from one file."
+    href="../td-0027-the-http-boundary-interceptors-by-multi-binding-and-one-http-error/"
+  />
+</CardGrid>
+
+## Appendix — signal inventory
+
+The table below has one row for every bullet under "Signals you are violating it" in the records TD-0001 to TD-0028, in the order each record lists them. It is the authoritative list of the rules.
+
+The rows are grouped by record. Each row shows the signal and, for each of its clauses, the tag of the check that decides it, with the id of the ESLint rule or the Workspace rule beside it.
+
+The class of a row says who decides the signal:
+
+- <CheckTag check="lint" /> One file's syntax and its path decide it. It is a rule of `@tactical-ddd/eslint-plugin`, or a rule the generated config already runs.
+- <CheckTag check="check" /> It needs the project graph, `tags`, a manifest, a config the generators write, or two files read together. It is a Workspace rule, reported by `nx g @tactical-ddd/nx:check`.
+- <CheckTag check="review" /> It needs judgement, or it is about a diff, a commit or a generator's output and not about the code a workspace holds.
+
+Four conventions explain the rows that look unusual.
+
+- **A compound bullet stays one row.** A bullet with several clauses has one class per clause, in the bullet's order, and one ESLint rule or Workspace rule for each clause that is not review. One clause is never both lint and check; two clauses of the same bullet may be.
+- **A tag that only says where a rule applies does not make a signal a check.** The generator reads the `tags` when it writes a library's keys. The rule still decides from one file. "`new Container(` outside the composition root" is lint for that reason.
+- **A name signal is review, never lint.** A name signal is raised by a file's own name, its suffix or the folder named after it ([TD-0023](../td-0023-a-files-role-is-in-its-name/)). A path that only tells the layer, an import specifier and an identifier are not file names, so a rule may read them.
+- **The id tells what reports the signal.** `@tactical-ddd/<rule>` is a rule of the plugin. A rule the generated config already runs keeps its own id, such as `@nx/enforce-module-boundaries` or `no-restricted-imports`. A bare kebab-case id is a Workspace rule. A review row has no id. The id of a Workspace rule never equals the id of an ESLint rule.
+
+<SignalInventory />

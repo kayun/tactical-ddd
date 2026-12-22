@@ -1,0 +1,300 @@
+---
+title: Commands return no data
+description: A facade command resolves to nothing, or to an Outcome that says how the call went. It never returns domain data; what it changed is read back through a query or a watch.
+record: TD-0010-commands-return-no-data.md
+sidebar:
+  label: Commands return no data
+  attrs:
+    data-record: TD-0010
+---
+
+import { CardGrid } from '@astrojs/starlight/components';
+import RecordCard from '../../../components/RecordCard.astro';
+import RecordMeta from '../../../components/RecordMeta.astro';
+import Signal from '../../../components/Signal.astro';
+
+<RecordMeta enforced={['compiler', 'review']}>
+  Command methods of the facades declared in `<domain>/contracts`
+</RecordMeta>
+
+:::tip[In short]
+A command changes state and resolves to **nothing**. When the caller has to branch on how the call went, the command resolves to an **`Outcome`**: a status and a few primitives. It never resolves to domain data. What the command changed is read back through a query or a watch.
+:::
+
+## The problem
+
+A write that answers with what it wrote is convenient at the call site:
+
+```ts
+// ✗ the command hands back the record it created
+createBeneficiary(dto: NewBeneficiaryDto): Promise<Beneficiary>;
+```
+
+It costs more everywhere else.
+
+- **The same data arrives two ways.** The caller now learns about the beneficiary from the command's result and from the watch over the list. The returned copy is a snapshot. The next write changes the list, and the screen that rendered the copy shows the old value.
+- **The command cannot be queued.** An offline-first application accepts a write with no network and sends it later. A command typed to resolve with server data cannot do that without a new signature and a change in every caller.
+- **Some commands do have an answer.** "Wrong PIN, two attempts left" is not data the domain holds. It describes this call, so no query can return it. Throwing an exception for it would turn an expected result into `try`/`catch`.
+
+The decision keeps the last point and removes the first two.
+
+## The decision
+
+A command resolves to nothing by default, and otherwise to an `Outcome`. Both types come from `@tactical-ddd/core`:
+
+```ts
+import type { Command, Outcome } from '@tactical-ddd/core';
+
+// Command            = Promise<void>
+// Command<TOutcome>  = Promise<TOutcome>, where TOutcome is built from Outcome<…>
+```
+
+An `Outcome` is a status and optional primitive detail. The type carries a brand that only the kernel function `outcome(status, detail?)` puts on a value, so the compiler holds the rule:
+
+- An object does not become an outcome because it has a `status` field. A DTO, a `Loadable` and a `{ status }` literal are rejected as a command's result.
+- The detail admits primitives only, so data cannot be wrapped in an outcome.
+- The value `outcome()` returns is frozen.
+
+What the command changed is read from the one source of truth: a query or a watch of the same facade ([TD-0008](../td-0008-value-and-freshness-are-one-state/)).
+
+## In code
+
+### A command that only changes state
+
+This is the common case. The command is `Command` and the screen learns the result from the watch.
+
+```ts title="libs/beneficiaries/contracts/src/lib/interfaces/beneficiaries-facade.interface.ts"
+import type { Command, Facade, Watch } from '@tactical-ddd/core';
+
+export type BeneficiariesFacade = Facade<{
+  watches: { readonly beneficiaries$: Watch<BeneficiaryDto[]> };
+  commands: {
+    addBeneficiary(id: string, dto: NewBeneficiaryDto): Command;
+    removeBeneficiary(id: string): Command;
+  };
+}>;
+```
+
+```tsx title="libs/beneficiaries/features/src/lib/beneficiary-list.tsx"
+const facade = useBeneficiariesFacade();
+const beneficiaries = useWatch(facade.beneficiaries$);
+
+// The handler awaits nothing it would render. The list above updates
+// because the domain wrote to the source the watch observes.
+const onAdd = (dto: NewBeneficiaryDto) =>
+  facade.addBeneficiary(crypto.randomUUID(), dto);
+```
+
+The caller generates the id and passes it in. A command has no way to hand an id back, and an offline-first workspace needs the id before the write reaches a server anyway.
+
+### A command that reports how it went
+
+Declare the statuses as a string enum and each result as an `Outcome`, next to the facade in `contracts`:
+
+```ts title="libs/auth/contracts/src/lib/types/verify-pin-outcome.type.ts"
+import type { Outcome } from '@tactical-ddd/core';
+
+import type { VerifyStatus } from '../enums/verify-status.enum';
+
+export type PinVerified = Outcome<VerifyStatus.Verified>;
+export type PinRejected = Outcome<
+  VerifyStatus.Rejected,
+  { attemptsRemaining: number }
+>;
+export type VerifyPinOutcome = PinVerified | PinRejected;
+```
+
+```ts title="libs/auth/contracts/src/lib/interfaces/pin-facade.interface.ts"
+export type PinFacade = Facade<{
+  commands: {
+    setupPin(pin: string): Command; // resolves to nothing
+    verifyPin(pin: string): Command<VerifyPinOutcome>;
+  };
+}>;
+```
+
+The use case builds the value with `outcome()`:
+
+```ts title="libs/auth/core/src/lib/application/use-cases/verify-pin.use-case.ts"
+import { outcome } from '@tactical-ddd/core';
+
+return matches
+  ? outcome(VerifyStatus.Verified)
+  : outcome(VerifyStatus.Rejected, { attemptsRemaining: attemptsLeft });
+```
+
+The caller branches on the status. The enum makes the `switch` exhaustive, and a typo is a compile error:
+
+```ts
+const result = await pin.verifyPin(value);
+
+switch (result.status) {
+  case VerifyStatus.Verified:
+    return goHome();
+  case VerifyStatus.Rejected:
+    return showAttempts(result.attemptsRemaining);
+}
+```
+
+:::note[Outcome or error?]
+An `Outcome` is a result the caller is expected to branch on. A refusal that breaks an invariant is still thrown, as a `DomainError`: "this is not allowed" is an error, "the PIN was wrong" is an outcome.
+:::
+
+### What the compiler rejects
+
+```ts
+// @ts-expect-error — a command may not resolve to an entity
+type Bad = Command<Beneficiary>;
+
+// @ts-expect-error — nor to a bare value: a token, an id
+type AlsoBad = Command<string>;
+
+// @ts-expect-error — nor to a read state that happens to have a `status`
+type Disguised = Command<Loadable<Beneficiary>>;
+
+// @ts-expect-error — nor to data wrapped in an outcome
+type StillBad = Outcome<VerifyStatus.Verified, { created: Beneficiary }>;
+
+// @ts-expect-error — an outcome is built by `outcome()`, not written as a literal
+const verified: PinVerified = { status: VerifyStatus.Verified };
+```
+
+### Cancelling a long command
+
+A command that waits on a device, a remote party or a user on another screen is cancelled by **another command**, never by a parameter of its own. The cancel names the thing the long command works on, and the cancelled command **rejects**.
+
+```ts title="libs/devices/contracts/src/lib/interfaces/devices-facade.interface.ts" del={3} ins={4-5}
+export type DevicesFacade = Facade<{
+  commands: {
+    setupDevice(params: SetupParams, signal: AbortSignal): Command<SetupOutcome>;
+    setupDevice(params: SetupParams): Command<SetupOutcome>;
+    cancelDeviceOperation(deviceId: string): Command;
+  };
+}>;
+```
+
+A cancel is a write like any other. A caller that did not start the work can issue it, it fits a queue, and the contract holds no cancellation token. Inside the domain the implementation is free to use an `AbortController`, as long as it does not reach `contracts`.
+
+## Signals of a violation
+
+A command breaks the rule when it hands out domain data: in its signature, in the detail or the status of its outcome, or when the caller uses its result as a read. Cancellation is a group of its own: it is passed as a parameter or returned as an outcome, although it is a separate command. One more violation is an outcome built without `outcome()`.
+
+<Signal by="compiler">
+  An `Outcome` whose detail holds an object.
+
+  Keep primitives in the detail. The object belongs to a read.
+</Signal>
+
+<Signal by={['compiler', 'review']}>
+  A command signature mentions a DTO, an entity or a collection: `login(): Promise<TokenSetDto>`.
+
+  The compiler rejects it in the `commands` group of a `Facade`. Review finds the write that was filed under `queries` to get past that. Return `Command`, or an `Outcome` with primitive detail. Expose the data through a query or a watch.
+</Signal>
+
+<Signal by={['compiler', 'review']}>
+  An outcome written as a `{ status: … }` literal, or cast with `as`.
+
+  The compiler rejects the literal; a cast gets past it and is left to review. Build it with `outcome()`.
+</Signal>
+
+<Signal by="review">
+  A screen or a use case renders, stores or asserts on what a command resolved to.
+
+  Read the value again through the watch or the query.
+</Signal>
+
+<Signal by="review">
+  A command hands back state that another method already reads.
+
+  Remove the return value and keep the one read path.
+</Signal>
+
+<Signal by="review">
+  A status member that means "here is the data".
+
+  Statuses describe how the call went. Move the data to a read.
+</Signal>
+
+<Signal by="review">
+  A command that cannot move behind a queue without a change in its callers.
+
+  Check what the callers take from the result. That part belongs to a read.
+</Signal>
+
+<Signal by="review">
+  `AbortSignal`, a cancellation token or a timeout in a command's parameters.
+
+  Add a separate cancel command, keyed by what the operation works on.
+</Signal>
+
+<Signal by="review">
+  A `Cancelled` or `Aborted` member in a command's outcome.
+
+  The cancelled command rejects. Nobody waits for that outcome.
+</Signal>
+
+<Signal by="review">
+  A long command with no cancel, or a cancel that also stops an operation started after it.
+
+  The cancel affects only the operations in flight when it is called.
+</Signal>
+
+## Alternative approaches
+
+<details>
+<summary>Why not throw an error for every expected result?</summary>
+
+`Promise<void>` with `WrongPinError` and `LockedOutError` is the purest form of command–query separation. It also turns a routine branch into `try`/`catch` and mixes broken invariants with normal results. A `DomainError` should mean "this is not allowed".
+
+</details>
+
+<details>
+<summary>Why not return the written entity, or at least its id?</summary>
+
+Returning the entity is the case that creates the second read path, and it does not survive a queue. Returning the id is solved by letting the caller generate it, which an offline-first workspace needs in any case.
+
+</details>
+
+<details>
+<summary>Why not let every command define its own result type?</summary>
+
+Without a fixed shape, "outcome" drifts back to "whatever the use case had at hand", and the compiler cannot tell the two apart.
+
+</details>
+
+<details>
+<summary>Why not pass an `AbortSignal` or a timeout?</summary>
+
+A signal works for the caller that started the command and for nobody else. It cannot cross a queue or a process boundary, and it puts a runtime object into a contract that otherwise holds types and primitives. How long to wait is the implementation's decision: a caller that stops waiting earlier cancels.
+
+</details>
+
+<details>
+<summary>Why not add a `Cancelled` status to the outcome?</summary>
+
+Every caller would have to branch on a result that only the canceller asked for, and the canceller is the one party that no longer waits.
+
+</details>
+
+## Related records
+
+<CardGrid>
+  <RecordCard
+    id="TD-0008"
+    title="Value and freshness are one state"
+    description="How the effect of a command is read back."
+    href="../td-0008-value-and-freshness-are-one-state/"
+  />
+  <RecordCard
+    id="TD-0009"
+    title="Notifications go to the bus"
+    description="The same failure — one thing learned two ways — on the event side."
+    href="../td-0009-notifications-go-to-the-bus/"
+  />
+  <RecordCard
+    id="TD-0002"
+    title="The facade is the only public surface"
+    description="The surface these commands live on."
+    href="../td-0002-facade-is-the-only-public-surface/"
+  />
+</CardGrid>

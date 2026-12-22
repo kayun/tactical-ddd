@@ -1,0 +1,504 @@
+---
+title: Одному понятию — один примитив ядра
+description: Каждое понятие предметной области моделируется ровно одним примитивом ядра — Entity, AggregateRoot, ValueObject, DomainError или UseCase. Какой из них выбрать, решает то, чем понятие является, а не то, что удобно в месте вызова.
+record: TD-0011-one-primitive-per-concept.md
+sidebar:
+  label: Одному понятию — один примитив ядра
+  attrs:
+    data-record: TD-0011
+---
+
+import { CardGrid, FileTree } from '@astrojs/starlight/components';
+import RecordCard from '../../../../components/RecordCard.astro';
+import RecordMeta from '../../../../components/RecordMeta.astro';
+import Signal from '../../../../components/Signal.astro';
+
+<RecordMeta enforced={['lint', 'review']}>
+  Слои `domain` и `application` библиотеки `<domain>/core`
+</RecordMeta>
+
+:::tip[Коротко]
+Каждое понятие предметной области моделируется **ровно одним** примитивом `@tactical-ddd/core`: `Entity`, `AggregateRoot`, `ValueObject`, `DomainError` или `UseCase`. Выбор следует из того, чем понятие **является**, а не из того, что удобно в месте вызова. Решают четыре вопроса, и каждое правило затем живёт в том единственном примитиве, которому оно принадлежит.
+:::
+
+## Проблема
+
+Доменный слой, написанный без словаря, сползает к одной форме: интерфейсы из простых полей и функции, которые с ними работают.
+
+```ts
+// ✗ поля без правил: любой вызывающий код соберёт учётные данные, которые домен запрещает
+export interface PinCredential {
+  accountId: string;
+  pin: string;
+  failedAttempts: number;
+}
+
+// экран в libs/auth/features: единственное место, которое знает минимальную длину
+if (pinInput.length < 4) {
+  showError('A PIN is at least four digits');
+}
+```
+
+Правила тогда живут там, где впервые понадобились: проверка корректности — в сценарии, сравнение — прямо в экране, значение по умолчанию — в репозитории. Следующий, кому нужно то же правило, пишет вторую, чуть иную копию. Система типов всё это допускает, поэтому никто не возражает, пока ошибка не дойдёт до пользователя.
+
+Пример взят из реального случая. Минимальная длина PIN существовала только в интерфейсе, поэтому любой другой вызывающий код мог создать учётные данные, которые домен считал невозможными.
+
+`@tactical-ddd/core` поставляет для этого примитивы: `Entity`, `ValueObject`, `DomainError` и `UseCase`, а также `AggregateRoot`, который тоже сущность. Их API говорит, что делает каждый из них, но не когда за ним тянуться. Два из них пересекаются там, где моделировать труднее всего: определяется ли понятие тем, _кто оно_, или тем, _что оно содержит_.
+
+## Решение
+
+Каждое понятие предметной области моделируется ровно одним примитивом.
+
+| Примитив        | Моделировать понятие так, когда…                                                    | Где живёт     | Сравнивается по |
+| --------------- | ----------------------------------------------------------------------------------- | ------------- | --------------- |
+| `Entity`        | оно остаётся собой, пока меняются атрибуты, и его нужно найти снова                 | `domain`      | идентичности    |
+| `AggregateRoot` | это сущность, которая ещё и держит инварианты объектов внутри своей границы         | `domain`      | идентичности    |
+| `ValueObject`   | его полностью описывают атрибуты, и экземпляры с равными атрибутами взаимозаменяемы | `domain`      | всем атрибутам  |
+| `DomainError`   | нарушено правило, и вызывающий код не должен продолжать                             | `domain`      | —               |
+| `UseCase`       | это одно действие приложения, в которое входят извне слоя                           | `application` | —               |
+
+Решают четыре вопроса:
+
+1. **Остаётся ли оно собой, когда меняется каждое поле?** Да — `Entity`. Учётные данные PIN, у которых сдвинулся счётчик неудачных попыток, — всё те же учётные данные этого счёта.
+2. **Взаимозаменяемы ли два экземпляра с равными полями?** Да — `ValueObject`. Любой `Pin.create('1234')` можно подставить вместо любого другого. Так же ведут себя деньги, диапазон дат и политика.
+3. **Это «нельзя», а не «не получилось»?** `DomainError`, брошенная там, где живёт инвариант: в `create` или в переходе, который бы его нарушил. Сбой инфраструктуры остаётся обычной ошибкой, а ожидаемый результат — это `Outcome`, а не ошибка.
+4. **Это шаг, о котором просит внешний мир?** `UseCase` с одним `execute`, который управляет сущностями, объектами-значениями и портами.
+
+Две границы держат набор честным:
+
+- **DTO — не объект-значение.** Форма, которая пересекает границу, принадлежит `contracts` и не имеет поведения ([TD-0001](../td-0001-contracts-contain-types-only/)). Объект-значение живёт в `domain`, проверяет себя сам и отвечает на вопросы о себе. Одни и те же данные могут существовать в обоих видах, с преобразованием между ними.
+- **Не каждой строке нужна обёртка.** Объект-значение вводят, когда есть правило, которое нужно соблюдать, поведение, которое нужно прикрепить, или реальный риск перепутать два значения одного примитивного типа: два идентификатора, сумму и количество. В остальных случаях честный ответ — псевдоним типа.
+
+Имя файла называет роль ([TD-0023](../td-0023-a-files-role-is-in-its-name/)), поэтому читателю не нужно открывать файл, чтобы узнать, какой примитив в нём лежит.
+
+<FileTree>
+
+- libs/auth/core/src/lib
+  - domain
+    - entities
+      - pin-credential.entity.ts один `Entity`
+    - aggregates/ один `AggregateRoot` на каждый `*.aggregate.ts`
+    - value-objects
+      - pin.value-object.ts один `ValueObject`
+    - errors
+      - invalid-pin.error.ts одна `DomainError`
+  - application
+    - use-cases
+      - verify-pin.use-case.ts один `UseCase`
+
+</FileTree>
+
+События, которые записывает корень агрегата, описывает [TD-0013](../td-0013-aggregate-is-the-unit-of-change/), шину, которая их переносит, — [TD-0014](../td-0014-the-bus-carries-facts-only/), а роли репозиториев — [TD-0012](../td-0012-what-a-repository-is/).
+
+## В коде
+
+### Объект-значение проверяет себя сам
+
+Объект-значение неизменяем и создаётся через статический `create`. Конструктор закрыт, поэтому не существует экземпляра, который `create` не проверил.
+
+```ts title="libs/auth/core/src/lib/domain/value-objects/pin.value-object.ts"
+import { ValueObject } from '@tactical-ddd/core';
+
+import { InvalidPinError } from '../errors/invalid-pin.error';
+
+export class Pin extends ValueObject {
+  private constructor(readonly value: string) {
+    super();
+  }
+
+  static create(raw: string): Pin {
+    if (!/^\d{4,}$/.test(raw)) {
+      throw new InvalidPinError();
+    }
+
+    return new Pin(raw);
+  }
+
+  // Производный ответ о самом значении.
+  get isRepeatedDigit(): boolean {
+    return new Set(this.value).size === 1;
+  }
+}
+```
+
+`equals` приходит из базового класса и сравнивает все атрибуты: `Pin.create('1234').equals(Pin.create('1234'))` — это `true`. Геттер вычисляется из атрибута, поэтому в сравнении не участвует.
+
+Минимальная длина теперь соблюдается для любого вызывающего кода: `Pin.create('12')` бросает ошибку. Сценарию, который получил `Pin`, проверять уже нечего.
+
+### Доменная ошибка называет себя сама
+
+```ts title="libs/auth/core/src/lib/domain/errors/invalid-pin.error.ts"
+import { DomainError } from '@tactical-ddd/core';
+
+export class InvalidPinError extends DomainError {
+  constructor() {
+    super('InvalidPinError', 'A PIN is at least four digits');
+  }
+}
+```
+
+Имя передаётся строкой. Минификаторы переписывают имена классов, поэтому имя, прочитанное из класса, было бы шумом в журнале production-сборки.
+
+Слой `domain` не бросает голый `Error`:
+
+```ts title="libs/auth/core/src/lib/domain/value-objects/pin.value-object.ts" del={3} ins={4}
+static create(raw: string): Pin {
+  if (!/^\d{4,}$/.test(raw)) {
+    throw new Error('PIN is too short');
+    throw new InvalidPinError();
+  }
+
+  return new Pin(raw);
+}
+```
+
+`DomainError` всегда означает «так нельзя». Вызывающий код отличает её от сбоя инфраструктуры одной проверкой `instanceof DomainError`. Результат, по которому вызывающий код должен ветвиться, например неверный PIN, вообще не бросается: сценарий возвращает исход `Outcome` ([TD-0010](../td-0010-commands-return-no-data/)).
+
+### Сущность сохраняет идентичность и владеет своими правилами
+
+Сущность получает идентичность в конструкторе и открывает поведение, а не сеттеры. `equals` приходит из базового класса и сравнивает идентичность.
+
+```ts title="libs/auth/core/src/lib/domain/entities/pin-credential.entity.ts"
+import { Entity } from '@tactical-ddd/core';
+
+const MAX_FAILED_ATTEMPTS = 3;
+
+export class PinCredential extends Entity {
+  constructor(
+    accountId: string,
+    readonly pin: Pin,
+    readonly failedAttempts = 0,
+  ) {
+    super(accountId); // идентичность
+  }
+
+  get isLocked(): boolean {
+    return this.failedAttempts >= MAX_FAILED_ATTEMPTS;
+  }
+
+  get attemptsRemaining(): number {
+    return MAX_FAILED_ATTEMPTS - this.failedAttempts;
+  }
+
+  matches(candidate: Pin): boolean {
+    return this.pin.equals(candidate);
+  }
+
+  registerFailure(): PinCredential {
+    return this.next(this.failedAttempts + 1);
+  }
+
+  registerSuccess(): PinCredential {
+    return this.next(0);
+  }
+
+  private next(failedAttempts: number): PinCredential {
+    if (this.isLocked) {
+      throw new CredentialLockedError(); // переход нарушил бы правило
+    }
+
+    return new PinCredential(this.id, this.pin, failedAttempts);
+  }
+}
+```
+
+```ts
+const credential = new PinCredential('account-7', Pin.create('1234'));
+const afterFailure = credential.registerFailure();
+
+afterFailure.equals(credential); // true: те же учётные данные в новом состоянии
+```
+
+Здесь изменение возвращает новый экземпляр. Сущность, которая меняет собственные поля, так же допустима. Базовый класс этого не решает: идентичность несёт `id`, а не состояние.
+
+### Корень агрегата охраняет всю границу
+
+`AggregateRoot` — это сущность, которая ещё и владеет правилами для объектов внутри своей границы. Ограничение числа строк не принадлежит ни одной отдельной строке, поэтому его держит заказ.
+
+```ts title="libs/orders/core/src/lib/domain/aggregates/order.aggregate.ts"
+export class Order extends AggregateRoot<string, OrderLineAddedEvent> {
+  private readonly lines: OrderLine[] = [];
+
+  constructor(id: string) {
+    super(id);
+  }
+
+  addLine(line: OrderLine): void {
+    if (this.lines.length >= MAX_LINES) {
+      throw new TooManyLinesError();
+    }
+
+    this.lines.push(line);
+    this.recordEvent({ type: 'orders.OrderLineAdded', orderId: this.id });
+  }
+}
+```
+
+Корень записывает событие и ничего не публикует. Что происходит с записанными событиями, описывает [TD-0013](../td-0013-aggregate-is-the-unit-of-change/).
+
+### Сценарий — это один шаг
+
+Сценарий реализует `UseCase<TArgs, TResult>` и имеет один `execute`. Он получает порты через внедрение и составляется из **других сценариев**. Фасад собственного домена он не внедряет никогда: фасад — только внешняя поверхность ([TD-0002](../td-0002-facade-is-the-only-public-surface/)).
+
+```ts title="libs/auth/core/src/lib/application/use-cases/verify-pin.use-case.ts"
+@injectable()
+export class VerifyPinUseCase implements UseCase<
+  [accountId: string, pin: string],
+  Promise<VerifyPinOutcome>
+> {
+  constructor(
+    @inject(PinCredentialRepositoryPort.$)
+    private readonly credentials: PinCredentialRepositoryPort,
+    @inject(LockAccountUseCase)
+    private readonly lockAccount: LockAccountUseCase,
+  ) {}
+
+  async execute(accountId: string, pin: string): Promise<VerifyPinOutcome> {
+    const credential = await this.credentials.findById(accountId);
+    if (!credential) {
+      throw new PinNotSetError(); // так нельзя: DomainError
+    }
+
+    const matched = credential.matches(Pin.create(pin));
+    const next = matched
+      ? credential.registerSuccess()
+      : credential.registerFailure();
+    await this.credentials.save(next);
+
+    if (matched) {
+      return outcome(VerifyStatus.Verified); // ожидаемо: Outcome
+    }
+    if (next.isLocked) {
+      await this.lockAccount.execute(accountId); // другой сценарий
+    }
+
+    return outcome(VerifyStatus.Rejected, {
+      attemptsRemaining: next.attemptsRemaining,
+    });
+  }
+}
+```
+
+У сценария нет собственных правил. Формат PIN — в `Pin.create`, блокировка — в `PinCredential`, а сценарий выстраивает шаги по порядку.
+
+### DTO и хранимые формы преобразуются на краях
+
+Репозиторий работает с сущностями и объектами-значениями. Преобразование между хранимым снимком и объектом принадлежит адаптеру, поэтому форма хранилища никогда не диктует форму домена.
+
+```ts title="libs/auth/core/src/lib/infrastructure/repositories/stored-pin-credential.repository.ts"
+// Хранимая форма. Она не покидает этот файл.
+type PinCredentialSnapshot = Readonly<{
+  account_id: string;
+  pin: string;
+  failed_attempts: number;
+}>;
+
+const toSnapshot = (credential: PinCredential): PinCredentialSnapshot => ({
+  account_id: credential.id,
+  pin: credential.pin.value,
+  failed_attempts: credential.failedAttempts,
+});
+
+const toCredential = (snapshot: PinCredentialSnapshot): PinCredential =>
+  new PinCredential(
+    snapshot.account_id,
+    Pin.create(snapshot.pin),
+    snapshot.failed_attempts,
+  );
+```
+
+`findById` и `save` адаптера репозитория вызывают эти две функции. Сценарий видит `PinCredential` и никогда не видит снимок.
+
+То же верно и на стороне `contracts`. Объект-значение не переезжает в `contracts` оттого, что его данные нужны другому контексту. Там объявляется DTO, а объект-значение остаётся в `domain`:
+
+```ts title="libs/orders/contracts/src/lib/dto/money.dto.ts" del={1-3} ins={4-7}
+export class Money extends ValueObject {
+  // cents, currency, create, add
+}
+export interface MoneyDto {
+  readonly cents: number;
+  readonly currency: string;
+}
+```
+
+Сценарий преобразует одно в другое: на входе вызывает `Money.create(dto.cents, dto.currency)`, на выходе заполняет `MoneyDto` полями объекта-значения.
+
+## Чего в ядре пока нет
+
+Набор примитивов намеренно мал. Он растёт, когда потребность доказана. Примитив заслуживает места в ядре одним из трёх способов:
+
+- Он **описывает целиком** то, что называет.
+- **Против него пишут код**: декоратор, общий тестовый двойник, сгенерированная связка.
+- Он **делает неверное использование невозможным**. Это самый сильный из трёх: ограничение, которое не компилируется, учит быстрее любого документа. `Repository<TokenSetDto>` не компилируется, потому что DTO — не сущность.
+
+Тип, который покрывает только часть поверхности, — это словарь, а не структура. Словарь стоит импорта и переименования и не предотвращает ни одной ошибки.
+
+Один примитив запланирован. Он назван здесь, чтобы пробел был виден и его не заполняли кто во что горазд:
+
+- **Спецификация (Specification)**: именованный составной предикат. Потребность появляется, когда один и тот же фильтр дублируется в репозитории и в сценарии.
+
+Сегодня ядро такого типа не экспортирует. Когда он появится, запись получит его критерии. Вопрос, на который отвечает запись, останется прежним: какой примитив подходит понятию.
+
+## Признаки нарушения
+
+Нарушения делятся на три вида. Правило живёт вне примитива, которому принадлежит: сущность, которая только хранит поля, проверка в сценарии, сравнение, написанное вручную. Выбран не тот примитив: объект-значение с идентичностью, голый `Error` для нарушенного правила, `DomainError` для неудавшегося сетевого вызова. Примитив лежит не на своём месте: объект-значение в `contracts`, DTO с поведением, класс `*Service` там, где должны быть сценарии.
+
+<Signal
+  by={['lint', 'review']}
+  rule={{
+    id: '@tactical-ddd/domain-throws-domain-error',
+    message:
+      'TD-0011: a bare Error thrown in the domain layer, where a broken rule is a DomainError — throw a DomainError subclass declared in core/src/lib/domain/errors/',
+  }}
+>
+  `throw new Error` внутри `domain` или `DomainError`, брошенная из-за сбоя инфраструктуры.
+
+Линтер сообщает о голом `Error`; `DomainError`, которая оборачивает сбой сети или хранилища, остаётся ревью. Для нарушенного правила бросать именованный подкласс `DomainError`, а сбой инфраструктуры оставлять обычной ошибкой.
+
+</Signal>
+
+<Signal
+  by={['lint', 'review']}
+  rule={{
+    id: '@tactical-ddd/contracts-types-only',
+    message:
+      'TD-0011: a value object exported from a contracts library — move it to core/src/lib/domain/ and export a type or interface of its shape from contracts',
+  }}
+>
+  DTO, у которого выросли методы, или объект-значение, экспортированный из `contracts`.
+
+Линтер сообщает об экспортированном классе, который наследует `ValueObject`; DTO с методами остаётся ревью. Поведение держать в объекте-значении в `core/src/lib/domain/`, в `contracts` — простую форму, и преобразовывать одно в другое.
+
+</Signal>
+
+<Signal by="review">
+  Сущность, в которой только геттеры и сеттеры, тогда как её правила живут в сценарии.
+
+Перенести каждое правило в метод сущности и убрать сеттеры.
+
+</Signal>
+
+<Signal by="review">
+  Проверка в сценарии, которую `create` мог бы сделать невозможной.
+
+Перенести проверку в `create` объекта-значения или сущности. Тогда сценарий получает объект, который уже корректен.
+
+</Signal>
+
+<Signal by="review">
+  Написанный вручную `equals` или два объекта-значения, которые сравнивают поле за полем в месте вызова.
+
+Удалить сравнение и вызвать `equals` базового класса.
+
+</Signal>
+
+<Signal by="review">
+  Объект-значение с `id` или сущность, чью идентичность вызывающий код должен сравнивать как поле.
+
+Ещё раз задать первые два вопроса. Понятие с идентичностью — это `Entity`: передать идентичность в `super(id)` и сравнивать через `equals`. Понятие без неё — `ValueObject`, и `id` у него нет.
+
+</Signal>
+
+<Signal by="review">
+  Класс с именем `*Service` или `*Manager`, в котором несколько несвязанных публичных методов.
+
+Разделить его на сценарии, по одному `execute` в каждом. Фасад вызывает каждый сценарий по имени.
+
+</Signal>
+
+## Альтернативные подходы
+
+<details>
+<summary>Почему не оставить простые типы, а логику вынести в функции и сервисы?</summary>
+
+Именно это состояние запись и предотвращает. Инварианты нельзя соблюсти, потому что ничто не мешает коду создать значение, которое домен считает невозможным.
+
+</details>
+
+<details>
+<summary>Почему не сделать всё сущностями?</summary>
+
+Это даёт идентичность понятиям, у которых её нет, и лишает равенство смысла. Две суммы по `100 EUR` — одна и та же сумма, а как сущности они различались бы идентификатором.
+
+</details>
+
+<details>
+<summary>Почему не сделать всё объектами-значениями?</summary>
+
+Так теряется то, что нужно репозиториям, сессиям и журналам аудита: устойчивая идентичность при изменениях. Каждый переход состояния становится «другим объектом».
+
+</details>
+
+<details>
+<summary>Почему не наследовать базовые классы ORM или фреймворка?</summary>
+
+Это привязывает домен к инфраструктуре, которую слою импортировать нельзя ([TD-0004](../td-0004-inward-dependencies-inside-core/)).
+
+</details>
+
+<details>
+<summary>Почему не завести один класс `Service` на область домена вместо сценариев?</summary>
+
+У класса-сервиса нет контракта точки входа. Его гранулярность расползается, и фасад в итоге делегирует методам, о границах которых никто не договаривался.
+
+</details>
+
+<details>
+<summary>Почему не бросать исключение на каждый отказ?</summary>
+
+Это превращает обычное ветвление в `try`/`catch` и размывает границу, которую проводит проверка на `DomainError`. Ожидаемый результат — это `Outcome` ([TD-0010](../td-0010-commands-return-no-data/)).
+
+</details>
+
+## Связанные записи
+
+<CardGrid>
+  <RecordCard
+    id="TD-0001"
+    title="Контракты содержат только типы"
+    description="Почему DTO и объекты-значения живут в разных слоях."
+    href="../td-0001-contracts-contain-types-only/"
+  />
+  <RecordCard
+    id="TD-0004"
+    title="Зависимости внутри core направлены внутрь"
+    description="Где внутри core находится каждый примитив."
+    href="../td-0004-inward-dependencies-inside-core/"
+  />
+  <RecordCard
+    id="TD-0002"
+    title="Фасад — единственная публичная поверхность"
+    description="Как сценарии выходят во внешний мир."
+    href="../td-0002-facade-is-the-only-public-surface/"
+  />
+  <RecordCard
+    id="TD-0010"
+    title="Команды не возвращают данных"
+    description="Ожидаемые исходы против брошенных доменных ошибок."
+    href="../td-0010-commands-return-no-data/"
+  />
+  <RecordCard
+    id="TD-0012"
+    title="Репозиторий — идентичность, а не хранилище"
+    description="Роли репозиториев, которые объявляет ядро."
+    href="../td-0012-what-a-repository-is/"
+  />
+  <RecordCard
+    id="TD-0013"
+    title="Агрегат — единица изменения"
+    description="AggregateRoot и события, которые он записывает."
+    href="../td-0013-aggregate-is-the-unit-of-change/"
+  />
+  <RecordCard
+    id="TD-0014"
+    title="Шина переносит только факты"
+    description="Шина, которая переносит эти события."
+    href="../td-0014-the-bus-carries-facts-only/"
+  />
+  <RecordCard
+    id="TD-0023"
+    title="Роль файла видна по имени"
+    description="Суффикс имени файла для каждого примитива."
+    href="../td-0023-a-files-role-is-in-its-name/"
+  />
+</CardGrid>

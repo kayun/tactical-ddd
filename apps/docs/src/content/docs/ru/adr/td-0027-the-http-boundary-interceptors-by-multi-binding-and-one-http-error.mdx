@@ -1,0 +1,515 @@
+---
+title: "HTTP-граница: интерсепторы и одна HttpError"
+description: Любой HTTP-транспорт отклоняет промис с одной ошибкой ядра — HttpError. Интерсепторы привязываются на один общий токен и работают в порядке привязки, а резолвер превращает ошибку в отказ, объявленный его портом.
+record: TD-0027-the-http-boundary-interceptors-by-multi-binding-and-one-http-error.md
+sidebar:
+  label: "HTTP-граница: интерсепторы и одна HttpError"
+  attrs:
+    data-record: TD-0027
+---
+
+import { CardGrid, FileTree } from '@astrojs/starlight/components';
+import RecordCard from '../../../../components/RecordCard.astro';
+import RecordMeta from '../../../../components/RecordMeta.astro';
+import Signal from '../../../../components/Signal.astro';
+
+<RecordMeta enforced={['lint', 'review']}>
+  HTTP-часть `@tactical-ddd/core`, тип интерсептора и его токен в `shared/contracts`, любой адаптер `HttpTransport`, а также то, где лежит интерсептор и кто его привязывает
+</RecordMeta>
+
+:::tip[Коротко]
+Любой транспорт отклоняет промис с **одной ошибкой** — `HttpError` из `@tactical-ddd/core`. Резолвер превращает её в отказ, объявленный его портом, поэтому use case не читает кодов статуса. Интерсептор — класс, **привязанный на `HttpInterceptor.$`**: модулем `core` своего домена или Composition Root, если он не знает ни одного домена. Порядок привязок — это порядок цепочки.
+:::
+
+## Проблема
+
+[TD-0016](../td-0016-one-resolver-per-endpoint/) относит политику, общую для всех запросов (учётные данные, повторы, обновление сессии по 401), к транспорту, а не к каждому резолверу. Отсюда два вопроса, и очевидный ответ на каждый нарушает другую запись.
+
+**Куда подключается интерсептор?** У `HttpTransport` из ядра один метод — `send`. До точки подключения на адаптере можно добраться только через класс адаптера, а называть этот класс вправе только Composition Root ([TD-0018](../td-0018-only-the-composition-root-depends-on-core-and-infrastructure/)). При этом интерсептору, который добавляет токен сессии, нужна сессия, а она живёт в `core` домена.
+
+```ts
+// ✗ хук запуска в core тянется к классу адаптера, чтобы подключить политику
+export const startAuth = (container: Container): (() => void) => {
+  const transport = container.get(HttpTransport.$) as FetchHttpTransport;
+
+  return transport.addInterceptor(container.get(SessionInterceptor));
+};
+```
+
+**Как выглядит отказ?** Класс ошибки, который экспортирует библиотека адаптера, `core` импортировать не может, поэтому ни резолвер, ни use case не смогли бы его назвать. А use case, которому приходится читать код статуса, чтобы отличить «неверный пароль» (401) от «попробуйте позже» (503), приносит знание о транспорте в `application`.
+
+## Решение
+
+**Одна ошибка на все транспорты.** `@tactical-ddd/core` поставляет `HttpError`. Она несёт `status` и `body` ответа, `method` и `url` запроса и, если есть, `cause`. Ни строки запроса, ни заголовков в ней нет: в них может оказаться токен или персональное значение, которое так попало бы в лог.
+
+**Интерсептор — один метод над следующим шагом цепочки.**
+
+```ts
+export type HttpNext = <TResponse>(request: HttpRequest) => Promise<TResponse>;
+
+export interface HttpInterceptor {
+  intercept<TResponse>(
+    request: HttpRequest,
+    next: HttpNext,
+  ): Promise<TResponse>;
+}
+```
+
+Интерсептор может изменить запрос, который передаёт дальше, вызвать `next` ещё раз или отклонить промис собственной `HttpError`. Тип ответа, который запросил резолвер, он сохраняет. Функция ядра `interceptTransport(transport, interceptors)` собирает цепочку: первый интерсептор в массиве — внешний, он видит запрос первым, а ответ последним.
+
+**Любой адаптер `HttpTransport` следует одному контракту**, поверх какого бы клиента он ни был написан:
+
+- Он отклоняет промис с `HttpError` при ответе вне 2xx и при теле ответа 2xx, которое не удалось разобрать как то, чем оно себя называет, и ничем другим от себя.
+- Его конструктор получает все привязки `HttpInterceptor.$`, а `send` идёт через `interceptTransport`.
+- `meta` запроса доходит до каждого интерсептора и никогда не отправляется.
+
+**Отказ переводит резолвер.** `HttpResolver` пропускает отклонённый `send` через `protected failure(error, input)` и бросает то, что метод вернул. По умолчанию он возвращает ошибку без изменений. `map` при отказе не вызывается.
+
+**У интерсептора одно из двух мест**, и место определяет, кто его привязывает:
+
+| Интерсептор | Файл | Кто привязывает на `HttpInterceptor.$` | Место в цепочке |
+| --- | --- | --- | --- |
+| Не знает ни одного домена: заголовок языка, идентификатор корреляции, повтор при 503 | `libs/shared/infrastructure/src/lib/<x>.interceptor.ts` | Composition Root, до загрузки модулей доменов | Внешний, в порядке привязки |
+| Нуждается в состоянии домена: токен сессии, обновление сессии | `libs/<domain>/core/src/lib/infrastructure/interceptors/<x>.interceptor.ts` | `<name>CoreModule` | После общих, в порядке, в котором Composition Root загружает модули |
+
+<FileTree>
+
+- libs
+  - shared
+    - contracts/src/lib/interfaces
+      - **http-transport.interface.ts** тип `HttpInterceptor` и его токен `$`
+    - infrastructure/src/lib
+      - **retry.interceptor.ts** не знает ни одного домена
+  - auth/core/src
+    - index.ts не экспортирует интерсептор
+    - lib
+      - **auth-core.module.ts** привязывает `SessionInterceptor`
+      - infrastructure/interceptors
+        - **session.interceptor.ts** читает сессию через порт
+- apps/shop/src
+  - **composition-root.ts** привязывает `RetryInterceptor`, затем загружает модули
+
+</FileTree>
+
+`HttpError`, интерсепторы и `failure` — части понятия «резолвер», а не новые примитивы ([TD-0011](../td-0011-one-primitive-per-concept/)).
+
+## В коде
+
+### Что несёт `HttpError`
+
+```ts
+import { HttpError, HttpMethod } from '@tactical-ddd/core';
+
+const error = new HttpError({
+  status: 401,
+  body: { code: 'invalid_credentials' },
+  method: HttpMethod.Post,
+  url: 'https://api.acme.test/auth/sign-in?device=42',
+});
+
+error.url; // 'https://api.acme.test/auth/sign-in': строку запроса класс отрезал
+```
+
+Всё, начиная с первого `?` или `#`, класс отрезает сам. Если тело ответа 2xx — не тот JSON, которым оно себя называет, адаптер передаёт ошибку разбора вторым аргументом: `{ cause: error }`.
+
+:::note[Сбой сети — не `HttpError`]
+То, что клиент бросает до какого-либо ответа (нет сети, запрос прерван), проходит дальше в том виде, в каком было брошено.
+:::
+
+### Резолвер переводит, use case читает отказ порта
+
+Резолвер, вызывающим которого нужно различать отказы, объявляет их в файле своего порта, рядом с `Resolver<In, Out>`:
+
+```ts title="libs/auth/core/src/lib/application/ports/sign-in.port.ts"
+// рядом с типом `SignInPort` и его токеном
+export enum SignInFailure {
+  WrongCredentials = 'wrong-credentials',
+  Unavailable = 'unavailable',
+}
+export class SignInRejected extends Error {
+  constructor(readonly reason: SignInFailure) {
+    super(reason);
+  }
+}
+```
+
+Резолвер переопределяет `failure`. Какой статус что означает, решается здесь, один раз. `map` остаётся отображением успешного ответа.
+
+```ts title="libs/auth/core/src/lib/infrastructure/resolvers/sign-in.resolver.ts"
+// внутри SignInResolver; HttpError импортирован из '@tactical-ddd/core'
+protected override map(dto: SessionDto): Session {
+  return { token: dto.access_token };
+}
+
+protected override failure(error: unknown): unknown {
+  if (error instanceof HttpError && error.status === 401) {
+    return new SignInRejected(SignInFailure.WrongCredentials);
+  }
+  if (error instanceof HttpError && error.status >= 500) {
+    return new SignInRejected(SignInFailure.Unavailable);
+  }
+  return error;
+}
+```
+
+Use case ловит отказ порта и превращает его в исход (`Outcome`, [TD-0010](../td-0010-commands-return-no-data/)). Он не называет ни кода статуса, ни `HttpError`:
+
+```ts title="libs/auth/core/src/lib/application/use-cases/sign-in.use-case.ts" del={5-7} ins={8-12}
+try {
+  this.session.set(await this.signIn.resolve(credentials));
+  return outcome(SignInStatus.SignedIn);
+} catch (error) {
+  if (error instanceof HttpError && error.status === 401) {
+    return outcome(SignInStatus.Rejected);
+  }
+  if (error instanceof SignInRejected) {
+    return error.reason === SignInFailure.WrongCredentials
+      ? outcome(SignInStatus.Rejected)
+      : outcome(SignInStatus.Unavailable);
+  }
+  throw error;
+}
+```
+
+### `shared/contracts` публикует тип и токен
+
+Генератор `shared-kernel` пишет тип интерсептора и его токен рядом с `HttpTransport`. В файле только типы и токены ([TD-0001](../td-0001-contracts-contain-types-only/)):
+
+```ts title="libs/shared/contracts/src/lib/interfaces/http-transport.interface.ts"
+import type {
+  HttpError,
+  HttpInterceptor as KernelHttpInterceptor,
+  HttpNext,
+  ServiceToken,
+} from '@tactical-ddd/core';
+
+export type { HttpError, HttpNext };
+export type HttpInterceptor = KernelHttpInterceptor;
+export const HttpInterceptor = {
+  $: Symbol.for('shared/HttpInterceptor') as ServiceToken<HttpInterceptor>,
+};
+```
+
+`HttpError` выходит из этого файла только как тип. Код, который проверяет `instanceof HttpError`, импортирует класс из `@tactical-ddd/core`.
+
+### Адаптер берёт интерсепторы из контейнера
+
+Адаптер, который пишет `shared-kernel` ([TD-0026](../td-0026-the-shared-kernel-scaffolds-a-fetch-http-transport/)), следует контракту:
+
+```ts title="libs/shared/infrastructure/src/lib/fetch-http-transport.adapter.ts"
+@injectable()
+export class FetchHttpTransport implements HttpTransport {
+  private readonly chain: HttpTransport;
+
+  constructor(
+    @inject(FetchHttpTransportConfigPort.$)
+    private readonly config: FetchHttpTransportConfigPort,
+    // необязательно: без единого интерсептора транспорт всё равно разрешается
+    @multiInject(HttpInterceptor.$)
+    @optional()
+    interceptors: readonly HttpInterceptor[] = [],
+  ) {
+    this.chain = interceptTransport(
+      {
+        send: <TResponse>(request: HttpRequest) =>
+          this.fetchOnce<TResponse>(request),
+      },
+      interceptors,
+    );
+  }
+
+  // send(request) вызывает this.chain.send(request).
+  // fetchOnce(request) — один вызов fetch. Он никогда не читает request.meta.
+}
+```
+
+`@multiInject` вместе с `@optional()` отдаёт все привязки токена в порядке привязки или пустой массив. Библиотека адаптера объявляет `@tactical-ddd/core` в своём `package.json`, потому что импортирует `HttpError` и `interceptTransport` как значения.
+
+### Интерсептор домена
+
+Интерсептор, которому нужно состояние домена, лежит в `core` этого домена. Файл пишут вручную или генерируют каркас:
+
+```sh
+npx nx g @tactical-ddd/nx:interceptor session --domain=auth
+```
+
+Сгенерированный `intercept` только вызывает `next`. Политику пишет команда:
+
+```ts title="libs/auth/core/src/lib/infrastructure/interceptors/session.interceptor.ts"
+/** Внешний среди интерсепторов доменов: обновляет сессию и повторяет запрос. */
+@injectable()
+export class SessionInterceptor implements HttpInterceptor {
+  constructor(@inject(SessionPort.$) private readonly session: SessionPort) {}
+
+  async intercept<TResponse>(
+    request: HttpRequest,
+    next: HttpNext,
+  ): Promise<TResponse> {
+    if (request.meta?.['skipAuth'] === true) {
+      return next<TResponse>(request);
+    }
+
+    try {
+      return await next<TResponse>(this.signed(request));
+    } catch (error) {
+      if (!(error instanceof HttpError) || error.status !== 401) {
+        throw error;
+      }
+      await this.session.refresh();
+
+      return next<TResponse>(this.signed(request));
+    }
+  }
+
+  // токен читается на каждом запросе и никогда не хранится в классе
+  private signed(request: HttpRequest): HttpRequest {
+    const authorization = `Bearer ${this.session.token()}`;
+
+    return {
+      ...request,
+      headers: { ...request.headers, Authorization: authorization },
+    };
+  }
+}
+```
+
+Модуль домена привязывает класс на общий токен. В `core/src/index.ts` класс не попадает, а `startAuth` ничего не подключает ([TD-0017](../td-0017-inversify-is-the-container/)).
+
+```ts title="libs/auth/core/src/lib/auth-core.module.ts" ins={4}
+export const authCoreModule = new ContainerModule(
+  (options: ContainerModuleLoadOptions) => {
+    options.bind(SessionPort.$).to(SessionStore).inSingletonScope();
+    options.bind(HttpInterceptor.$).to(SessionInterceptor).inSingletonScope();
+  },
+);
+```
+
+:::caution[Интерсептор — синглтон, общий для всех запросов]
+Своего состояния сессии у него нет: ни токена, ни сессии, ни флага «обновляется» в поле. Это состояние он читает через порт на каждом запросе.
+:::
+
+### Общий интерсептор и порядок цепочки
+
+Интерсептор, который не знает ни одного домена, лежит в `shared/infrastructure` ([TD-0005](../td-0005-shared-kernel-stays-business-agnostic/)). Без `--domain` генератор пишет его туда:
+
+```sh
+npx nx g @tactical-ddd/nx:interceptor retry
+```
+
+`RetryInterceptor` не внедряет ни одного порта домена. Composition Root привязывает его до загрузки модулей доменов:
+
+```ts title="apps/shop/src/composition-root.ts"
+container.bind(HttpTransport.$).to(FetchHttpTransport).inSingletonScope();
+
+// сначала общие интерсепторы: они внешние, в порядке привязки
+container.bind(HttpInterceptor.$).to(RetryInterceptor).inSingletonScope();
+
+// затем модули доменов: порядок загрузки — порядок интерсепторов
+container.load(authCoreModule, ordersCoreModule);
+```
+
+Multi-внедрение возвращает привязки в том порядке, в котором они сделаны. Запрос проходит `RetryInterceptor`, затем `SessionInterceptor`, затем интерсепторы `orders`, если они есть, затем `fetch`.
+
+Сгенерированный Composition Root загружает модули `core` по имени контекста. Чтобы изменить цепочку, меняют порядок привязок и загрузки модулей в Composition Root. Интерсептор, который должен быть внешним среди интерсепторов доменов, говорит об этом в комментарии к своему классу, а Composition Root загружает модуль его домена первым.
+
+## Признаки нарушения
+
+Нарушения бывают четырёх видов. Интерсептор подключён не там: его подключает хук запуска, он привязан вне своего модуля, экспортирован из barrel-файла или упорядочен полем. Знание о транспорте выходит за пределы `failure`: use case читает статус, либо ошибкой занимаются `map` и `resolve`. Адаптер нарушает контракт: бросает собственный класс ошибки, отправляет `meta` или кладёт в ошибку заголовки и строку запроса. Интерсептор хранит состояние сессии в своих полях.
+
+<Signal
+  by="lint"
+  rule={{
+    id: '@tactical-ddd/no-http-in-start-hook',
+    message:
+      'TD-0027: the start hook startAuth names HttpInterceptor, so it attaches a transport policy the container should compose — bind the interceptor on HttpInterceptor.$ in authCoreModule and start only long-lived actors in the hook',
+  }}
+>
+  `HttpInterceptor`, `addInterceptor(`, `.use(` или `interceptTransport(` внутри хука запуска или его disposer.
+
+  Привязать интерсептор на `HttpInterceptor.$` в `<name>CoreModule`. Хук запуска запускает только долгоживущие акторы.
+</Signal>
+
+<Signal
+  by="lint"
+  rule={{
+    id: '@tactical-ddd/interceptors-bound-by-the-module',
+    message:
+      'TD-0027: HttpInterceptor.$ is bound outside a core module and a composition root — bind a domain interceptor in its <name>-core.module.ts and a shared one in composition-root.ts',
+  }}
+>
+  `bind(HttpInterceptor.$)` вне `libs/*/core/src/lib/*-core.module.ts` и Composition Root приложения.
+
+  Перенести привязку: интерсептор домена — в его `<name>-core.module.ts`, общий — в `composition-root.ts`.
+</Signal>
+
+<Signal
+  by="lint"
+  rule={{
+    id: '@tactical-ddd/core-barrel-exports-the-module',
+    message:
+      "TD-0027: the core barrel exports the interceptor './lib/infrastructure/interceptors/session.interceptor' — keep it inside the library and bind it with bind(HttpInterceptor.$) in <name>-core.module.ts",
+  }}
+>
+  `.interceptor` в `libs/*/core/src/index.ts`.
+
+  Убрать экспорт. Интерсептор привязывает модуль, и вне `core` его класс никто не называет.
+</Signal>
+
+<Signal
+  by="lint"
+  rule={{
+    id: '@tactical-ddd/no-http-error-in-application',
+    message:
+      'TD-0027: a use case reads the status of an HttpError — translate it in the failure() of the resolver into a failure the port declares, and map that failure to an outcome',
+  }}
+>
+  `HttpError`, `.status ===`, `status >=` или числовой литерал статуса (`401`, `404`, `503`) в `libs/*/core/src/lib/application/**`.
+
+  Перевести статус в методе `failure` резолвера в отказ, объявленный в файле порта. Use case ловит этот отказ.
+</Signal>
+
+<Signal by="review">
+  Адаптер `HttpTransport` бросает собственный класс ошибки при ответе вне 2xx.
+
+  Бросать `HttpError` ядра. Ошибка разбора или другая исходная ошибка идёт в `cause`.
+</Signal>
+
+<Signal by="review">
+  Изменяемое поле с токеном, сессией или флагом «обновляется» у класса в `*.interceptor.ts`.
+
+  Перенести состояние за порт и читать его на каждом запросе.
+</Signal>
+
+<Signal by="review">
+  `meta` передаётся в url, заголовки или тело вызова клиента в адаптере `HttpTransport`.
+
+  Собирать вызов клиента из метода, url, строки запроса, заголовков и тела. `meta` оставить интерсепторам.
+</Signal>
+
+<Signal by="review">
+  `headers` или `query` среди полей брошенной `HttpError`.
+
+  Передавать статус, тело, метод и url без строки запроса, и больше ничего из запроса.
+</Signal>
+
+<Signal by="review">
+  Поле `priority` или `order` у класса интерсептора.
+
+  Убрать поле. Менять порядок привязок и загрузки модулей в Composition Root.
+</Signal>
+
+<Signal by="review">
+  Переопределённый `map` принимает ошибку или ветвится по ней, либо `catch` стоит внутри `resolve` подкласса резолвера.
+
+  Для ошибки переопределить `failure`, а `map` оставить для успешного ответа.
+</Signal>
+
+## Альтернативные подходы
+
+<details>
+<summary>Почему не держать на адаптере реестр, к которому хук запуска подключает и от которого отключает интерсепторы?</summary>
+
+Хук добрался бы до реестра только через конкретный класс адаптера, а называть его `core` не вправе (TD-0018). Кроме того, подключение и отключение сделали бы остановку частью жизненного цикла каждого домена, хотя цепочку и так собирает контейнер.
+
+</details>
+
+<details>
+<summary>Почему не дать каждому адаптеру экспортировать собственный класс ошибки?</summary>
+
+`core` не может импортировать `shared/infrastructure`, поэтому ни один резолвер не смог бы назвать этот класс. А рабочее пространство, заменившее адаптер, заменило бы и ошибку, которую читает каждый резолвер.
+
+</details>
+
+<details>
+<summary>Почему не позволить use case читать `status`?</summary>
+
+Знание о транспорте расползается по `application`. Use case пришлось бы менять, когда эндпоинт перейдёт с 401 на 403.
+
+</details>
+
+<details>
+<summary>Почему не передавать ошибку в `map`?</summary>
+
+Один метод смешал бы форму успешного ответа с отказом, и каждому `map` понадобилась бы ветка, которая нужна редко.
+
+</details>
+
+<details>
+<summary>Почему не перечислить интерсепторы в конфигурационном порте адаптера?</summary>
+
+Конфигурация несла бы поведение. К тому же домен не смог бы добавить интерсептор в список, который собирает только приложение.
+
+</details>
+
+<details>
+<summary>Почему не дать интерсепторам поле приоритета?</summary>
+
+Появился бы второй порядок рядом с тем, который уже записан в Composition Root.
+
+</details>
+
+<details>
+<summary>Почему не генерировать интерсептор с готовой политикой?</summary>
+
+Ни один шаблон не реализует настоящую политику. Сгенерированный интерсептор — каркас, метод `intercept` которого пишет команда, и привязывается он как любой другой.
+
+</details>
+
+## Связанные записи
+
+<CardGrid>
+  <RecordCard
+    id="TD-0016"
+    title="Один резолвер на эндпоинт"
+    description="Резолвер и причина, по которой политика живёт в транспорте."
+    href="../td-0016-one-resolver-per-endpoint/"
+  />
+  <RecordCard
+    id="TD-0017"
+    title="inversify — контейнер"
+    description="Модуль core, хук запуска и Composition Root."
+    href="../td-0017-inversify-is-the-container/"
+  />
+  <RecordCard
+    id="TD-0026"
+    title="Shared Kernel генерирует HTTP-транспорт на fetch"
+    description="Сгенерированный адаптер, который следует этому контракту."
+    href="../td-0026-the-shared-kernel-scaffolds-a-fetch-http-transport/"
+  />
+  <RecordCard
+    id="TD-0001"
+    title="Контракты содержат только типы"
+    description="Реэкспорты типов и токен в shared/contracts."
+    href="../td-0001-contracts-contain-types-only/"
+  />
+  <RecordCard
+    id="TD-0005"
+    title="Shared Kernel не знает о бизнесе"
+    description="Почему интерсептор с состоянием домена не может лежать в shared/infrastructure."
+    href="../td-0005-shared-kernel-stays-business-agnostic/"
+  />
+  <RecordCard
+    id="TD-0010"
+    title="Команды не возвращают данных"
+    description="Исход, который use case делает из отказа порта."
+    href="../td-0010-commands-return-no-data/"
+  />
+  <RecordCard
+    id="TD-0011"
+    title="Одному понятию — один примитив ядра"
+    description="HttpError, интерсепторы и failure относятся к понятию «резолвер»."
+    href="../td-0011-one-primitive-per-concept/"
+  />
+  <RecordCard
+    id="TD-0018"
+    title="От core и инфраструктуры зависит только Composition Root"
+    description="Почему core не может назвать класс или ошибку адаптера."
+    href="../td-0018-only-the-composition-root-depends-on-core-and-infrastructure/"
+  />
+  <RecordCard
+    id="TD-0025"
+    title="Одна таблица размещения порта и адаптера"
+    description="Строка 8 — файл порта, в котором объявлен тип отказа."
+    href="../td-0025-a-port-and-its-adapter-have-one-placement-table/"
+  />
+</CardGrid>

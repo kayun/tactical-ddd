@@ -24,6 +24,7 @@
         "inputs": [
           "default",
           "^default",
+          "{workspaceRoot}/packages/nx/adr/TD-0028-a-signal-one-file-decides-is-a-lint-rule.md",
           {
             "env": "DOCS_SITE"
           },

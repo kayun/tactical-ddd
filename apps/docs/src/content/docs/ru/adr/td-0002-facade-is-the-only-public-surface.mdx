@@ -1,0 +1,351 @@
+---
+title: Фасад — единственная публичная поверхность
+description: Всё, что находится вне домена, обращается к нему через один интерфейс — фасад, объявленный в contracts. Библиотека core экспортирует модуль контейнера и хук запуска, и больше ничего.
+record: TD-0002-facade-is-the-only-public-surface.md
+sidebar:
+  label: Фасад — единственная публичная поверхность
+  attrs:
+    data-record: TD-0002
+---
+
+import { CardGrid, FileTree } from '@astrojs/starlight/components';
+import RecordCard from '../../../../components/RecordCard.astro';
+import RecordMeta from '../../../../components/RecordMeta.astro';
+import Signal from '../../../../components/Signal.astro';
+
+<RecordMeta enforced={['lint', 'check', 'review']}>
+  `<domain>/contracts` (интерфейс фасада и его роли) и `<domain>/core` (реализация и barrel-файл)
+</RecordMeta>
+
+:::tip[Коротко]
+Код вне домена обращается к нему через **один интерфейс** — `<Name>Facade`, объявленный в `contracts` домена. Библиотека `core` экспортирует модуль контейнера и хук запуска, и больше ничего. Use case'ы, сущности, порты и адаптеры — внутренние, и потребитель никогда не называет их по имени.
+:::
+
+## Проблема
+
+Домен разрастается до десятков use case'ов, сущностей, портов и адаптеров. Если потребитель может дотянуться до любого из них, получается три следствия.
+
+- **Каждое внутреннее переименование ломает чужую команду.** Экран, который импортирует `PlaceOrderUseCase`, зависит от того, как домен нарезан внутри.
+- **Домен не может менять размер своих операций.** Стоит разделить один use case на два — и сломается каждый вызов.
+- **Правилу, которое охватывает несколько операций, негде жить.** Последовательность собирают вызывающие, и каждый может собрать её по-своему.
+
+TypeScript не умеет прятать экспортированный символ от другой библиотеки. Поэтому граница — это то, что экспортирует barrel-файл, и этот выбор должен быть явным.
+
+## Решение
+
+Каждый домен объявляет `<Name>Facade` в `contracts` и реализует его классом `Core<Name>Facade` в `core`. Модуль контейнера привязывает класс к токену фасада, поэтому потребителю нужны только интерфейс и токен.
+
+<FileTree>
+
+- libs/orders
+  - contracts/src
+    - index.ts экспортирует фасад, DTO, события, enum'ы
+    - lib/interfaces
+      - **orders-facade.interface.ts** интерфейс и его токен `$`
+  - core/src
+    - **index.ts** экспортирует `ordersCoreModule` и `startOrders`, больше ничего
+    - lib
+      - **orders-core.module.ts** привязывает `OrdersFacade.$` к `CoreOrdersFacade`
+      - application
+        - **orders.facade.ts** `CoreOrdersFacade`, внутренний
+        - use-cases/ внутренние
+        - ports/ внутренние
+      - domain/ внутренний
+      - infrastructure/ внутренний
+
+</FileTree>
+
+Четыре выделенных файла пишет генератор `domain`: интерфейс, barrel-файл, модуль и класс.
+
+## В коде
+
+### Контракт
+
+Фасад — это `type`, собранный типом `Facade` из `@tactical-ddd/core`, и токен рядом под тем же именем.
+
+```ts title="libs/orders/contracts/src/lib/interfaces/orders-facade.interface.ts"
+import type {
+  Command,
+  Facade,
+  Query,
+  ServiceToken,
+  Watch,
+} from '@tactical-ddd/core';
+
+export type OrdersFacade = Facade<{
+  queries: { products(): Query<ProductDto[]> };
+  watches: { readonly cart$: Watch<CartDto> };
+  commands: { placeOrder(input: PlaceOrderDto): Command };
+}>;
+
+export const OrdersFacade = {
+  $: Symbol.for('orders/OrdersFacade') as ServiceToken<OrdersFacade>,
+};
+```
+
+### Реализация и barrel-файл
+
+Класс остаётся внутри `core`. Модуль — единственное место, где он назван.
+
+```ts title="libs/orders/core/src/lib/orders-core.module.ts"
+export const ordersCoreModule = new ContainerModule((options) => {
+  options.bind(PlaceOrderUseCase).toSelf().inSingletonScope();
+  options.bind(OrdersFacade.$).to(CoreOrdersFacade).inSingletonScope();
+});
+```
+
+```ts title="libs/orders/core/src/index.ts" del={2-3}
+export * from './lib/orders-core.module';
+export * from './lib/application/orders.facade';
+export * from './lib/application/use-cases/place-order.use-case';
+```
+
+Добавить в barrel-файл класс фасада или use case — это изменение дизайна, а не удобство. Composition Root приложения загружает `ordersCoreModule`, и дальше реализацию выдаёт контейнер.
+
+### Как потребитель попадает в домен
+
+Экран запрашивает у контейнера токен. Хук ниже пишет генератор `domain`:
+
+```ts title="libs/orders/features/src/lib/hooks/use-orders-facade.ts"
+import { useInjection } from '@tactical-ddd/react';
+
+import { OrdersFacade } from '@acme/orders-contracts';
+
+export const useOrdersFacade = (): OrdersFacade =>
+  useInjection(OrdersFacade.$);
+```
+
+Другой домен делает то же самое из своего `core`. Он импортирует `@acme/orders-contracts` и никогда — `@acme/orders-core`:
+
+```ts title="libs/payments/core/src/lib/application/use-cases/pay-order.use-case.ts"
+@injectable()
+export class PayOrderUseCase implements UseCase<[string], Promise<void>> {
+  constructor(@inject(OrdersFacade.$) private readonly orders: OrdersFacade) {}
+}
+```
+
+### Внутри домена фасад никто не вызывает
+
+Use case составляют из других use case'ов и портов. Вызов фасада изнутри разворачивает границу и ведёт к повторному входу: фасад вызывает use case, а тот — фасад.
+
+```ts title="libs/orders/core/src/lib/application/use-cases/place-order.use-case.ts" del={5} ins={6}
+@injectable()
+export class PlaceOrderUseCase implements UseCase<[PlaceOrderDto], Promise<void>> {
+  constructor(
+    @inject(OrderRepositoryPort.$) private readonly orders: OrderRepositoryPort,
+    @inject(OrdersFacade.$) private readonly facade: OrdersFacade,
+    @inject(ReserveStockUseCase) private readonly reserveStock: ReserveStockUseCase,
+  ) {}
+}
+```
+
+Поведение, общее для всех операций, — логирование, проверка прав — относится к `CoreOrdersFacade`. Это единственное место, через которое проходит каждая операция.
+
+### Роли сужают фасад, но не становятся точками входа
+
+Большой фасад можно собрать пересечением ролевых интерфейсов, объявленных рядом. Тогда потребитель, которому нужен только каталог, типизирует своё поле одной ролью.
+
+```ts title="libs/orders/contracts/src/lib/interfaces/orders-facade.interface.ts"
+export type OrdersCatalog = Facade<{
+  queries: { products(): Query<ProductDto[]> };
+  watches: { readonly cart$: Watch<CartDto> };
+}>;
+export type OrdersCheckout = Facade<{
+  commands: { placeOrder(input: PlaceOrderDto): Command };
+}>;
+
+export type OrdersFacade = OrdersCatalog & OrdersCheckout;
+export const OrdersFacade = {
+  $: Symbol.for('orders/OrdersFacade') as ServiceToken<OrdersFacade>,
+};
+```
+
+```ts
+@injectable()
+export class CatalogStore {
+  constructor(
+    // токен фасада, а поле типизировано одной ролью
+    @inject(OrdersFacade.$) private readonly catalog: OrdersCatalog,
+  ) {}
+}
+```
+
+У роли нет ни своего токена, ни своего класса. `CoreOrdersFacade` остаётся единственной реализацией и единственной привязкой, поэтому у домена по-прежнему одна точка входа и одно место, где перечислено всё, что он умеет.
+
+```ts
+// ✗ роль со своим токеном — вторая точка входа
+export const OrdersCatalog = {
+  $: Symbol.for('orders/OrdersCatalog') as ServiceToken<OrdersCatalog>,
+};
+
+// ✗ у интерфейса есть тело, и члены могут появиться вне ролей
+export interface OrdersFacade extends OrdersCatalog, OrdersCheckout {}
+```
+
+### `contracts` публикует, `ports` связывает
+
+У домена две библиотеки с объявлениями, и публичная из них только одна.
+
+| Библиотека | Что в ней лежит | Кому можно её импортировать |
+| --- | --- | --- |
+| `contracts` | Фасад и его токен, события домена, DTO и enum'ы, которые читают другие контексты и экраны | Любой библиотеке |
+| `ports` | Порты, которые реализует библиотека `infrastructure-<platform>`, и конфигурационные порты, которые реализует приложение | Своим `core` и инфраструктуре, библиотекам `type:testing` и приложению |
+
+Порт в `contracts` опубликовал бы внутренний шов домена для всех остальных контекстов. О библиотеке `ports` — в [TD-0024](../td-0024-a-contexts-ports-live-in-its-ports-library/).
+
+## Признаки нарушения
+
+Нарушения бывают трёх видов. Код снаружи обходит фасад: импортирует внутренности домена или добирается до его портов. У домена появляется вторая точка входа: лишний экспорт из `core`, второй токен или класс фасада. Фасад используют не там, где нужно: его внедряет use case, или два домена внедряют фасады друг друга.
+
+<Signal
+  by="lint"
+  rule={{
+    id: '@nx/enforce-module-boundaries',
+    message:
+      'A project tagged with "domain:payments" can only depend on libs tagged with "domain:payments", "scope:shared", "type:contracts"',
+  }}
+>
+  `from '@acme/orders-ports'` в файле другого контекста.
+
+  Использовать фасад другого контекста из его `contracts`.
+</Signal>
+
+<Signal
+  by="lint"
+  rule={{
+    id: '@tactical-ddd/core-barrel-exports-the-module',
+    message:
+      "TD-0002: the core barrel exports './lib/application/use-cases/place-order.use-case', more than the container module and its start hook — keep it inside the library and export only <name>CoreModule and start<Name> from ./lib/<name>-core.module, as nx g @tactical-ddd/nx:domain writes it",
+  }}
+>
+  Barrel-файл `core` перечисляет что-то кроме модуля контейнера и хука запуска.
+
+  Убрать экспорт. Потребителю, которому он был нужен, добавить метод фасада.
+</Signal>
+
+<Signal
+  by="lint"
+  rule={{
+    id: '@tactical-ddd/no-facade-in-use-case',
+    message:
+      'TD-0002: a use case injects OrdersFacade, which inverts the boundary of its own domain — inject the use cases and ports it needs by their tokens; only features and the composition root resolve the facade',
+  }}
+>
+  Use case внедряет `<Name>Facade`.
+
+  Внедрить use case или порт, который вызвал бы метод фасада.
+</Signal>
+
+<Signal
+  by={['lint', 'check']}
+  rule={[
+    {
+      id: '@tactical-ddd/facade-role-without-token',
+      message:
+        'TD-0002: OrdersCatalog.$ gives a role of OrdersFacade a token of its own, so the role becomes a second entry point to resolve — drop it and inject OrdersFacade.$ into a field typed by the role; only the facade carries $, as nx g @tactical-ddd/nx:domain writes it',
+    },
+    {
+      id: '@tactical-ddd/facade-is-a-type-alias',
+      message:
+        'TD-0002: OrdersFacade is an interface, whose body lets a member be declared on the facade outside a role — declare type OrdersFacade = Facade<{…}> or the intersection of its roles, as nx g @tactical-ddd/nx:domain writes it',
+    },
+    'one-facade-token-per-context',
+    'one-facade-class-per-context',
+  ]}
+>
+  Второй токен фасада или второй класс `Core*Facade` в одном контексте; ролевой интерфейс со своим токеном; `interface <Name>Facade` вместо `type <Name>Facade =`.
+
+  Оставить один токен и один класс. Фасад делить ролями, как показано выше.
+</Signal>
+
+<Signal by="check" rule="port-exported-from-contracts">
+  `*ConfigPort` или `*StoragePort` экспортируется из barrel-файла `contracts`.
+
+  Перенести порт в библиотеку `ports` контекста или в `core/src/lib/application/ports/`, если его реализует только `core`.
+</Signal>
+
+<Signal by="check" rule="no-facade-cycle">
+  `@inject(PaymentsFacade.$)` в `core` заказов и `@inject(OrdersFacade.$)` в `core` платежей.
+
+  Пусть одна сторона публикует событие, а другая подписывается ([TD-0003](../td-0003-cross-domain-through-contracts/)).
+</Signal>
+
+<Signal by="review">
+  Потребитель импортирует символ из файла с окончанием `.use-case`, `.entity` или `.repository`; либо потребитель вне контекста импортирует символ из файла `.port`.
+
+  Добавить операцию в фасад и вызывать её там. Исключение — приложение: оно реализует и привязывает конфигурационный порт из библиотеки `ports` контекста.
+</Signal>
+
+:::caution[Цикл, которого линтер не видит]
+Два домена, внедряющие фасады друг друга, не образуют цикла проектов: каждый `core` импортирует только чужой `contracts`. Линтер молчит, а контейнер падает при запуске, когда разрешает первый из двух фасадов. Оба файла вместе читает только проверка рабочего пространства.
+:::
+
+## Альтернативные подходы
+
+<details>
+<summary>Почему не экспортировать use case'ы напрямую?</summary>
+
+Их число и форма — деталь реализации. Потребители зависели бы от внутренней нарезки домена, и каждое разделение или слияние use case'ов ломало бы их.
+
+</details>
+
+<details>
+<summary>Почему не сделать несколько точек входа — по токену на фичу?</summary>
+
+Потребителям пришлось бы знать, в какой точке входа что лежит, а у домена не осталось бы одного места, где перечислены все его возможности. Ролевые интерфейсы — другое: у роли нет токена, который можно разрешить, и нет класса, который можно привязать, и каждая роль разрешается в один и тот же `Core<Name>Facade`.
+
+</details>
+
+<details>
+<summary>Почему не открыть контейнер, чтобы потребители брали из него что нужно?</summary>
+
+Контейнер становится публичным API, а каждая внутренняя привязка — контрактом.
+
+</details>
+
+## Связанные записи
+
+<CardGrid>
+  <RecordCard
+    id="TD-0001"
+    title="Контракты содержат только типы"
+    description="Где живёт интерфейс фасада."
+    href="../td-0001-contracts-contain-types-only/"
+  />
+  <RecordCard
+    id="TD-0008"
+    title="Значение и свежесть — единое состояние"
+    description="Как типизируется чтение и как роли сужают фасад."
+    href="../td-0008-value-and-freshness-are-one-state/"
+  />
+  <RecordCard
+    id="TD-0004"
+    title="Зависимости внутри core направлены внутрь"
+    description="Как устроен core за фасадом."
+    href="../td-0004-inward-dependencies-inside-core/"
+  />
+  <RecordCard
+    id="TD-0017"
+    title="inversify — контейнер"
+    description="Модуль и хук запуска, которые экспортирует barrel-файл."
+    href="../td-0017-inversify-is-the-container/"
+  />
+  <RecordCard
+    id="TD-0003"
+    title="Между доменами — через contracts"
+    description="Почему два фасада не должны внедрять друг друга."
+    href="../td-0003-cross-domain-through-contracts/"
+  />
+  <RecordCard
+    id="TD-0024"
+    title="Порты контекста лежат в его библиотеке ports"
+    description="Внутренние швы, которые не входят в публичную поверхность."
+    href="../td-0024-a-contexts-ports-live-in-its-ports-library/"
+  />
+  <RecordCard
+    id="TD-0025"
+    title="Одна таблица размещения порта и адаптера"
+    description="Где объявляются конфигурационные порты, которые привязывает приложение."
+    href="../td-0025-a-port-and-its-adapter-have-one-placement-table/"
+  />
+</CardGrid>

@@ -1,0 +1,505 @@
+---
+title: One event bus per composition root
+description: Each application creates one DomainEventBus in its composition root and binds it on the shared EventBus.$ token. A fact is declared in the publisher's contracts together with its first subscriber.
+record: TD-0022-one-event-bus-per-composition-root.md
+sidebar:
+  label: One event bus per composition root
+  attrs:
+    data-record: TD-0022
+---
+
+import { CardGrid, FileTree } from '@astrojs/starlight/components';
+import RecordCard from '../../../components/RecordCard.astro';
+import RecordMeta from '../../../components/RecordMeta.astro';
+import Signal from '../../../components/Signal.astro';
+
+<RecordMeta enforced={['lint', 'check', 'review']}>
+  The bus token in `libs/shared/contracts`, the one `DomainEventBus` of each `composition-root.ts` and the union that types it, the facts in a publisher's `contracts`, and the subscriptions in a subscriber's `core`
+</RecordMeta>
+
+:::tip[In short]
+An application has **one event bus**. Its composition root creates it with `new DomainEventBus` and binds it once on the token `EventBus.$` from `shared/contracts`. Every class that publishes or subscribes injects that token and never constructs a bus. A fact is declared in the publisher's `contracts` in the same change as its first subscriber, and a long-lived subscription is started by a start hook and ended by that hook's disposer.
+:::
+
+## The problem
+
+Other records say what the bus is for. [TD-0009](../td-0009-notifications-go-to-the-bus/) puts facts on the bus, [TD-0014](../td-0014-the-bus-carries-facts-only/) states what `DomainEventBus` guarantees, and [TD-0015](../td-0015-announcing-is-not-part-of-the-write/) makes the use case the only publisher.
+
+None of them says where the bus comes from: which token to inject, which library holds it, who calls `new DomainEventBus`, how many instances exist and how the instance is typed. Left open, each domain answers for itself:
+
+```ts title="libs/orders/core/src/lib/orders-core.module.ts"
+// ✗ a bus of its own: billing listens on another instance and hears nothing
+const bus = new DomainEventBus<OrdersEvent>();
+options.bind(OrdersEventBus.$).toConstantValue(bus);
+```
+
+The record is based on one workspace scaffolded by this library, which got it wrong in three more ways.
+
+- **No bus at all.** For months the composition root bound none.
+- **Facts nobody uses.** The only declared facts had neither a publisher nor a subscriber.
+- **Coordination as facts.** The first facts meant for the bus were "runtime started" and "runtime stopped", so that a second subsystem could start itself. That is an order with a failure path, and the bus has neither.
+
+## The decision
+
+The record answers with six rules.
+
+1. **The token is `EventBus.$` in `shared/contracts`**, written by the `shared-kernel` generator. Its file names no event and no domain.
+2. **Each composition root creates exactly one `DomainEventBus`** and binds it once with `toConstantValue`, before it loads the domain modules.
+3. **The root types its bus by the union `AppEvent`**, every fact the application carries. A domain never sees that union: it injects the bus typed by the facts it handles.
+4. **A fact is declared in the publisher's `contracts`, in the same change as its first subscriber.** Its `type` is `<context>.<PastTenseFact>` and its payload holds primitives only.
+5. **A long-lived subscription is made by an event handler that a start hook starts**, and the hook's disposer ends it.
+6. **Commands, queries and coordination never go on the bus.**
+
+<FileTree>
+
+- libs
+  - shared/contracts/src/lib/interfaces
+    - **event-bus.interface.ts** the `EventBus` alias and the `EventBus.$` token
+  - orders
+    - contracts/src/lib/events
+      - order-placed.event.ts the fact and the `OrdersEvent` union
+    - core/src/lib/application/use-cases
+      - place-order.use-case.ts publishes
+  - billing/core/src/lib
+    - application/event-handlers
+      - issue-invoice-on-order-placed.event-handler.ts subscribes
+    - billing-core.module.ts `startBilling` starts the handler
+- apps/shop/src
+  - **composition-root.ts** `AppEvent`, the one `new DomainEventBus`, the binding
+
+</FileTree>
+
+The bus itself is explained on the [event bus page](../../concepts/event-bus/).
+
+## In code
+
+### The token in the shared kernel
+
+`npx nx g @tactical-ddd/nx:shared-kernel` writes the file and exports it from the barrel of `shared/contracts`:
+
+```ts title="libs/shared/contracts/src/lib/interfaces/event-bus.interface.ts"
+import type {
+  DomainEvent,
+  EventBus as KernelEventBus,
+  ServiceToken,
+} from '@tactical-ddd/core';
+
+export type { EventHandler } from '@tactical-ddd/core';
+
+export type EventBus<TEvent extends DomainEvent = DomainEvent> =
+  KernelEventBus<TEvent>;
+
+export const EventBus = {
+  $: Symbol.for('shared/EventBus') as ServiceToken<EventBus>,
+};
+```
+
+The file holds the alias, the `EventHandler` re-export and the token, and nothing else. `EventBus` is an alias and not a re-export, because a re-exported name cannot merge with a local `const`: TypeScript reports TS2323. Both imports are type-only. `shared/contracts` still declares `@tactical-ddd/core` in its `package.json`, because `@nx/dependency-checks` counts type-only imports.
+
+### The one bus in the composition root
+
+`npx nx g @tactical-ddd/nx:composition-root --project=shop --preset=react` writes three things into a root it creates: the `AppEvent` type, the instance and the binding.
+
+```ts title="apps/shop/src/composition-root.ts"
+import { Container } from 'inversify';
+import { DomainEventBus, type DomainEvent } from '@tactical-ddd/core';
+import { EventBus } from '@acme/shared-contracts';
+
+/** Every fact this application's bus carries. */
+export type AppEvent = never;
+
+export const initAppContainer = (): AppContainer => {
+  const container = new Container();
+
+  const bus = new DomainEventBus<AppEvent>({
+    onError: (error: unknown, event: DomainEvent) => {
+      // Switch to the application's logger once it has one.
+      console.error({ eventType: event.type, error });
+    },
+  });
+  container.bind(EventBus.$).toConstantValue(bus);
+
+  container.load(ordersCoreModule, billingCoreModule);
+  // the start hooks and the returned `dispose` follow (TD-0017)
+};
+```
+
+- **Bound before `container.load(…)`**, so every module can inject `EventBus.$`.
+- **Bound without a cast.** A `DomainEventBus<AppEvent>` is assignable to the plain `EventBus` the token carries, whatever the union holds.
+- **Bound before any fact exists.** An unbound token fails at the first resolution, at run time. An idle bus costs one object.
+- **`onError` reports the event type and the error.** It gets the error of a failed handler while the other handlers still run. When `onError` itself throws, the bus rethrows that error in a microtask and keeps delivering. Its `event` is typed `DomainEvent`, so the callback compiles while the union is `never`.
+
+:::note[What the generator does in other cases]
+Without `libs/shared/contracts` there is no token yet: the generator writes the bus lines commented out and warns to uncomment them after `shared-kernel` has run. With a live bus it declares `@tactical-ddd/core` and the shared contracts library in the application's `package.json`. An existing root is never rewritten: when it lacks `EventBus.$`, the warning names the lines to add by hand.
+:::
+
+### No second bus
+
+A library never builds or binds a bus. Its classes inject the token.
+
+```ts title="libs/orders/core/src/lib/orders-core.module.ts" del={2-3}
+export const ordersCoreModule = new ContainerModule((options) => {
+  const bus = new DomainEventBus<OrdersEvent>();
+  options.bind(EventBus.$).toConstantValue(bus);
+  options.bind(PlaceOrderUseCase).toSelf().inSingletonScope();
+  options.bind(OrdersFacade.$).to(CoreOrdersFacade).inSingletonScope();
+});
+```
+
+Nothing stands in for the kernel class or for the shared token either:
+
+```ts
+// ✗ a workspace class around the kernel bus
+export class LoggingEventBus extends DomainEventBus<AppEvent> {}
+
+// ✗ a copy of the shared token under another name
+export const AppEventBus = {
+  $: Symbol.for('shared/EventBus') as ServiceToken<EventBus>,
+};
+
+// ✗ a framework emitter that carries a domain fact
+export const ordersEmitter = mitt<{ orderPlaced: OrderPlaced }>();
+```
+
+What an application may change goes into the one constructor. It takes `EventBusOptions` from `@tactical-ddd/core`: `onError` and `transport`. Without `transport` the bus runs over the kernel's `InMemoryEventTransport`. An application that must reach another tab, a worker or a socket passes its own `EventTransport` adapter there and changes nothing else.
+
+A micro-frontend whose root receives the host's bus binds that instance and creates none. A root built on another container binds the same token to the one instance with that container's own mechanism.
+
+:::caution[Where `new DomainEventBus` may appear]
+In a composition root, in specs and in a `type:testing` library, the test-time composition root ([TD-0018](../td-0018-only-the-composition-root-depends-on-core-and-infrastructure/)). Nowhere else. A `*.module.spec.ts` binds `EventBus.$` to a real bus with `toConstantValue`, because its module does not bind that token.
+:::
+
+### A fact arrives with its first subscriber
+
+A fact nobody subscribes to is not declared, and the `domain` generator writes no `events` directory. The `event` generator writes the fact and its first handler in one run:
+
+```sh
+npx nx g @tactical-ddd/nx:event order-placed \
+  --domain=orders --subscriber=billing --handler=issue-invoice
+```
+
+The file exports each fact and the domain's union, and the `contracts` barrel re-exports it. The generated payload is a placeholder to replace:
+
+```ts title="libs/orders/contracts/src/lib/events/order-placed.event.ts"
+import type { DomainEvent } from '@tactical-ddd/core';
+
+export type OrderPlaced = DomainEvent<
+  'orders.OrderPlaced',
+  { orderId: string; lineCount: number }
+>;
+
+export type OrdersEvent = OrderPlaced;
+```
+
+- **The `type` literal is `<context>.<PastTenseFact>`.** One bus carries every domain's facts, and two domains that both say `Created` would make `on` narrow to a union of both.
+- **The payload holds primitives only**: `string`, `number`, `boolean`, `null` and readonly arrays of them. This holds for every fact, so replacing the transport never changes a payload.
+
+```ts
+// ✗ no context prefix, and a payload that is not primitive
+export type OrderPlaced = DomainEvent<
+  'OrderPlaced',
+  { order: Order; placedAt: Date }
+>;
+```
+
+The same change adds the publisher's union to `AppEvent`. The generator logs the line and leaves the root to you:
+
+```ts title="apps/shop/src/composition-root.ts" del={3} ins={1,4}
+import type { OrdersEvent } from '@acme/orders-contracts';
+
+export type AppEvent = never;
+export type AppEvent = OrdersEvent;
+```
+
+### Publishing and subscribing
+
+Both sides inject the same token. The type parameter is the publisher's union, never `AppEvent`.
+
+```ts title="libs/orders/core/src/lib/application/use-cases/place-order.use-case.ts"
+@injectable()
+export class PlaceOrderUseCase implements UseCase<[PlaceOrderDto], Promise<void>> {
+  constructor(
+    @inject(OrderRepositoryPort.$) private readonly orders: OrderRepositoryPort,
+    @inject(EventBus.$) private readonly bus: EventBus<OrdersEvent>,
+  ) {}
+
+  async execute(input: PlaceOrderDto): Promise<void> {
+    const order = Order.place(input);
+    await this.orders.save(order);
+    this.bus.publishAll(order.pullEvents()); // after the save (TD-0015)
+  }
+}
+```
+
+The subscriber is an `*EventHandler` in its own `core`. Its `start()` subscribes and returns the `Unsubscribe`, a type of `@tactical-ddd/core`:
+
+```ts title="libs/billing/core/src/lib/application/event-handlers/issue-invoice-on-order-placed.event-handler.ts"
+@injectable()
+export class IssueInvoiceOnOrderPlacedEventHandler {
+  constructor(
+    @inject(EventBus.$) private readonly bus: EventBus<OrdersEvent>,
+    @inject(IssueInvoiceUseCase) private readonly issue: IssueInvoiceUseCase,
+  ) {}
+
+  start(): Unsubscribe {
+    return this.bus.on('orders.OrderPlaced', ({ orderId }) =>
+      this.issue.execute(orderId),
+    );
+  }
+}
+```
+
+The start hook of the subscribing domain starts the handler, and its disposer, the function the hook returns, ends the subscription. The `event` generator binds the handler in `billingCoreModule` and adds the `start()` call to the hook.
+
+```ts title="libs/billing/core/src/lib/billing-core.module.ts"
+export const startBilling = (container: Container): (() => void) => {
+  const stop = container.get(IssueInvoiceOnOrderPlacedEventHandler).start();
+  return () => stop();
+};
+```
+
+A subscription that needs nothing injected is made in `initAppContainer` on the local `bus`. Its `Unsubscribe` joins the root's disposers, so `dispose` ends it with the start hooks, in reverse order:
+
+```ts title="apps/shop/src/composition-root.ts"
+const disposers: Array<() => void> = [
+  startOrders(container),
+  startBilling(container),
+  bus.on('orders.OrderPlaced', ({ orderId }) => trackPurchase(orderId)),
+];
+```
+
+A root-level `bus.on(…)` is checked against `AppEvent`: a type string that is not in the union does not compile, which keeps the union up to date.
+
+No subscription is made in a constructor, in a module definition or at import time: nobody would hold its `Unsubscribe`.
+
+### Order is written down, not announced
+
+Which subsystem starts first, and which stops when another fails, is an order. An order lives where it can be read in one place: in `initAppContainer`, or in an orchestrating actor that a start hook starts.
+
+```ts
+// ✗ a lifecycle fact whose subscriber starts another subsystem
+this.bus.on('sync.RuntimeStarted', () => this.scheduler.start());
+```
+
+```ts title="apps/shop/src/composition-root.ts"
+// ✓ the order is one list in the root
+const disposers: Array<() => void> = [
+  startSync(container),
+  startScheduler(container),
+];
+```
+
+A request is not a fact either. A caller that needs something done calls a facade ([TD-0010](../td-0010-commands-return-no-data/)). A caller that needs state reads a watch ([TD-0009](../td-0009-notifications-go-to-the-bus/)).
+
+## Signals of a violation
+
+Violations come in four kinds. The application gets a second bus: built or bound in a library, behind a second token, as a subclass or as a framework emitter. Something that is not a fact with a subscriber goes on the bus: an unhandled fact, a type without its context, an object in a payload, a request, a lifecycle fact that drives a subsystem. A subscription has nobody to end it. A failed handler is reported without its event type.
+
+<Signal
+  by="lint"
+  rule={{
+    id: '@tactical-ddd/one-event-bus',
+    message:
+      'TD-0022: new DomainEventBus in a library creates a second bus — inject EventBus.$; composition-root.ts creates the one instance',
+  }}
+>
+  `new DomainEventBus(` in a `libs/**` file that is neither a `*.spec.ts` nor in a `type:testing` library, or twice in one `composition-root.ts`.
+
+  Inject `EventBus.$` into the class. Keep the one instance the root creates.
+</Signal>
+
+<Signal
+  by="lint"
+  rule={{
+    id: '@tactical-ddd/one-event-bus',
+    message:
+      'TD-0022: ordersCoreModule binds EventBus.$, which only a composition root binds — remove the binding; composition-root.ts binds the one instance',
+  }}
+>
+  `bind(EventBus.$)` in a `ContainerModule`, or anywhere but `composition-root.ts`. A `toConstantValue` double in a `*.module.spec.ts` is the exception.
+
+  Remove the binding. The module injects the token and the root binds it.
+</Signal>
+
+<Signal
+  by="lint"
+  rule={{
+    id: '@tactical-ddd/no-bus-subclass',
+    message:
+      'TD-0022: LoggingEventBus extends DomainEventBus and becomes a second bus class — use DomainEventBus as it is; a decorator of the EventBus port wraps the one instance',
+  }}
+>
+  `extends DomainEventBus`, or a class that implements `EventBus` with a method the kernel port does not have.
+
+  Use the kernel class as it is. Behaviour for every event goes in a decorator that implements exactly the port and wraps the one instance in the root.
+</Signal>
+
+<Signal
+  by="lint"
+  rule={{
+    id: '@tactical-ddd/no-foreign-event-emitter',
+    message:
+      'TD-0022: mitt in a core library carries events without the typing, error isolation and ordering of the kernel bus — inject EventBus.$ and declare the fact in contracts',
+  }}
+>
+  `EventEmitter2`, `from 'events'` or `mitt` imported in a `core` or `contracts` library.
+
+  Inject `EventBus.$` and declare the fact in the publisher's `contracts`.
+</Signal>
+
+<Signal
+  by={['lint', 'check', 'review']}
+  rule={[
+    {
+      id: '@tactical-ddd/event-type-prefixed',
+      message:
+        "TD-0022: the event type 'OrderPlaced' has no context prefix and collides with the same name in another context — name it 'orders.OrderPlaced'",
+    },
+    'event-has-handler',
+  ]}
+>
+  A `*.event.ts` whose `type` literal appears in no `.on('` call in the workspace; a `type` literal without the `<context>.` prefix; a payload field typed `Date`, a class, a value object or an entity.
+
+  The Workspace rule reports the fact nobody handles: delete it or add its subscriber. The ESLint rule reports the missing prefix: name the literal `<context>.<PastTenseFact>`. Review reads the payload: replace the field with an identifier or another primitive.
+</Signal>
+
+<Signal
+  by={['lint', 'review']}
+  rule={{
+    id: '@tactical-ddd/one-event-bus',
+    message:
+      "TD-0022: Symbol.for('shared/EventBus') outside event-bus.interface.ts is a second bus token — import EventBus from the shared contracts library",
+  }}
+>
+  `Symbol.for('shared/EventBus')` outside `libs/shared/contracts/src/lib/interfaces/event-bus.interface.ts`, or a second bus token (`AppEventBus`, `<Name>EventBus.$`) in an application or a domain.
+
+  The ESLint rule reports the copied key; review finds a bus token under another key. Import `EventBus` from the shared contracts and delete the second token.
+</Signal>
+
+<Signal
+  by={['lint', 'review']}
+  rule={{
+    id: '@tactical-ddd/event-bus-reports-errors',
+    message:
+      'TD-0022: new DomainEventBus has no onError, so a failed handler is reported without its event type — pass an onError that reports event.type and the error',
+  }}
+>
+  `new DomainEventBus(` without `onError`, or an `onError` that drops `event.type`.
+
+  The ESLint rule reports the missing option; review reads what the callback does. Report the event type and the error, through the application's logger once it has one.
+</Signal>
+
+<Signal by="review">
+  `.on(` in a constructor, in a `ContainerModule` callback, or in a start hook whose returned disposer does not call what `.on(` returned.
+
+  Move the subscription to an `*EventHandler` with `start()`, and let the start hook's disposer call the `Unsubscribe`.
+</Signal>
+
+<Signal by="review">
+  A fact named `*Request`, `*Command` or `*Query`; or a `*Started` or `*Stopped` fact whose handler calls `start`, `stop` or `init` on another subsystem.
+
+  Turn the request into a facade call. Write the order of the subsystems in `initAppContainer` or in an orchestrating actor.
+</Signal>
+
+## Alternative approaches
+
+<details>
+<summary>Why not give each application its own bus token?</summary>
+
+Every library that publishes or subscribes would need the token of each application it runs in, and the tokens would drift between roots. The token is business-agnostic, so it belongs in the shared kernel. There it cannot be typed by one application's union: `shared/contracts` names no fact.
+
+</details>
+
+<details>
+<summary>Why not wrap `DomainEventBus` in a workspace class?</summary>
+
+An `AppEventBus` that extends the kernel class adds nothing the kernel does not guarantee, and becomes a second test double that can drift from the production class. A decorator that implements exactly the kernel port and wraps the one instance in the root is not a second bus ([TD-0014](../td-0014-the-bus-carries-facts-only/)).
+
+</details>
+
+<details>
+<summary>Why not use a framework emitter as the domain bus?</summary>
+
+`EventEmitter2`, Node's `EventEmitter`, `mitt` and DOM `CustomEvent` are untyped per event, lack the kernel's error isolation and ordering, and tie a framework-free `core` to a runtime. An emitter may carry an application-local signal inside one application, never a fact declared in `contracts`.
+
+</details>
+
+<details>
+<summary>Why not declare facts ahead of a subscriber?</summary>
+
+A fact with no consumer is dead published language that every later change must keep compatible. A subscriber that only logs it does not count. The field workspace deleted exactly such a file.
+
+</details>
+
+<details>
+<summary>Why not bind the bus only once a root has a publisher?</summary>
+
+The generator cannot know when that happens. The failure also moves from compile time to the first resolution of `EventBus.$` at run time.
+
+</details>
+
+<details>
+<summary>Why not announce lifecycle facts that start and stop subsystems?</summary>
+
+This was the first design in the field workspace. A `*Started` fact whose subscriber starts another subsystem is the start order scattered over subscribers that cannot see each other.
+
+</details>
+
+## Related records
+
+<CardGrid>
+  <RecordCard
+    id="TD-0014"
+    title="The bus carries facts only"
+    description="The port and the guarantees of the instance this record places."
+    href="../td-0014-the-bus-carries-facts-only/"
+  />
+  <RecordCard
+    id="TD-0009"
+    title="Notifications go to the bus"
+    description="What a fact is, how a handler is named, who owns a subscription."
+    href="../td-0009-notifications-go-to-the-bus/"
+  />
+  <RecordCard
+    id="TD-0015"
+    title="Announcing is not part of the write"
+    description="The use case publishes, after the save."
+    href="../td-0015-announcing-is-not-part-of-the-write/"
+  />
+  <RecordCard
+    id="TD-0017"
+    title="inversify is the container"
+    description="The composition root, the start hook and its disposer, the token shape."
+    href="../td-0017-inversify-is-the-container/"
+  />
+  <RecordCard
+    id="TD-0001"
+    title="Contracts contain types only"
+    description="The token and the type-only imports of the shared file."
+    href="../td-0001-contracts-contain-types-only/"
+  />
+  <RecordCard
+    id="TD-0005"
+    title="The shared kernel stays business-agnostic"
+    description="Why the token may live in shared contracts and no fact may."
+    href="../td-0005-shared-kernel-stays-business-agnostic/"
+  />
+  <RecordCard
+    id="TD-0010"
+    title="Commands return no data"
+    description="Why a request is a facade call, not a message."
+    href="../td-0010-commands-return-no-data/"
+  />
+  <RecordCard
+    id="TD-0016"
+    title="One resolver per endpoint"
+    description="The HttpTransport port the token file sits beside."
+    href="../td-0016-one-resolver-per-endpoint/"
+  />
+  <RecordCard
+    id="TD-0018"
+    title="Only the composition root depends on core and infrastructure"
+    description="The testing library as a test-time composition root."
+    href="../td-0018-only-the-composition-root-depends-on-core-and-infrastructure/"
+  />
+</CardGrid>

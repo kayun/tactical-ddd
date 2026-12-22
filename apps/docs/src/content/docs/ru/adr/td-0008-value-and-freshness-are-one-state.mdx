@@ -1,0 +1,422 @@
+---
+title: Значение и свежесть — единое состояние
+description: Чтение фасада — либо запрос, который отвечает один раз, либо поток, который отвечает постоянно. Поток несёт Loadable — одно закрытое объединение, в котором значение неотделимо от его свежести.
+record: TD-0008-value-and-freshness-are-one-state.md
+sidebar:
+  label: Значение и свежесть — единое состояние
+  attrs:
+    data-record: TD-0008
+---
+
+import { CardGrid } from '@astrojs/starlight/components';
+import RecordCard from '../../../../components/RecordCard.astro';
+import RecordMeta from '../../../../components/RecordMeta.astro';
+import Signal from '../../../../components/Signal.astro';
+
+<RecordMeta enforced={['lint', 'review']}>
+  Методы фасадов, объявленных в `<domain>/contracts`, адаптер в `<domain>/core/src/lib/infrastructure/`, который строит возвращаемый ими `Loadable`, и код `ui` и `features`, который их потребляет
+</RecordMeta>
+
+:::tip[Коротко]
+Чтение фасада бывает двух видов. **Запрос** отвечает один раз: это `Promise<T>`, который при сбое отклоняется. **Поток** отвечает постоянно, и каждый его ответ — `Loadable<T>`: одно закрытое объединение значения и того, насколько ему сейчас можно доверять. `Loadable` строит только адаптер порта состояния или порта запроса. Ни один use case, сущность или порт репозитория его не видит.
+:::
+
+## Проблема
+
+У экрана, который показывает данные, хранящиеся в другом месте, никогда нет одного лишь значения. У него есть значение и то, насколько ему сейчас можно доверять: ещё ничего нет, идёт обновление, обновление не удалось.
+
+Напрашивается модель из трёх независимых полей:
+
+```ts
+// ✗ три поля описывают одно состояние
+type BeneficiariesState = {
+  value?: Beneficiary[];
+  isLoading: boolean;
+  error?: Error;
+};
+```
+
+- **Она допускает сочетания, которых не бывает**: загрузка и сбой одновременно, ошибка без запроса в пути.
+- **Интересный случай остаётся без имени.** «Данные есть, и идёт обновление» — пара булевых флагов, которую не называет ни один тип.
+- **Каждый экран выводит правила заново, и они расходятся.** Один показывает спиннер поверх данных, которые у него уже есть, другой очищает список, когда обновление не удалось, третий рисует `value!`.
+
+Убрать состояние из фасада совсем — ещё хуже. Чтение с типом `Promise<T>`, которое бросает ошибку, не может выразить «ещё загружается», «устарело» или «сбой, но вот последнее значение». Экран достраивает всё это хуком библиотеки кеширования. Тип её результата становится контрактом домена, и замена библиотеки означает правку каждого экрана.
+
+Такое состояние нужно не каждому чтению. Use case, который спрашивает другой домен «PIN задан?», хочет одно значение, один раз; поток заставляет его подписаться, прочитать и отписаться. Чтения различаются по природе — непрерывное или на момент времени, — а не по потребителю: машина состояний может наблюдать, а экран может спросить.
+
+## Решение
+
+Фасад объявляет методы в трёх группах через `Facade` из `@tactical-ddd/core`:
+
+```ts
+// @tactical-ddd/core (ограничение исхода у Command задаёт TD-0010)
+export type Query<TResult> = Promise<TResult>; // значение на сейчас; при сбое отклоняется
+export type Watch<TValue> = Subscribable<Loadable<TValue>>; // и каждое следующее
+export type Command<TOutcome = void> = Promise<TOutcome>; // ничего или как прошёл вызов
+```
+
+Чтение на момент времени — **запрос**. О сбое он сообщает отклонением промиса, и `Loadable` в нём не появляется: у одного ответа нет свежести. Данные, которые рисуют или на изменение которых реагируют, — **поток**. Его состояние — одно закрытое объединение из ядра:
+
+```ts
+export type Loadable<T> =
+  | Readonly<{ status: LoadStatus.Loading }>
+  | Readonly<{ status: LoadStatus.Ready; value: T; stale: boolean }>
+  | Readonly<{ status: LoadStatus.Failed; reason: LoadFailure; value?: T }>;
+```
+
+`LoadFailure` — это `{ kind: LoadFailureKind; message: string; cause?: unknown }`. Вид сбоя говорит, что может сделать вызывающий код (`Unavailable`, `Retryable`, `Rejected`, `Unknown`), а не где сломалось.
+
+Один поток несёт и первую загрузку, и каждое следующее изменение, поэтому экрану не нужен второй флаг, чтобы отличить «загрузку» от «перезагрузки»: это говорит `stale`. Откуда приходят следующие изменения (наблюдатель кеша, лента изменений базы, сокет) — дело домена. Экран этого не видит и не подписывается дважды.
+
+**`Loadable` — тип границы с одним владельцем.**
+
+| Код | Что он делает с `Loadable` |
+| --- | --- |
+| Адаптер порта состояния или порта запроса в `core/src/lib/infrastructure/` | Строит его конструкторами ядра `loading()`, `ready(value, stale?)` и `failed(reason, value?)` |
+| Фасад | Возвращает поток порта без изменений; может объединить поток другого домена в собственную проекцию |
+| `ui` и `features` | Рисуют его; он может лежать в контексте машины состояний |
+| Другой домен | Разбирает его на входе и передаёт внутрь значение |
+| Сущность, объект-значение, use case, порт репозитория | Не принимает и не возвращает |
+
+## В коде
+
+### Контракт называет вид каждого чтения
+
+```ts title="libs/beneficiaries/contracts/src/lib/interfaces/beneficiaries-facade.interface.ts"
+export type BeneficiariesFacadeSpec = {
+  queries: { findOne(id: string): Query<Beneficiary | null> };
+  watches: {
+    readonly beneficiaries$: Watch<Beneficiary[]>;
+    observeOne(id: string): Watch<Beneficiary>;
+  };
+  commands: { rename(id: string, name: string): Command };
+};
+
+export type BeneficiariesFacade = Facade<BeneficiariesFacadeSpec>;
+```
+
+- Поток, которому нужно указать, за чем наблюдать, — **метод** с именем наблюдения (`observe*`, `watch*`). Аргументы — часть вызова.
+- Поток, которому выбирать нечего, — **свойство** с `$` в имени. Его читают как состояние, которым он и является.
+
+### Экран ветвится по одному объединению
+
+`useWatch` (`@tactical-ddd/react`, `@tactical-ddd/vue`; в `@tactical-ddd/lit` — `WatchController`) возвращает `LoadStatus.Loading`, пока не пришло первое значение, поэтому экран ветвится по одному объединению и больше ни по чему.
+
+```tsx title="libs/beneficiaries/features/src/lib/beneficiary-list.tsx"
+const facade = useBeneficiariesFacade();
+const state = useWatch(facade.beneficiaries$);
+
+switch (state.status) {
+  case LoadStatus.Loading:
+    return <Spinner />;
+  case LoadStatus.Ready:
+    return <List items={state.value} refreshing={state.stale} />;
+  case LoadStatus.Failed:
+    // Старые данные лучше пустого экрана.
+    return state.value === undefined ? (
+      <ErrorView reason={state.reason} />
+    ) : (
+      <List items={state.value} error={state.reason} />
+    );
+}
+```
+
+Поток-свойство при каждом чтении — один и тот же источник. Поток-метод при каждом вызове возвращает новый источник, а новый источник — это новая подписка, поэтому вызывающий код его мемоизирует:
+
+```tsx title="libs/beneficiaries/features/src/lib/beneficiary-card.tsx" del={2} ins={3-4}
+const facade = useBeneficiariesFacade();
+const state = useWatch(facade.observeOne(id));
+const source = useMemo(() => facade.observeOne(id), [facade, id]);
+const state = useWatch(source);
+```
+
+`features` — тоже граница. Машина состояний экранного сценария может держать `Loadable` в контексте, без `isLoading` и `error` рядом с ним: машина — адаптер между доменом и экраном, а не бизнес-логика.
+
+### Состояние строит адаптер
+
+Адаптер знает, идёт ли чтение, пришёл ли ответ или случился сбой. Порт состояния `BeneficiariesStatePort` (поток `all$` и `refresh()`) объявлен в `core/src/lib/application/ports/`, а его адаптер лежит в той же библиотеке ([TD-0025](../td-0025-a-port-and-its-adapter-have-one-placement-table/)).
+
+```ts title="libs/beneficiaries/core/src/lib/infrastructure/adapters/beneficiaries-state.adapter.ts"
+@injectable()
+export class BeneficiariesStateAdapter implements BeneficiariesStatePort {
+  private readonly refresh$ = new BehaviorSubject<void>(undefined);
+  private last: Beneficiary[] | undefined;
+
+  // Строится один раз.
+  readonly all$: Watch<Beneficiary[]> = this.refresh$.pipe(
+    switchMap(() => this.read()),
+    shareReplay({ bufferSize: 1, refCount: true }),
+  );
+
+  constructor(
+    // ListBeneficiariesPort = Resolver<void, Beneficiary[]> (TD-0016)
+    @inject(ListBeneficiariesPort.$) private readonly list: ListBeneficiariesPort,
+  ) {}
+
+  refresh(): void {
+    this.refresh$.next();
+  }
+
+  // Единственная функция, которая превращает чтение в `Loadable`.
+  private read(): Observable<Loadable<Beneficiary[]>> {
+    return from(this.list.resolve()).pipe(
+      map((value) => ready((this.last = value))),
+      // `loading` — только первое чтение; при обновлении значение остаётся на экране.
+      startWith(
+        this.last === undefined
+          ? loading<Beneficiary[]>()
+          : ready(this.last, true),
+      ),
+      // Ошибку ловят на каждом чтении, поэтому сбой не завершает поток.
+      catchError((cause: unknown) => of(failed(unavailable(cause), this.last))),
+    );
+  }
+}
+
+const unavailable = (cause: unknown): LoadFailure => ({
+  kind: LoadFailureKind.Unavailable,
+  message: 'Beneficiaries are unavailable',
+  cause,
+});
+```
+
+- **Преобразование — одна функция, и она вызывает конструкторы.** Литерал `{ status: LoadStatus.Ready, … }` никто не пишет руками.
+- **Поток не завершается при сбое.** Ошибка транспорта становится `LoadStatus.Failed`, а не вызовом обработчика `error` у наблюдателя: такой вызов завершил бы подписку, и экран перестал бы обновляться навсегда. `catchError` принадлежит этому адаптеру.
+- **`failed` сохраняет последнее известное значение**, если оно было. Не отбрасывайте его ради более простой ветки.
+- **Поток-свойство строят один раз**, в rxjs — через `shareReplay({ bufferSize: 1, refCount: true })`, поэтому каждое чтение даёт один и тот же источник.
+- **`stale` означает «идёт обновление»**, а не «истёк TTL». При нулевом времени устаревания каждое значение просрочено в момент прихода, и флаг по TTL горел бы постоянно и ничего не говорил бы пользователю.
+
+:::caution[Библиотека кеширования остаётся вне домена]
+Библиотеку кеширования называет только `shared/infrastructure` — адаптер порта, объявленного в `shared/contracts`; адаптер домена внедряет этот порт. `core` не может импортировать ни библиотеку, ни `shared/infrastructure` ([TD-0018](../td-0018-only-the-composition-root-depends-on-core-and-infrastructure/)), а типы порта не называют ничего из библиотеки ([TD-0005](../td-0005-shared-kernel-stays-business-agnostic/)).
+:::
+
+### Внутри домена `Loadable` не видит никто
+
+Фасад возвращает поток порта без изменений. Use case'ы и порты репозиториев возвращают значения и бросают ошибки: у `execute(id)` тип `Promise<Beneficiary | null>` и никогда `Promise<Loadable<Beneficiary>>`.
+
+```ts title="libs/beneficiaries/core/src/lib/application/beneficiaries.facade.ts"
+get beneficiaries$(): Watch<Beneficiary[]> {
+  return this.state.all$;
+}
+
+findOne(id: string): Query<Beneficiary | null> {
+  return this.find.execute(id);
+}
+```
+
+### Другой домен читает фасад
+
+Use case, которому нужен один ответ, вызывает запрос: `await this.beneficiaries.findOne(id)`. Если у фасада есть только поток, решение — запрос, а не обёртка в духе `firstValueFrom`, которая подписывается, ждёт первого `ready` и отписывается.
+
+Домен, который потребляет поток другого домена, разбирает каждое состояние на входе. При `Ready` он передаёт `state.value` своей логике. `Failed` — решение домена: записать в журнал, отложить или пропустить. При `Loading` или устаревшем значении обычно делать нечего. Внутрь идёт `T`.
+
+Фасад может также **объединить** поток другого домена в поток собственной проекции. Это единственное место вне адаптера, где вызывают конструкторы:
+
+```ts title="libs/payments/core/src/lib/application/payments.facade.ts"
+const toPayees = (state: Loadable<Beneficiary[]>): Loadable<PayeeDto[]> => {
+  switch (state.status) {
+    case LoadStatus.Loading:
+      return loading();
+    case LoadStatus.Ready:
+      return ready(state.value.map(toPayee), state.stale);
+    case LoadStatus.Failed:
+      return failed(state.reason, state.value?.map(toPayee));
+  }
+};
+```
+
+`CorePaymentsFacade` один раз пропускает поток получателей через эту функцию и публикует результат как `payees$`. Отдавать чужой `Loadable<Beneficiary[]>` без изменений нельзя: это ничего не добавляет и привязывает контракт к форме другого домена. Потребителю следует подписаться на владельца.
+
+### Потребитель, которому нужна часть фасада
+
+Такой потребитель типизирует зависимость срезом спецификации фасада: `QueriesOf<Spec>` (запросы и потоки — сторона только для чтения), `WatchesOf<Spec>` или `CommandsOf<Spec>`, все из `@tactical-ddd/core`. Спецификацию тогда объявляют в `contracts` отдельным типом `<Name>FacadeSpec`, как выше.
+
+```ts
+constructor(
+  @inject(BeneficiariesFacade.$)
+  private readonly beneficiaries: QueriesOf<BeneficiariesFacadeSpec>,
+) {}
+```
+
+Срез и роль, из пересечения которых состоит фасад ([TD-0002](../td-0002-facade-is-the-only-public-surface/)), — более узкие типы над одной и той же привязкой. Оба внедряют через `<Name>Facade.$`, и своего токена нет ни у одного.
+
+## Признаки нарушения
+
+Нарушения бывают четырёх видов. `Loadable` выходит за свою границу: появляется внутри домена, или его строит не адаптер. Единое состояние разделено или подменено: флагами, типом библиотеки, значением, прочитанным без статуса. Чтение лежит не в своей группе. Поток завершается при сбое или строится заново при каждой отрисовке или чтении.
+
+<Signal
+  by="lint"
+  rule={{
+    id: '@tactical-ddd/loadable-by-constructors',
+    message:
+      'TD-0008: { status: LoadStatus.Ready } writes a Loadable by hand — build it with ready(value, stale?) from @tactical-ddd/core',
+  }}
+>
+  Объектный литерал `{ status: LoadStatus.… }` там, где подходит `loading()`, `ready()` или `failed()`.
+
+  Вызвать конструктор ядра вместо литерала.
+</Signal>
+
+<Signal by="review">
+  Обёртка в духе `firstValueFrom` вокруг фасада внутри `core`.
+
+  Метод должен был быть запросом. Объявить его в `queries` и вызвать.
+</Signal>
+
+<Signal by="review">
+  `Loadable` в сигнатуре use case, в поле сущности, в порте репозитория или в сохранённом снимке.
+
+  Вернуть значение, а при сбое бросить ошибку. `Loadable` строит только адаптер порта состояния или порта запроса.
+</Signal>
+
+<Signal by="review">
+  `loading()`, `ready(` или `failed(` вызваны в use case либо в фасаде не ради проекции потока другого домена.
+
+  Перенести вызов в адаптер порта состояния или порта запроса. Фасад возвращает его поток без изменений.
+</Signal>
+
+<Signal by="review">
+  `isLoading`, `isFetching` или `error` рядом с `Loadable` в props, в контексте или в контексте машины состояний.
+
+  Убрать флаги. `status`, `stale` и `reason` читать из объединения.
+</Signal>
+
+<Signal by="review">
+  `QueryObserverResult`, `UseQueryResult` или имя HTTP-клиента вне `infrastructure`; импорт библиотеки кеширования где-либо, кроме `shared/infrastructure`.
+
+  Оставить библиотеку в адаптере `shared/infrastructure`, за портом из `shared/contracts`, который внедряет адаптер домена.
+</Signal>
+
+<Signal by="review">
+  Поток вызывает обработчик `error` у наблюдателя или завершается, когда запрос не удался.
+
+  Ловить ошибку на каждом чтении в адаптере и возвращать `failed(reason, lastValue)`.
+</Signal>
+
+<Signal by="review">
+  Экран читает `state.value`, не ветвясь по `status`, или с `!`.
+
+  Ветвиться по `status` и обработать каждый случай.
+</Signal>
+
+<Signal by="review">
+  `useWatch(facade.observeOne(id))` записан прямо в теле компонента: новый источник и новая подписка при каждой отрисовке.
+
+  Мемоизировать источник через `useMemo` по фасаду и аргументам.
+</Signal>
+
+<Signal by="review">
+  Команда возвращает `Loadable`, поток возвращает `Promise`, или запрос возвращает поток.
+
+  Перенести метод в его группу: один ответ — запрос, меняющееся состояние — поток, а команда данных не возвращает.
+</Signal>
+
+<Signal by="review">
+  Поток-свойство реализован геттером, который строит новый поток при каждом чтении, или потребитель оборачивает поток-свойство в `useMemo`.
+
+  Строить поток один раз. Тогда потребителю не нужна мемоизация.
+</Signal>
+
+## Альтернативные подходы
+
+<details>
+<summary>Почему не оставить `value`, `isLoading` и `error` отдельными полями?</summary>
+
+Невозможные сочетания остаются выразимыми, а булевых флагов становится всё больше (`isLoading`, `isFetching`, `isRefetching`) по мере того, как находятся новые случаи.
+
+</details>
+
+<details>
+<summary>Почему не сделать каждое чтение `Promise<T>`, который бросает ошибку при сбое?</summary>
+
+Для свежести нет места, а сбой отбрасывает последнее известное значение. Состояние, которое домен отказался моделировать, достаётся UI.
+
+</details>
+
+<details>
+<summary>Почему не сделать каждое чтение потоком?</summary>
+
+Это зеркальная ошибка. Use case, которому нужно одно значение, подписывается, берёт первое `ready` и отписывается — в каждом месте вызова. А для чтений, за которыми нет никакого потока (`isPinSet`, `getAccessToken`), придумывают поток из одного элемента.
+
+</details>
+
+<details>
+<summary>Почему не вернуть тип результата библиотеки кеширования?</summary>
+
+`QueryObserverResult` или `UseQueryResult` делает сторонний тип опубликованным контрактом, разносит библиотеку по всем экранам и кладёт зависимость времени выполнения в `contracts`, что запрещает [TD-0001](../td-0001-contracts-contain-types-only/).
+
+</details>
+
+<details>
+<summary>Почему не поле статуса рядом с всегда необязательным значением?</summary>
+
+`{ status, value?: T }` читается как объединение, но не сужается. Компилятор перестаёт требовать обработки каждого случая, а ради этого всё и делалось.
+
+</details>
+
+<details>
+<summary>Почему не отправлять загрузку и сбой событиями в шину?</summary>
+
+Порядок и сопоставление событий достаются потребителю, который собирает состояние руками: те же три разрозненных поля, только на слой дальше. Для чего нужна шина, говорит [TD-0009](../td-0009-notifications-go-to-the-bus/).
+
+</details>
+
+<details>
+<summary>Почему не один метод, который возвращает и снимок, и поток?</summary>
+
+Два способа прочитать одни и те же данные, которые согласованы только по договорённости.
+
+</details>
+
+## Связанные записи
+
+<CardGrid>
+  <RecordCard
+    id="TD-0001"
+    title="Контракты содержат только типы"
+    description="Почему тип результата библиотеки кеширования не может быть контрактом."
+    href="../td-0001-contracts-contain-types-only/"
+  />
+  <RecordCard
+    id="TD-0005"
+    title="Shared Kernel не знает о бизнесе"
+    description="Где лежит адаптер кеша — за общим портом."
+    href="../td-0005-shared-kernel-stays-business-agnostic/"
+  />
+  <RecordCard
+    id="TD-0009"
+    title="Уведомления идут в шину событий"
+    description="Второй канал доставки и как отличить один от другого."
+    href="../td-0009-notifications-go-to-the-bus/"
+  />
+  <RecordCard
+    id="TD-0010"
+    title="Команды не возвращают данных"
+    description="Ограничение исхода у Command и как читают результат записи."
+    href="../td-0010-commands-return-no-data/"
+  />
+  <RecordCard
+    id="TD-0012"
+    title="Репозиторий — идентичность, а не хранилище"
+    description="Порты состояния и запроса; репозиторий не строит Loadable."
+    href="../td-0012-what-a-repository-is/"
+  />
+  <RecordCard
+    id="TD-0016"
+    title="Один резолвер на эндпоинт"
+    description="Резолвер, из которого наполняется порт состояния или запроса."
+    href="../td-0016-one-resolver-per-endpoint/"
+  />
+  <RecordCard
+    id="TD-0018"
+    title="От core и инфраструктуры зависит только Composition Root"
+    description="Почему core не может импортировать адаптер библиотеки кеширования."
+    href="../td-0018-only-the-composition-root-depends-on-core-and-infrastructure/"
+  />
+  <RecordCard
+    id="TD-0025"
+    title="Одна таблица размещения порта и адаптера"
+    description="Где лежит адаптер, который строит Loadable."
+    href="../td-0025-a-port-and-its-adapter-have-one-placement-table/"
+  />
+</CardGrid>

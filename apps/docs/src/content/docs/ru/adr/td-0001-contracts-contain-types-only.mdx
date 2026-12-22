@@ -1,0 +1,450 @@
+---
+title: Контракты содержат только типы
+description: Библиотека contracts экспортирует типы и интерфейсы, а также два вида инертных констант — DI-токены и строковые enum. Поведения в ней нет, поэтому импорт типа не тянет за собой код.
+record: TD-0001-contracts-contain-types-only.md
+sidebar:
+  label: Контракты содержат только типы
+  attrs:
+    data-record: TD-0001
+---
+
+import { CardGrid, FileTree } from '@astrojs/starlight/components';
+import RecordCard from '../../../../components/RecordCard.astro';
+import RecordMeta from '../../../../components/RecordMeta.astro';
+import Signal from '../../../../components/Signal.astro';
+
+<RecordMeta enforced={['lint', 'review']}>
+  Каждая библиотека `type:contracts`: `shared/contracts` и `<domain>/contracts`
+</RecordMeta>
+
+:::tip[Коротко]
+Библиотека `contracts` экспортирует **типы и интерфейсы**. Кроме них — два вида **инертных констант**: DI-токены и строковые `enum`. В ней нет ни классов, ни функций, ни другого кода, который что-то делает. Поэтому потребитель, импортирующий из неё тип, получает тип и ничего сверх него.
+:::
+
+## Проблема
+
+Домен публикует язык: фасад, DTO, события. Этот язык импортируют другие домены и UI. Они должны делать это, не загружая код, который его реализует.
+
+Вспомогательная функция рядом с типом выглядит безобидно:
+
+```ts title="libs/orders/contracts/src/lib/dto/order.dto.ts"
+// ✗ функция рядом с DTO: contracts импортирует библиотеку и исполняет код
+import { formatDate } from '@acme/shared-utils';
+
+export interface OrderDto {
+  id: string;
+  placedAt: string;
+}
+
+export function formatPlacedAt(order: OrderDto): string {
+  return formatDate(order.placedAt);
+}
+```
+
+Как только в библиотеке `contracts` появляется исполняемый код, импорт одного типа тянет за собой граф модулей.
+
+- **Потребитель наследует зависимости, о которых не просил.** Всё, что импортирует функция, становится транзитивной зависимостью каждой библиотеки, читающей `OrderDto`.
+- **Сборщик больше не может считать библиотеку свободной от побочных эффектов.**
+- **Связь времени компиляции превращается в цикл времени выполнения.** Два домена, импортирующие типы друг друга, безвредны, пока эти импорты стираются. Когда в импортируемых модулях есть код, получается цикл.
+
+Двум вещам в опубликованном языке значение времени выполнения всё же нужно. Внедрению зависимостей нужно значение, по которому заводится привязка, а тип таким значением быть не может. Закрытому набору опубликованных значений — например, статусам, которыми может завершиться команда, — нужен и тип для проверки, и значение для сравнения.
+
+Ни то, ни другое не поведение. Токен и `enum` — инертные константы: у них нет побочных эффектов, они ничего не импортируют, и тестировать в них нечего.
+
+## Решение
+
+Библиотека `type:contracts` экспортирует типы и интерфейсы, а также два вида инертных констант: **DI-токены** и **строковые `enum`**. Больше ничего в ней не существует во время выполнения.
+
+| Конструкция | В `contracts` | Условие |
+| --- | --- | --- |
+| `type`, `interface` | Да | |
+| DI-токен | Да | В файле типа, для которого он служит ключом, под тем же именем, с приведением к `ServiceToken<T>` |
+| Строковый `enum` | Да | У каждого члена явный строковый инициализатор |
+| `class`, `function`, `namespace` с телом | Нет | |
+| Числовой `enum`, `const enum` | Нет | |
+| `*.spec.ts` | Нет | Поведения нет, тестировать нечего |
+
+Правило звучит как «никакого поведения», а не «никакого JavaScript на выходе». Библиотеку `contracts` компилирует `tsc`, как и любую другую библиотеку рабочего пространства, и отдельно её почти никогда не публикуют. Поэтому здесь неважно, переживает ли конструкция стирание типов, и `enum` разрешён.
+
+<FileTree>
+
+- libs/orders/contracts
+  - package.json объявляет `@tactical-ddd/core`
+  - src
+    - **index.ts** barrel-файл
+    - lib
+      - interfaces
+        - **orders-facade.interface.ts** тип фасада и его токен `$`
+      - dto
+        - order.dto.ts форма данных
+      - events
+        - order-placed.event.ts типы событий
+      - enums
+        - order-status.enum.ts один строковый `enum`
+      - types
+        - place-order-outcome.type.ts псевдонимы типов
+
+</FileTree>
+
+Два выделенных файла и зависимость в `package.json` пишет генератор `domain`. Папки и суффиксы остальных файлов заданы в [TD-0023](../td-0023-a-files-role-is-in-its-name/).
+
+## В коде
+
+### Одно имя для типа и его токена
+
+Токен объявляют через слияние объявлений: `type` и `const` носят одно имя. В позиции типа это имя — интерфейс. Как значение — объект, в котором лежит токен.
+
+Так генератор `shared-kernel` пишет порт транспорта в `shared/contracts` ([TD-0016](../td-0016-one-resolver-per-endpoint/)):
+
+```ts title="libs/shared/contracts/src/lib/interfaces/http-transport.interface.ts"
+import type {
+  HttpTransport as KernelHttpTransport,
+  ServiceToken,
+} from '@tactical-ddd/core';
+
+export type HttpTransport = KernelHttpTransport;
+
+export const HttpTransport = {
+  $: Symbol.for('shared/HttpTransport') as ServiceToken<HttpTransport>,
+};
+```
+
+Важны три детали.
+
+- **Порт и его токен лежат в одном файле под одним именем.** Потребитель импортирует один символ и использует его в обеих позициях.
+- **Тип — псевдоним, а не реэкспорт.** Реэкспортированное имя не может слиться с локальным `const` ([TD-0022](../td-0022-one-event-bus-per-composition-root/)).
+- **Импорт — только типов.** После компиляции в файле остаётся токен и больше ничего.
+
+```ts title="libs/orders/core/src/lib/infrastructure/resolvers/find-order.resolver.ts"
+import { HttpMethod, HttpResolver } from '@tactical-ddd/core';
+import { HttpTransport } from '@acme/shared-contracts';
+import { inject, injectable } from 'inversify';
+
+@injectable()
+export class FindOrderResolver extends HttpResolver<string, OrderDto> {
+  protected readonly method = HttpMethod.Get;
+
+  // одно имя: токен как значение, порт как тип
+  constructor(@inject(HttpTransport.$) transport: HttpTransport) {
+    super(transport);
+  }
+
+  protected url(id: string): string {
+    return `/orders/${id}`;
+  }
+}
+```
+
+### Токен типизирован без контейнера
+
+Приведение к `ServiceToken` связывает токен с типом, для которого он служит ключом, поэтому в месте разрешения аргумент типа не нужен:
+
+```ts
+// токен несёт тип: `transport` — это HttpTransport
+const transport = container.get(HttpTransport.$);
+```
+
+`ServiceToken` — тип из ядра ([TD-0017](../td-0017-inversify-is-the-container/)). В скомпилированный код он ничего не добавляет, и библиотека `contracts`, которая им пользуется, ничего не импортирует из пакета контейнера.
+
+```ts title="libs/orders/contracts/src/lib/interfaces/orders-facade.interface.ts" del={1-2,10} ins={3,11}
+import { ServiceIdentifier } from 'inversify';
+import type { Facade, Query } from '@tactical-ddd/core';
+import type { Facade, Query, ServiceToken } from '@tactical-ddd/core';
+
+export type OrdersFacade = Facade<{
+  queries: { orders(): Query<OrderDto[]> };
+}>;
+
+export const OrdersFacade = {
+  $: Symbol.for('orders/OrdersFacade') as ServiceIdentifier<OrdersFacade>,
+  $: Symbol.for('orders/OrdersFacade') as ServiceToken<OrdersFacade>,
+};
+```
+
+`import type` в первой строке не сделал бы её допустимой: нарушение — любой импорт из `inversify`. О форме с `type` сообщает то же правило ESLint, а его сообщение ссылается на TD-0017.
+
+`package.json` библиотеки объявляет `@tactical-ddd/core`. Импортируются только типы, но `@nx/dependency-checks` учитывает и такие импорты. Генераторы добавляют эту запись, когда создают библиотеку.
+
+### Закрытый набор значений — строковый `enum`
+
+`enum` даёт имя закрытому набору значений, который пересекает границу. Потребитель может перебрать его в `switch` с проверкой на полноту, а опечатка — ошибка компиляции.
+
+```ts title="libs/auth/contracts/src/lib/enums/verify-status.enum.ts"
+export enum VerifyStatus {
+  Verified = 'verified',
+  Rejected = 'rejected',
+}
+```
+
+У каждого члена явный строковый инициализатор. Другие формы `enum` не используются:
+
+```ts
+// ✗ числовой: принимает любое число, порождает обратное отображение
+//   и перенумеровывается, когда в середину вставляют член
+export enum OrderStatus {
+  Draft,
+  Placed,
+}
+
+// ✗ const enum: несовместим с isolatedModules
+export const enum PaymentMethod {
+  Card = 'card',
+  Cash = 'cash',
+}
+
+// ✗ enum как пространство имён для функций: функция в contracts
+export namespace VerifyStatus {
+  export function isFinal(status: VerifyStatus): boolean {
+    return status === VerifyStatus.Verified;
+  }
+}
+```
+
+Вспомогательная функция над `enum` относится к коду, который ею пользуется, — вне `contracts`.
+
+### Форма данных — интерфейс, а не класс
+
+У DTO нет поведения. Когда появляется правило о данных, правило уходит в домен, в `core`, а форма остаётся в `contracts`.
+
+```ts title="libs/orders/contracts/src/lib/dto/order.dto.ts" del={1-10} ins={11-14}
+export class OrderDto {
+  constructor(
+    readonly id: string,
+    readonly totalCents: number,
+  ) {}
+
+  get isFree(): boolean {
+    return this.totalCents === 0;
+  }
+}
+export interface OrderDto {
+  readonly id: string;
+  readonly totalCents: number;
+}
+```
+
+То же относится к `function` и к `namespace` с телом. Единственные значения, которые экспортирует библиотека `contracts`, — DI-токены и `enum`.
+
+### Ошибки пересекают границу как типы
+
+Потребителю, который обрабатывает ошибку, нужен её тип. Класс, который ошибку создаёт, лежит там, где её бросают: в `core` — для ошибки домена, в ядре — для `HttpError`.
+
+`shared/contracts` реэкспортирует `HttpError` из ядра как тип ([TD-0027](../td-0027-the-http-boundary-interceptors-by-multi-binding-and-one-http-error/)):
+
+```ts title="libs/shared/contracts/src/lib/interfaces/http-transport.interface.ts"
+import type { HttpError, HttpNext } from '@tactical-ddd/core';
+
+export type { HttpError, HttpNext };
+```
+
+```ts
+// ✗ реэкспорт значения: contracts загружает класс и модуль ядра
+export { HttpError } from '@tactical-ddd/core';
+```
+
+Сигнатура берёт тип из `@acme/shared-contracts`. Коду, который проверяет `instanceof`, нужен класс, и он берёт его из ядра:
+
+```ts title="libs/auth/core/src/lib/infrastructure/resolvers/sign-in.resolver.ts"
+import { HttpError } from '@tactical-ddd/core';
+
+// внутри SignInResolver
+protected override failure(error: unknown): unknown {
+  if (error instanceof HttpError && error.status === 401) {
+    return new SignInRejected(SignInFailure.WrongCredentials);
+  }
+  return error;
+}
+```
+
+Ошибка домена делится так же. Тип объявлен в `contracts`, класс — в `core`:
+
+```ts title="libs/payments/contracts/src/lib/types/payment-declined-error.type.ts"
+import type { DeclineReason } from '../enums/decline-reason.enum';
+
+export interface PaymentDeclinedError extends Error {
+  readonly reason: DeclineReason;
+}
+```
+
+```ts title="libs/payments/core/src/lib/domain/errors/payment-declined.error.ts"
+import { DomainError } from '@tactical-ddd/core';
+
+import type { DeclineReason, PaymentDeclinedError } from '@acme/payments-contracts';
+
+export class PaymentDeclined extends DomainError implements PaymentDeclinedError {
+  constructor(readonly reason: DeclineReason) {
+    super('PaymentDeclinedError', `Payment declined: ${reason}`);
+  }
+}
+```
+
+:::caution[Из ядра — `import type`, но не значение]
+Ядро экспортирует и значения: `HttpMethod`, `HttpError`, `outcome()`. Библиотека `contracts` импортирует только их типы. Код, которому нужно значение, импортирует его из `@tactical-ddd/core` в той библиотеке, где он исполняется.
+:::
+
+### Без spec-файлов
+
+В библиотеке `contracts` нет `*.spec.ts`, потому что в ней нечему исполняться. Генераторы создают её без средства запуска тестов.
+
+Если типу нужна проверка, её записывают через `@ts-expect-error`. Компилятор проверяет эту строку при каждой сборке и останавливает сборку, когда строка перестаёт быть ошибкой:
+
+```ts
+// @ts-expect-error — команда не может завершаться DTO
+type PlaceOrderResult = Command<OrderDto>;
+```
+
+## Признаки нарушения
+
+Нарушения бывают трёх видов. Библиотека выходит за пределы своего слоя: импортирует библиотеку, которая не `contracts`, значение из ядра или пакет контейнера. В библиотеке появляется поведение: класс, функция, `enum` с числовыми членами или с прикреплёнными функциями, spec-файл, который проверяет, что делает код. Токен лежит там, откуда потребители не могут его импортировать: в `core`, рядом с классом, реализующим тип.
+
+<Signal
+  by="lint"
+  rule={[
+    {
+      id: '@nx/enforce-module-boundaries',
+      message:
+        'A project tagged with "type:contracts" can only depend on libs tagged with "type:contracts"',
+    },
+    {
+      id: '@tactical-ddd/contracts-types-only',
+      message:
+        'TD-0001: a value import from @tactical-ddd/core in a contracts library, which holds types, DI tokens and string enums only — import the kernel types with import type, and use the kernel values in the core library',
+    },
+  ]}
+>
+  Библиотека `contracts` импортирует что-то кроме другой библиотеки `type:contracts` и типов из `@tactical-ddd/core`: `from '@acme/shared-utils'` или `export { HttpError } from '@tactical-ddd/core'`.
+
+  Перенести код, которому нужен импорт, в ту библиотеку, где он исполняется. Из ядра импортировать через `import type`.
+</Signal>
+
+<Signal
+  by="lint"
+  rule={{
+    id: '@tactical-ddd/contracts-types-only',
+    message:
+      "TD-0001: a value import of inversify in a contracts library, which declares no injectable and no binding — move the import to the core library, whose ContainerModule binds the contract's token",
+  }}
+>
+  Любой импорт из `inversify` в библиотеке `contracts`.
+
+  Типизировать токен типом `ServiceToken` из `@tactical-ddd/core`. Декораторы и привязки относятся к `core`.
+</Signal>
+
+<Signal
+  by="lint"
+  rule={{
+    id: '@tactical-ddd/contracts-types-only',
+    message:
+      'TD-0001: a class or function in a contracts library — move it to core/src/lib/domain/ (or the use case it serves) and keep a type or interface here',
+  }}
+>
+  В библиотеке `contracts` встречается ключевое слово `class` или `function`.
+
+  Оставить здесь интерфейс или тип. Поведение перенести в `core`: в `core/src/lib/domain/` или в use case, которому оно служит.
+</Signal>
+
+<Signal
+  by="lint"
+  rule={{
+    id: '@tactical-ddd/contracts-types-only',
+    message:
+      'TD-0001: a numeric enum member, or an enum merged with a namespace of helpers, in a contracts library — give every member an explicit string initializer and move the helpers to the core library',
+  }}
+>
+  `enum` с числовым членом или `enum`, который служит пространством имён для вспомогательных функций.
+
+  Дать каждому члену явный строковый инициализатор. Функции перенести в `core`.
+</Signal>
+
+<Signal by="review">
+  DI-токен объявлен в `core` рядом с реализацией.
+
+  Объявить токен в файле типа, для которого он служит ключом, под тем же именем. Для интерфейса, которым пользуются другие библиотеки, это файл `.interface.ts` в `contracts`.
+</Signal>
+
+<Signal by="review">
+  В библиотеке `contracts` появляется spec-файл, который проверяет поведение, а не типы.
+
+  Проверяемому поведению здесь не место. Перенести его вместе со spec-файлом в библиотеку, которой оно принадлежит.
+</Signal>
+
+:::note[Токен порта в `core` — не этот признак]
+Потребитель может импортировать `contracts` и не может импортировать `core`. Поэтому токен, объявленный в файле класса, недоступен коду, который должен его внедрять. Порт, которым пользуется только `core`, — другой случай: его токен лежит в собственном файле порта `.port.ts`, рядом с типом ([TD-0025](../td-0025-a-port-and-its-adapter-have-one-placement-table/)).
+:::
+
+## Альтернативные подходы
+
+<details>
+<summary>Почему не использовать в качестве контрактов абстрактные классы?</summary>
+
+Абстрактный класс навязывает наследование каждой реализации и порождает исполняемый код. Тестовый двойник при этом тяжелее, чем литерал объекта.
+
+</details>
+
+<details>
+<summary>Почему не обойтись без слоя contracts и не зависеть от интерфейсов, объявленных в `core`?</summary>
+
+Импорт типа затянул бы библиотеку с реализацией в граф потребителя. Это та самая связанность, ради устранения которой слой существует.
+
+</details>
+
+<details>
+<summary>Почему не сделать контракты библиотеками из одних `.d.ts`?</summary>
+
+Времени выполнения в них не было бы совсем, но и DI-токены объявить было бы негде. Они переехали бы в `core`, куда потребители не дотягиваются.
+
+</details>
+
+<details>
+<summary>Почему не использовать объекты `as const` вместо `enum`?</summary>
+
+Объект `as const` стирается при компиляции и типизирован структурно, поэтому сырое `'verified'` из JSON принимается без приведения. Но он стоит двух объявлений на каждый набор и `typeof X.Member` в каждой обобщённой позиции. Взамен он даёт возможность запускать несобранный код в среде, которая только стирает типы, а скомпилированной и неопубликованной библиотеке это не нужно. К выбору вернутся, если TypeScript сам перестанет порождать код для `enum`, то есть если `erasableSyntaxOnly` станет значением по умолчанию. Миграция механическая.
+
+</details>
+
+## Связанные записи
+
+<CardGrid>
+  <RecordCard
+    id="TD-0002"
+    title="Фасад — единственная публичная поверхность"
+    description="Что публикуют контракты."
+    href="../td-0002-facade-is-the-only-public-surface/"
+  />
+  <RecordCard
+    id="TD-0003"
+    title="Между доменами — через contracts"
+    description="Почему другие домены видят только этот слой."
+    href="../td-0003-cross-domain-through-contracts/"
+  />
+  <RecordCard
+    id="TD-0010"
+    title="Команды не возвращают данных"
+    description="Enum'ы статусов, из которых собираются исходы."
+    href="../td-0010-commands-return-no-data/"
+  />
+  <RecordCard
+    id="TD-0016"
+    title="Один резолвер на эндпоинт"
+    description="Порт HttpTransport из примера с токеном."
+    href="../td-0016-one-resolver-per-endpoint/"
+  />
+  <RecordCard
+    id="TD-0017"
+    title="inversify — контейнер"
+    description="Контейнер, под который типизирован токен."
+    href="../td-0017-inversify-is-the-container/"
+  />
+  <RecordCard
+    id="TD-0022"
+    title="Одна шина событий на Composition Root"
+    description="Второй общий токен той же формы и объяснение, почему тип — псевдоним."
+    href="../td-0022-one-event-bus-per-composition-root/"
+  />
+  <RecordCard
+    id="TD-0027"
+    title="HTTP-граница: интерсепторы и одна HttpError"
+    description="HttpError из ядра, реэкспортированная только как тип."
+    href="../td-0027-the-http-boundary-interceptors-by-multi-binding-and-one-http-error/"
+  />
+</CardGrid>

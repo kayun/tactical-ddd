@@ -1,0 +1,630 @@
+---
+title: inversify is the container
+description: inversify 8 is the dependency injection container. Each domain declares its bindings in a container module of its core library, and the application creates the one Container in its composition root.
+record: TD-0017-inversify-is-the-container.md
+sidebar:
+  label: inversify is the container
+  attrs:
+    data-record: TD-0017
+---
+
+import { CardGrid } from '@astrojs/starlight/components';
+import RecordCard from '../../../components/RecordCard.astro';
+import RecordMeta from '../../../components/RecordMeta.astro';
+import Signal from '../../../components/Signal.astro';
+
+<RecordMeta enforced={['lint', 'check', 'review']}>
+  How a domain's classes are registered for dependency injection, what the `core` and `features` barrels export, where the one `Container` lives, and how React, Vue and Lit reach it
+</RecordMeta>
+
+:::tip[In short]
+**inversify 8** is the container. A domain lists its bindings in a `ContainerModule` in `core` and exports that module and a start hook, nothing else. The application creates **exactly one `Container`**, in `initAppContainer()`, loads every module and starts the domains. A screen resolves the facade's token through a thin bridge for React, Vue or Lit.
+:::
+
+## The problem
+
+A facade needs use cases, a use case needs a port, a port needs an adapter. Something has to build that graph. Left unnamed, each workspace answers on its own.
+
+```ts
+// ✗ a screen library builds the domain by hand
+const facade = new CoreOrdersFacade(
+  new PlaceOrderUseCase(new HttpOrderRepository(transport)),
+);
+```
+
+- **The `core` barrel has to export its internals**, so the facade stops being the only public surface ([TD-0002](../td-0002-facade-is-the-only-public-surface/)).
+- **The constructors are written twice**: in the class and at every place that builds it.
+- **Nobody owns the lifetime.** Two screens that build the facade get two copies of its state, and nothing stops what they started.
+- **The answers drift**: which container, which decorators, where the hook over the facade comes from.
+
+The shape below ran in one workspace for a year; the disposer, the singleton scope and the config port implemented by the application come from there.
+
+## The decision
+
+inversify, the `^8` line, is the container. It is framework-agnostic, has `ContainerModule` for per-domain bindings and singleton, transient and request scopes, and version 8 needs no `reflect-metadata` import.
+
+| Part | Where it lives | Rule |
+| --- | --- | --- |
+| DI token | Beside the type it keys | `Symbol.for('<context>/<Name>') as ServiceToken<Name>` |
+| Classes | `core` | `@injectable()`, and `@inject(…)` on every constructor parameter |
+| Domain bindings | `core/src/lib/<name>-core.module.ts` | `<name>CoreModule`, all singletons, and `start<Name>` |
+| Screen-flow bindings | `features/src/lib/<name>-features.module.ts` | `<name>FeaturesModule`: factories over facade tokens |
+| The container | `apps/<app>/src/composition-root.ts` | `initAppContainer()`, the only `new Container()` |
+| Framework bridge | `@tactical-ddd/react`, `vue`, `lit` | Hands the container to the UI and resolves a token |
+| Module spec | Beside every `*.module.ts` | Loads the module into a fresh container |
+
+The `domain` generator writes the modules, their specs and the hook over the facade; `composition-root` writes the root and its spec:
+
+```sh
+npx nx g @tactical-ddd/nx:composition-root --project=shop --preset=react
+```
+
+## In code
+
+### A token names its owner and carries its type
+
+A token is a registered symbol cast to `ServiceToken` of the type it resolves to. It sits beside that type, in the `$` field.
+
+```ts title="libs/orders/core/src/lib/application/ports/clock.port.ts" del={6} ins={7}
+import type { ServiceToken } from '@tactical-ddd/core';
+
+export type ClockPort = Readonly<{ now(): Date }>;
+
+export const ClockPort = {
+  $: Symbol.for('ClockPort'),
+  $: Symbol.for('orders/ClockPort') as ServiceToken<ClockPort>,
+};
+```
+
+- **The cast carries the type.** `container.bind`, `container.get`, `@inject` and `useInjection` infer it from the token.
+- **The import is type-only** and joins the file's existing type import of the kernel. `contracts` and `ports` import nothing from `inversify`.
+- **The key starts with its owner**: the value of the library's `domain:` tag ([TD-0019](../td-0019-libraries-are-organised-by-bounded-context/)), or `shared/` in the shared kernel (`shared/HttpTransport`). `Symbol.for` reads one registry per JavaScript realm: two contexts with the bare key `'ClockPort'` would hold the same symbol, and binding one would answer the other's `container.get`.
+
+:::note[Migrations for workspaces created before 0.6.0]
+`context-scoped-tokens` prefixes each bare key at its declaration and at every other `Symbol.for(` of it; for a key with two owners the other uses are logged, not guessed. `kernel-service-token` moves token casts from inversify's `ServiceIdentifier` to `ServiceToken` and declares `@tactical-ddd/core` where missing. It keeps `inversify` and logs the `nx lint --fix` that removes it where unused; a file that uses `ServiceIdentifier` otherwise is logged and left.
+:::
+
+### Classes, the module and the start hook
+
+Inside `core` a class is `@injectable()` and every constructor parameter carries `@inject`, one typed by a class included. An `import type` then cannot silently break the binding, and esbuild, SWC and vitest resolve the graph without design-time metadata.
+
+```ts title="libs/orders/core/src/lib/application/use-cases/place-order.use-case.ts" del={5} ins={6}
+@injectable()
+export class PlaceOrderUseCase implements UseCase<[PlaceOrderDto], Promise<void>> {
+  constructor(
+    @inject(OrderRepositoryPort.$) private readonly orders: OrderRepositoryPort,
+    private readonly reserveStock: ReserveStockUseCase,
+    @inject(ReserveStockUseCase) private readonly reserveStock: ReserveStockUseCase,
+  ) {}
+}
+```
+
+The module binds ports to adapters, use cases to themselves, the domain's HTTP interceptors on `HttpInterceptor.$` ([TD-0027](../td-0027-the-http-boundary-interceptors-by-multi-binding-and-one-http-error/)) and the facade token to `Core<Name>Facade`.
+
+```ts title="libs/orders/core/src/lib/orders-core.module.ts"
+export const ordersCoreModule = new ContainerModule(
+  (options: ContainerModuleLoadOptions) => {
+    options
+      .bind(OrderRepositoryPort.$)
+      .to(HttpOrderRepository)
+      .inSingletonScope();
+    options.bind(PlaceOrderUseCase).toSelf().inSingletonScope();
+    options.bind(OrdersFacade.$).to(CoreOrdersFacade).inSingletonScope();
+  },
+);
+
+export const startOrders = (container: Container): (() => void) => {
+  // a missing binding fails here, at start-up, not on the first screen
+  container.get(OrdersFacade.$);
+
+  const session = container.get(OrderSessionService);
+  session.start();
+  return () => session.stop();
+};
+```
+
+- **Every binding is a singleton.** A transient facade would duplicate the actors it publishes. A binding that must be transient says why in a comment.
+- **A module never binds another domain's token.** A use case of payments injects `OrdersFacade.$` from `@acme/orders-contracts`; the composition root loads both modules ([TD-0003](../td-0003-cross-domain-through-contracts/)).
+- **`start<Name>` starts the long-lived actors** and returns the function that stops them, in reverse order; a second call stops nothing twice. It attaches nothing to the transport. The application calls it once, after the modules are loaded and before the first screen, and keeps the disposer.
+- **The barrel is `export * from './lib/orders-core.module'`** and nothing else. The module binds `CoreOrdersFacade`, so no consumer needs the class, a use case or a port.
+- **A spec constructs a class with `new`** and hand-written doubles. One that needs the container builds a fresh one and binds constants.
+
+A facade carries no lifecycle. Starting and stopping belong to `start<Name>` and its disposer; a facade method would let every consumer do it.
+
+```ts title="libs/orders/contracts/src/lib/interfaces/orders-facade.interface.ts" del={3}
+export type OrdersFacade = Facade<{
+  commands: {
+    initialize(): Command;
+    placeOrder(input: PlaceOrderDto): Command;
+  };
+}>;
+```
+
+A domain command that only sounds like a lifecycle method, such as "end the session", is a facade command of its own ([TD-0010](../td-0010-commands-return-no-data/)). The facade token is never injected with the class type, `@inject(OrdersFacade.$) orders: CoreOrdersFacade`, to reach such a method.
+
+### `features` and the bridges
+
+`<name>FeaturesModule` binds screen-flow factories that take facade tokens from `contracts`, and nothing from `core`. The generated `features` library also wraps the bridge once and resolves the facade there:
+
+```ts title="libs/orders/features/src/lib/hooks/use-orders-facade.ts"
+import { useInjection } from '@tactical-ddd/react';
+
+import { OrdersFacade } from '@acme/orders-contracts';
+
+export const useOrdersFacade = (): OrdersFacade =>
+  useInjection(OrdersFacade.$);
+```
+
+Vue gets the same composable; Lit gets `<Name>FacadeController`, which extends `InjectionController`. The barrel exports the module and this wrapper. Under the `none` preset the generator writes neither: there is no bindings package to build on. A screen hands what the facade publishes to `useWatch` or a `WatchController` ([TD-0008](../td-0008-value-and-freshness-are-one-state/)).
+
+The bridges live in the runtime packages:
+
+- `@tactical-ddd/react`: `DIProvider`, `useInjection(token)` and `useContainer(select?)`. The selector runs once per mount, for what no single token answers: a screen flow's machine built from its factory. It resolves; it never binds or loads.
+- `@tactical-ddd/vue`: `diPlugin`, which provides the container under the `DI_CONTAINER` injection key, and `useInjection(token)`.
+- `@tactical-ddd/lit`: `provideContainer(element, container)`, a context that crosses shadow roots, and `InjectionController`, which resolves the token when its `value` is read.
+
+All three keep `inversify` in `peerDependencies` and import only its types. The token carries the type, so no call repeats it:
+
+```ts del={1,3} ins={2,4}
+const orders = useInjection<OrdersFacade>(OrdersFacade.$);
+const orders = useInjection(OrdersFacade.$);
+const flow = useContainer().get(CheckoutFlowFactory).create();
+const flow = useContainer((c) => c.get(CheckoutFlowFactory).create());
+```
+
+### The composition root
+
+`initAppContainer()` lives in `composition-root.ts` at the application's source root.
+
+```ts title="apps/shop/src/composition-root.ts"
+export const initAppContainer = (): AppContainer => {
+  const container = new Container();
+
+  // 1. Before any module: the event bus, the shared adapters,
+  //    the config ports, the shared interceptors
+  const bus = new DomainEventBus<AppEvent>({
+    onError: (error, event) => console.error({ eventType: event.type, error }),
+  });
+  container.bind(EventBus.$).toConstantValue(bus);
+  container.bind(HttpTransport.$).to(FetchHttpTransport).inSingletonScope();
+  container.bind(FetchHttpTransportConfigPort.$).toConstantValue({
+    getFetchHttpTransportConfig: () => ({ baseUrl: 'https://api.example.com/' }),
+  });
+  container.bind(OrdersConfigPort.$).toConstantValue({
+    getOrdersConfig: () => ({ pageSize: 20 }),
+  });
+
+  // 2. Domain modules; their order is the order of their interceptors
+  container.load(ordersCoreModule, paymentsCoreModule, ordersFeaturesModule);
+
+  // 3. Start hooks; dispose runs their disposers in reverse, once
+  const disposers = [startOrders(container), startPayments(container)];
+  let disposed = false;
+
+  return {
+    container,
+    dispose: () => {
+      if (disposed) return;
+      disposed = true;
+      [...disposers].reverse().forEach((dispose) => dispose());
+    },
+  };
+};
+```
+
+No other non-testing file imports a `core` module, a start hook, a `features` module, an `infrastructure-<platform>` module or a shared adapter ([TD-0018](../td-0018-only-the-composition-root-depends-on-core-and-infrastructure/)). The bus is bound first ([TD-0022](../td-0022-one-event-bus-per-composition-root/)). `OrdersConfigPort` is declared in the domain's `ports` library ([TD-0024](../td-0024-a-contexts-ports-live-in-its-ports-library/); [TD-0025](../td-0025-a-port-and-its-adapter-have-one-placement-table/), row 4), so the application binds its config without importing `core` for a type.
+
+The generator never overwrites an existing root; it lists, in a warning, the modules that root does not load. In a root it creates:
+
+- It loads every `<name>CoreModule`, by context name, then each domain's `features` library of the application's platform, else a platform-free one ([TD-0020](../td-0020-platform-specific-layers-are-separate-libraries/), [TD-0021](../td-0021-platform-boundaries-are-tag-rules/)). One of another platform is left out and logged; an application with no platform tag and several candidates gets none, with a warning.
+- It binds the transport and its config port when `shared/infrastructure` exports the adapter and the shared contracts exist; otherwise the two bindings are comments ([TD-0026](../td-0026-the-shared-kernel-scaffolds-a-fetch-http-transport/)). The application sets `baseUrl`.
+- It loads no `infrastructure-<platform>` module and binds no domain config port: those are the application's to add.
+
+The application hands the container to its UI once: React mounts `DIProvider`, Vue installs `diPlugin`, Lit calls `provideContainer` before the module that defines its root element is loaded.
+
+### A spec beside every module
+
+Every `*.module.ts` has `<module-file>.spec.ts` beside it ([TD-0023](../td-0023-a-files-role-is-in-its-name/)). It builds a fresh container, loads the module beside it and resolves what the module binds; the `core` spec resolves the facade.
+
+```ts title="libs/orders/core/src/lib/orders-core.module.spec.ts"
+const container = new Container();
+// what the module does not bind itself is a constant double
+container.bind(HttpTransport.$).toConstantValue({ send: jest.fn() });
+container.load(ordersCoreModule);
+
+expect(container.get(OrdersFacade.$)).toBeInstanceOf(CoreOrdersFacade);
+```
+
+- The change that adds a binding adds the line that resolves it. A new module comes with its spec; a deleted one takes its spec with it. A module that binds nothing yet asserts that `load` does not throw.
+- The spec never loads another library's module or the composition root: an outside dependency is a double bound with `toConstantValue`.
+- A module library's test config carries no `passWithNoTests`. A library with a test runner and no code yet (`shared/utils`, a shared `ui-<platform>`) keeps it.
+
+:::caution[A fixture, not a second root]
+One container per test, only the module beside it, imported by nothing. So the module spec is the one file outside `composition-root.ts` and a `type:testing` library that may import a `*.module.ts` and call `container.load(` and `container.get(`, in `features` too.
+:::
+
+### Manifests, the compiler and the test runner
+
+- **A library declares in its `package.json` what its files import.** `contracts` declares `@tactical-ddd/core`; `core` its `contracts`, the kernel and `inversify`; a scaffolded `features` its `contracts`, `inversify` and the bindings package; `infrastructure-<platform>` declares `inversify`; `ports` nothing until its first port brings the kernel. Its context's `ports` is declared from the first file that imports it. A generator never removes an `inversify` an earlier release declared.
+- **A sibling library is declared as `workspace:*`** (`*` under npm), never at its manifest version.
+- **The workspace declares `inversify` once.** The generators add it only when absent, so a pinned range is never bumped. A major below 8 is a warning, and the libraries then declare the supported range: the generated code uses the v8 API (`ContainerModuleLoadOptions`, synchronous `load`).
+- **The `composition-root` generator declares in the application's `package.json` what a root it creates imports**: `inversify`, every `core` and `features` library it loads, the kernel and shared contracts with the live bus, the shared infrastructure with the live transport, and each `contracts` package the root spec imports. Beside an existing root the generator declares nothing.
+- **The generators write the compiler settings**: `experimentalDecorators`, `emitDecoratorMetadata` and an `exports`-aware `moduleResolution`, because inversify publishes an `exports` map only. Nothing imports `reflect-metadata`.
+
+inversify and `@tactical-ddd/*` ship ESM only, so a jest project compiles inversify, and the kernel and the bindings where it imports them as values, and does not skip them with the rest of `node_modules`:
+
+```ts title="libs/orders/core/jest.config.cts"
+module.exports = {
+  transformIgnorePatterns: [
+    'node_modules/(?!(inversify|@inversifyjs|@tactical-ddd/core)/)',
+  ],
+};
+```
+
+## Signals of a violation
+
+The violations fall into four kinds. A container is created, loaded or read outside the composition root. A library exposes or binds what is not its own: internals in the `core` barrel, another domain's facade token, a lifecycle method on a facade. A token or an injection leaves the fixed shape. A module has no spec that loads it.
+
+<Signal
+  by="lint"
+  rule={{
+    id: '@tactical-ddd/container-in-composition-root-only',
+    message:
+      'TD-0017: new Container() outside composition-root.ts creates a second container — put the bindings in the module of the library, which initAppContainer() loads',
+  }}
+>
+  `new Container(` outside `composition-root.ts`, a spec or a `type:testing` library.
+
+  Put the bindings in the library's module. The composition root loads it.
+</Signal>
+
+<Signal
+  by="lint"
+  rule={[
+    {
+      id: '@tactical-ddd/no-container-in-features',
+      message:
+        'TD-0017: container.get( in a features library outside a useContainer selector — resolve the facade with use<Name>Facade(), or pass a selector to useContainer',
+    },
+    {
+      id: '@nx/enforce-module-boundaries',
+      message:
+        'A project tagged with "type:features" can only depend on libs tagged with "type:contracts", "type:utils", "type:ui", "type:testing", "type:features"',
+    },
+  ]}
+>
+  `container.load(` or `toDynamicValue(` in a `features` library; `container.get(` there outside a `useContainer` selector (the module spec excepted); `new SomeCoreClass(` outside that class's `core` library.
+
+  Resolve the facade through `use<Name>Facade()`. What needed the `core` class becomes a facade method.
+</Signal>
+
+<Signal
+  by="lint"
+  rule={{
+    id: '@tactical-ddd/core-barrel-exports-the-module',
+    message:
+      "TD-0017: the core barrel exports the adapter './lib/infrastructure/repositories/http-order.repository' — keep it inside the library and bind it to its port in <name>-core.module.ts",
+  }}
+>
+  A `core` barrel exporting a `.facade`, `.use-case`, `.port`, `.repository`, `.resolver` or `.interceptor` file.
+
+  Leave the export of the module file and nothing else.
+</Signal>
+
+<Signal
+  by="lint"
+  rule={{
+    id: '@tactical-ddd/bind-own-facade-only',
+    message:
+      'TD-0017: paymentsCoreModule binds OrdersFacade.$, the facade token of another domain — inject OrdersFacade.$ and let the composition root load ordersCoreModule, which binds it',
+  }}
+>
+  `bind(<Other>Facade.$)` in a module of a different domain.
+
+  Remove the binding and inject the token. The composition root loads the module that binds it.
+</Signal>
+
+<Signal
+  by="lint"
+  rule={{
+    id: '@tactical-ddd/inject-every-constructor-parameter',
+    message:
+      'TD-0017: the constructor parameter reserveStock of PlaceOrderUseCase has no @inject — add @inject(Token.$), or @inject(SomeClass) for a parameter typed by a class',
+  }}
+>
+  A constructor parameter in `core` without `@inject` beside it.
+
+  Add `@inject(Token.$)`, or `@inject(SomeClass)` for a parameter typed by a class.
+</Signal>
+
+<Signal
+  by="lint"
+  rule={[
+    {
+      id: '@tactical-ddd/contracts-types-only',
+      message:
+        'TD-0017: an import from inversify in a contracts library, which stays free of the container — type the token with ServiceToken from an import type of @tactical-ddd/core',
+    },
+    {
+      id: '@tactical-ddd/ports-types-only',
+      message:
+        'TD-0017: an import from inversify in a ports library, which stays free of the container — type the token with ServiceToken from an import type of @tactical-ddd/core',
+    },
+  ]}
+>
+  Any import from `inversify` in a `contracts` or `ports` library.
+
+  Type the token with `ServiceToken`. A value import there also breaks [TD-0001](../td-0001-contracts-contain-types-only/): move that code to `core`.
+</Signal>
+
+<Signal
+  by="lint"
+  rule={{
+    id: '@tactical-ddd/no-config-port-in-contracts',
+    message:
+      'TD-0017: the type OrdersConfigPort declares a config port in a contracts library, which only holds what other contexts may use — declare it in libs/<context>/ports/src/lib/<x>-config.port.ts, which nx g @tactical-ddd/nx:port --placement=config writes, or beside its shared adapter in libs/shared/infrastructure*/src/lib/',
+  }}
+>
+  A `*ConfigPort` declared in a `contracts` library.
+
+  Move it to the domain's `ports` library.
+</Signal>
+
+<Signal
+  by="lint"
+  rule={{
+    id: '@tactical-ddd/token-typed-as-service-token',
+    message:
+      "TD-0017: the token Symbol.for('ClockPort') is not cast as ServiceToken<T>, so bind, get and @inject cannot infer what it resolves to — cast it as ServiceToken<X> with import type { ServiceToken } from \u0027@tactical-ddd/core\u0027, as nx g @tactical-ddd/nx:domain and nx g @tactical-ddd/nx:port write it",
+  }}
+>
+  A `Symbol.for(` token without `as ServiceToken<`.
+
+  Add the cast to `ServiceToken` of the type the token resolves to.
+</Signal>
+
+<Signal
+  by="lint"
+  rule={{
+    id: '@tactical-ddd/no-explicit-injection-type',
+    message:
+      'TD-0017: useInjection has an explicit type argument, which can disagree with the token — drop it, OrdersFacade.$ already carries the type',
+  }}
+>
+  `useInjection(` or `new InjectionController(` with an explicit type argument.
+
+  Remove the type argument. The token already carries it.
+</Signal>
+
+<Signal
+  by="lint"
+  rule={{
+    id: '@tactical-ddd/no-http-in-start-hook',
+    message:
+      'TD-0017: the start hook startOrders names HttpInterceptor — bind the interceptor on HttpInterceptor.$ in ordersCoreModule; the hook starts long-lived actors only',
+  }}
+>
+  A start hook or its disposer that names `HttpInterceptor` or the transport.
+
+  Bind the interceptor on `HttpInterceptor.$` in the module.
+</Signal>
+
+<Signal
+  by="lint"
+  rule={{
+    id: '@tactical-ddd/token-key-names-its-owner',
+    message:
+      "TD-0017: the token key 'ClockPort' has no owner prefix, so another context's token of the same key gets the same Symbol.for symbol — key it 'orders/ClockPort', as the generators write it; the migration context-scoped-tokens prefixes the keys of an older workspace",
+  }}
+>
+  A `Symbol.for('<Name>')` token key without its owner prefix (`<context>/` or `shared/`).
+
+  Prefix the key with the context name, or with `shared/` in the shared kernel.
+</Signal>
+
+<Signal
+  by="lint"
+  rule={{
+    id: '@tactical-ddd/module-spec-loads-its-sibling',
+    message:
+      'TD-0017: orders-core.module.spec.ts loads paymentsCoreModule, a module other than the one beside it — bind what the module does not bind as a double with toConstantValue',
+  }}
+>
+  A module spec importing a `*.module` other than its sibling, or `composition-root`; `container.load(` or an import of a `*.module` in any other `libs/**` file outside a `type:testing` library.
+
+  Bind the outside dependency as a double. Leave loading modules to the composition root.
+</Signal>
+
+<Signal
+  by={['lint', 'check']}
+  rule={[
+    {
+      id: '@tactical-ddd/no-reflect-metadata',
+      message:
+        'TD-0017: an import of reflect-metadata, a metadata polyfill inversify 8 does not need — delete the import and put nothing in its place; the experimentalDecorators and emitDecoratorMetadata settings the generators write into the tsconfig are all @injectable() needs',
+    },
+    'no-inversify-react',
+  ]}
+>
+  `import 'reflect-metadata'` anywhere, or `inversify-react` in a `package.json`.
+
+  Delete the import. Remove the dependency and use the bridge of `@tactical-ddd/react`.
+</Signal>
+
+<Signal
+  by={['lint', 'review']}
+  rule={{
+    id: '@tactical-ddd/no-lifecycle-on-facade',
+    message:
+      'TD-0017: OrdersFacade declares initialize, so every consumer of the facade could start or stop the domain — start and stop the domain in start<Name> and the disposer it returns, which only composition-root.ts calls; a domain command that sounds like one is a facade command named for what it does',
+  }}
+>
+  `initialize`, `start`, `stop`, `shutdown` or `dispose` on a `<Name>Facade` interface in `contracts` or on a role it is the intersection of; a facade token injected with a concrete class type.
+
+  Move the work to `start<Name>` and its disposer. Type the injected field with the facade interface; review finds the class type.
+</Signal>
+
+<Signal by="check" rule="inversify-range">
+  An `inversify` range below `^8` in a generated `package.json`.
+
+  Declare the `^8` line. The generated modules use the v8 API.
+</Signal>
+
+<Signal by="check" rule="module-spec-present">
+  A `*.module.ts` under `libs/**` with no sibling `*.module.spec.ts` in a library that has a `test` target; a module spec without `container.load(` or `expect(`; a `core` module spec without `container.get(<Name>Facade.$)`.
+
+  Add the spec: load the module into a fresh container and resolve what it binds.
+</Signal>
+
+<Signal by="check" rule="module-spec-resolves-bindings">
+  A diff adding `bind(` to a `*.module.ts` without touching its `*.module.spec.ts`: a token the module binds and its spec never resolves.
+
+  Add the line that resolves the new binding to the spec.
+</Signal>
+
+<Signal by="check" rule="module-library-without-pass-with-no-tests">
+  `passWithNoTests` in the jest or vitest config of a library that has a `*.module.ts`.
+
+  Remove the key. It would hide a module spec deleted by mistake.
+</Signal>
+
+## Alternative approaches
+
+<details>
+<summary>Why not use React Context or Vue `provide`/`inject` as the container?</summary>
+
+No lifecycle, no scopes, and the business logic becomes tied to the framework's render tree: a use case could not be tested or run without it.
+
+</details>
+
+<details>
+<summary>Why not pick TSyringe, Awilix or a home-grown container?</summary>
+
+TSyringe has no modules: every application would list every binding of every domain. Awilix resolves by parameter name, which breaks under minification, and its string key loses the token's type. A home-grown container is more code than the domains it would serve.
+
+</details>
+
+<details>
+<summary>Why not type tokens with inversify's `ServiceIdentifier`, or leave them untyped?</summary>
+
+With `ServiceIdentifier`, `contracts` and `ports` would import and declare the container package to type an inert constant. With an untyped token, every `container.get` and `useInjection` would repeat the generic, and a wrong one would compile.
+
+</details>
+
+<details>
+<summary>Why not export `Core<Name>Facade` from the barrel, or let `features` bind what it needs from `core`?</summary>
+
+A consumer that can import the class will `new` it, and the module stops being the one place the domain is wired. Binding from `features` was tried in the field: constructors were written twice, the `core` barrel exported its internals, and the feature library became the composition root of a domain it should only consume.
+
+</details>
+
+<details>
+<summary>Why not let the start hook attach transport policies?</summary>
+
+It would reach the interceptor point only through the concrete adapter class, which `core` may not name, and teardown would join every domain's lifecycle for something the container composes ([TD-0027](../td-0027-the-http-boundary-interceptors-by-multi-binding-and-one-http-error/)).
+
+</details>
+
+<details>
+<summary>Why not depend on `inversify-react` and a Vue equivalent?</summary>
+
+They pin a container major and add hooks the architecture has no use for, and the bridge is fifteen lines.
+
+</details>
+
+<details>
+<summary>Why not leave the container unnamed in the records?</summary>
+
+The workspaces that tried diverged on every question this record answers.
+
+</details>
+
+<details>
+<summary>Why not write a module's spec later, or let it load the modules it depends on?</summary>
+
+Without a spec, and with `passWithNoTests` on the library, a dropped facade binding or an adapter bound to the wrong port surfaced only in an application's root spec, or never. A spec that loads other modules tests the wiring of several libraries and imports across library boundaries ([TD-0018](../td-0018-only-the-composition-root-depends-on-core-and-infrastructure/)); a constant double keeps it about one module.
+
+</details>
+
+## Related records
+
+<CardGrid>
+  <RecordCard
+    id="TD-0001"
+    title="Contracts contain types only"
+    description="The token, and the type-only import."
+    href="../td-0001-contracts-contain-types-only/"
+  />
+  <RecordCard
+    id="TD-0003"
+    title="Cross-domain through contracts"
+    description="Why a module never binds another domain's token."
+    href="../td-0003-cross-domain-through-contracts/"
+  />
+  <RecordCard
+    id="TD-0008"
+    title="Value and freshness are one state"
+    description="What a screen does with what the facade publishes."
+    href="../td-0008-value-and-freshness-are-one-state/"
+  />
+  <RecordCard
+    id="TD-0010"
+    title="Commands return no data"
+    description="A lifecycle-sounding command is a facade command."
+    href="../td-0010-commands-return-no-data/"
+  />
+  <RecordCard
+    id="TD-0018"
+    title="Only the composition root depends on core and infrastructure"
+    description="Why the root is the only consumer of core."
+    href="../td-0018-only-the-composition-root-depends-on-core-and-infrastructure/"
+  />
+  <RecordCard
+    id="TD-0019"
+    title="Libraries are organised by bounded context"
+    description="The domain tag whose value prefixes a token key."
+    href="../td-0019-libraries-are-organised-by-bounded-context/"
+  />
+  <RecordCard
+    id="TD-0020"
+    title="Platform layers are separate libraries"
+    description="Which features library an application loads."
+    href="../td-0020-platform-specific-layers-are-separate-libraries/"
+  />
+  <RecordCard
+    id="TD-0021"
+    title="Platform boundaries are tag rules"
+    description="Why a library of another platform is left out."
+    href="../td-0021-platform-boundaries-are-tag-rules/"
+  />
+  <RecordCard
+    id="TD-0022"
+    title="One event bus per composition root"
+    description="The bus the root binds first."
+    href="../td-0022-one-event-bus-per-composition-root/"
+  />
+  <RecordCard
+    id="TD-0024"
+    title="A context's ports live in its ports library"
+    description="The library that declares a domain's config port."
+    href="../td-0024-a-contexts-ports-live-in-its-ports-library/"
+  />
+  <RecordCard
+    id="TD-0025"
+    title="One placement table for a port and its adapter"
+    description="Which module, or the root, binds each port."
+    href="../td-0025-a-port-and-its-adapter-have-one-placement-table/"
+  />
+  <RecordCard
+    id="TD-0026"
+    title="The shared kernel scaffolds a fetch HTTP transport"
+    description="The transport the root binds."
+    href="../td-0026-the-shared-kernel-scaffolds-a-fetch-http-transport/"
+  />
+  <RecordCard
+    id="TD-0027"
+    title="The HTTP boundary: interceptors and one HttpError"
+    description="Interceptors bound by the core module or the root."
+    href="../td-0027-the-http-boundary-interceptors-by-multi-binding-and-one-http-error/"
+  />
+</CardGrid>

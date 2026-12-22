@@ -1,0 +1,386 @@
+---
+title: A file's role is in its name
+description: The last dotted segment of a file name before .ts states what the file holds. A default table of suffixes is binding for every file a generator writes and is the convention for a team's own files unless the workspace records another scheme.
+record: TD-0023-a-files-role-is-in-its-name.md
+sidebar:
+  label: A file's role is in its name
+  attrs:
+    data-record: TD-0023
+---
+
+import { CardGrid, FileTree } from '@astrojs/starlight/components';
+import RecordCard from '../../../components/RecordCard.astro';
+import RecordMeta from '../../../components/RecordMeta.astro';
+import Signal from '../../../components/Signal.astro';
+
+<RecordMeta enforced={['lint', 'review']}>
+  File names under `src/lib/` of a context's `contracts`, `ports`, `core`, `features` and `infrastructure-<platform>` libraries, and of `shared/contracts` and `shared/infrastructure*`
+</RecordMeta>
+
+:::tip[In short]
+A file's role is the **last dotted segment before `.ts`**: `place-order.use-case.ts`, `draft-store.port.ts`. A default table lists the suffixes, what each file holds and where it lives. The table is binding for every file a generator writes. A team's own files follow it too, unless the workspace records its own naming scheme in its `docs/adr/`.
+:::
+
+## The problem
+
+The other records describe a violation as it looks in a diff, and most of those descriptions are file names: a consumer imports a `.use-case` or a `.port`, a `core` barrel exports a `.facade` or a `.resolver`, a port lies in the `infrastructure/` folder. Each of them assumes that a file's role can be read from its path.
+
+When only some roles have a fixed suffix, a search for one misses the file that was named otherwise, and a reviewer cannot tell a missed role from a role that was never there.
+
+A workspace left to name its files itself agrees on most names and drifts on the rest:
+
+```text
+contracts/src/lib/ports/session-store.port.ts          a port in one folder
+contracts/src/lib/interfaces/token-refresher.port.ts   a port in another
+contracts/src/lib/types/session.type.ts
+contracts/src/lib/types/auth.types.ts                  the same role, plural
+contracts/src/lib/tokens/session-store.ts              a token, no suffix
+core/src/lib/domain/value-object/                      a singular folder
+core/src/lib/infrastructure/store-session-store.ts     an adapter, unnamed
+```
+
+## The decision
+
+**A file's role is the last dotted segment before `.ts`.** The base name is the concept in kebab-case, and the suffix is the role: `sign-in.use-case.ts`, `sign-in.port.ts`, `sign-in.resolver.ts`. A suffix is written once and in the singular, and it is never folded into the base name: `sign-in-use-case.ts`, `sign-in.usecase.ts` and `auth.types.ts` state no role.
+
+The table is the default set of roles.
+
+| Suffix | The file holds | Lives in |
+| --- | --- | --- |
+| `.interface.ts` | An interface a `contracts` library **publishes**, with its `$` token: a facade type and the role interfaces it intersects (which carry no token), or a port in `shared/contracts` that every context may consume | `contracts/src/lib/interfaces/` |
+| `.dto.ts` | A data shape that crosses a boundary, no behaviour | `contracts/src/lib/dto/` |
+| `.event.ts` | The event types one publisher declares: one fact, or that publisher's union of facts | `contracts/src/lib/events/` |
+| `.enum.ts` | One string enum | `contracts/src/lib/enums/` |
+| `.type.ts` | Type aliases about one concept: an outcome, a state, a config shape, a machine's context and events | `contracts/src/lib/types/`; in `core` and `features`, beside the file whose types it declares |
+| `.token.ts` | A token whose type is declared in another file: a multi-bound collection, a value | `contracts/src/lib/tokens/` |
+| `.entity.ts`, `.aggregate.ts` | One `Entity`; one `AggregateRoot` | `core/src/lib/domain/entities/`; `domain/aggregates/` |
+| `.value-object.ts` | One `ValueObject` | `core/src/lib/domain/value-objects/` |
+| `.error.ts` | One error class: a `DomainError` in `domain`, an ordinary `Error` an adapter throws in `infrastructure` | `core/src/lib/domain/errors/`; beside the adapter that throws it |
+| `.service.ts` | A domain service (a rule over several domain objects); an application service (owns a long-lived actor whose state the facade publishes) | `core/src/lib/domain/services/`; `core/src/lib/application/services/` |
+| `.facade.ts` | `Core<Name>Facade`, one per domain | `core/src/lib/application/`, no subfolder |
+| `.use-case.ts` | One `UseCase` | `core/src/lib/application/use-cases/` |
+| `.port.ts` | A port that is **not published**, with its `$` token | `core/src/lib/application/ports/`; `ports/src/lib/` when a platform adapter or the application implements it; as `<x>-config.port.ts`, beside the shared adapter it configures |
+| `.event-handler.ts` | One `*EventHandler` | `core/src/lib/application/event-handlers/` |
+| `.machine.ts` | One state machine: business state in `core`; a screen flow in `features` | `core/src/lib/application/machines/`; `features/src/lib/machines/` |
+| `.factory.ts` | A factory a module binds, building what sits beside it (a machine's actor) | The folder of what it builds (`machines/`) |
+| `.resolver.ts` | One endpoint: `extends HttpResolver` or implements `Resolver` | `core/src/lib/infrastructure/resolvers/` only |
+| `.repository.ts` | A repository adapter (its port is a `.port.ts`) | `core/src/lib/infrastructure/repositories/` only |
+| `.interceptor.ts` | One transport interceptor: implements `HttpInterceptor`, bound on `HttpInterceptor.$` | `shared/infrastructure/src/lib/`; `core/src/lib/infrastructure/interceptors/` when it needs the domain's state |
+| `.adapter.ts` | Any other adapter: storage, keychain, socket channel, device API, an `HttpTransport` | `core/src/lib/infrastructure/adapters/`; `src/lib/` of an `infrastructure-<platform>` or `shared/infrastructure*` library |
+| `.module.ts` | A library's `ContainerModule`, one per library, named after the context and layer: `<name>-core.module.ts`, `<name>-features.module.ts`, `<name>-infrastructure-<platform>.module.ts`, `shared-infrastructure-<platform>.module.ts` | `src/lib/` of the library it binds, no subfolder |
+| `.controller.ts` | A Lit reactive controller over a facade | `features/src/lib/controllers/` |
+| `.testing.ts` | Test doubles for specs only: a fake port, an in-memory adapter, a builder | Beside what it doubles, or in a `type:testing` library |
+
+**`.interface.ts` is published, `.port.ts` is not.** A `contracts` library holds no `.port.ts`; a `core` and a `ports` library hold no `.interface.ts`. An `.interface.ts` is the published language of a context ([TD-0002](../td-0002-facade-is-the-only-public-surface/)). A `.port.ts` is a seam of the context that declares it: imported from outside its `core` it is a deep import, and in a `ports` library it is visible to that context and the application only ([TD-0024](../td-0024-a-contexts-ports-live-in-its-ports-library/)). A port every context may consume, such as `HttpTransport` or `EventBus`, is published, so it is an `.interface.ts` in `shared/contracts`. The table of [TD-0025](../td-0025-a-port-and-its-adapter-have-one-placement-table/) places every other port.
+
+**One role per file.** A file holds the role its suffix names and only the companions that role cannot be declared without: a type and its `$` token, and the types only its own signature uses. A port and its adapter are two files. So are a use case and the port it calls, and a resolver and the port it implements. A token is declared in the file of the type it keys, never in the file of an implementation.
+
+**The layer folder is the rule, the subfolder is the convention.** `domain/`, `application/` and `infrastructure/` are fixed by [TD-0004](../td-0004-inward-dependencies-inside-core/) and its lint blocks. The subfolders in the table are where a new file goes and what a generator writes; a small domain that keeps three use cases directly in `application/` is a review nit. A suffix in the wrong layer is a violation whatever folder it sits in: a `.resolver.ts` in `application/`, a `.port.ts` in `infrastructure/`.
+
+**Some names are outside the table on purpose.** They are `index.ts` (the barrel), a React hook or Vue composable (`hooks/use-<x>.ts`, `composables/use-<x>.ts`), a `*.spec.ts`, `.gitkeep`, and the `README.md` and the guide for agents (`AGENTS.md` or `CLAUDE.md`) a generator writes at a library's root. Any other file without a role suffix under `src/lib/` is a private helper of its folder: a pure function or a constant, never a class a module binds and never a subclass of a kernel primitive.
+
+**A workspace may add roles or replace the table, and records which.** The last scenario below shows how.
+
+Because the names are fixed, the other records state a signal by its suffix: "a `*.machine.ts`", not "a machine file".
+
+:::note[Module names in platform libraries]
+A `features-<platform>` library keeps the module name `<name>-features.module.ts` and the export `<name>FeaturesModule`: an application loads the `features` library of one platform only, so the name never collides. An `infrastructure-<platform>` module carries the platform in its name and identifier, because one application may load the platform-free and the platform modules of the shared kernel side by side.
+:::
+
+## In code
+
+### What the generators write
+
+Every source file a generator writes under `libs/**/src/` ends in a suffix from the table, or is `index.ts`, a `use-*.ts` hook or composable, a `*.spec.ts` or a `.gitkeep`. Each goes into the folder the table gives:
+
+```sh
+npx nx g @tactical-ddd/nx:use-case --domain=orders --name=place-order
+npx nx g @tactical-ddd/nx:port --domain=orders --name=draft-store
+npx nx g @tactical-ddd/nx:adapter --domain=orders --name=memory-draft-store \
+  --port=draft-store
+npx nx g @tactical-ddd/nx:resolver --domain=orders --name=order-list
+```
+
+<FileTree>
+
+- libs/orders/core/src/lib
+  - application
+    - use-cases
+      - **place-order.use-case.ts** `PlaceOrderUseCase`
+    - ports
+      - **draft-store.port.ts** `DraftStorePort` and its `$` token
+      - **order-list.port.ts** `OrderListPort`
+  - infrastructure
+    - adapters
+      - **memory-draft-store.adapter.ts** `MemoryDraftStoreAdapter`
+    - resolvers
+      - **order-list.resolver.ts** `OrderListResolver`
+
+</FileTree>
+
+Each class also gets a `*.spec.ts` beside it when the library has a jest or vitest configuration. A generator never renames a file that already exists in a workspace. A sample file the underlying framework library generator leaves in a `ui` library is outside this record.
+
+A file the team writes by hand follows the same table, or the workspace's recorded scheme. A class bound in a module lives in a file with a role suffix.
+
+### One role per file
+
+A port declared in its adapter's file ties every consumer of the port to one implementation:
+
+```ts title="libs/orders/core/src/lib/infrastructure/adapters/memory-draft-store.adapter.ts" ins={1} del={3-9}
+import type { DraftStorePort } from '../../application/ports/draft-store.port';
+
+export type DraftStorePort = Readonly<{
+  load(): Promise<OrderDraftDto | null>;
+  save(draft: OrderDraftDto): Promise<void>;
+}>;
+export const DraftStorePort = {
+  $: Symbol.for('orders/DraftStorePort') as ServiceToken<DraftStorePort>,
+};
+
+@injectable()
+export class MemoryDraftStoreAdapter implements DraftStorePort {
+  private draft: OrderDraftDto | null = null;
+
+  async load(): Promise<OrderDraftDto | null> {
+    return this.draft;
+  }
+
+  async save(draft: OrderDraftDto): Promise<void> {
+    this.draft = draft;
+  }
+}
+```
+
+The removed lines become `application/ports/draft-store.port.ts`, unchanged: the port and its token, and nothing else. A `.token.ts` is for the other case, a token whose type lives in another file.
+
+:::note[One file that looks like an exception]
+`http-transport.interface.ts` in `shared/contracts` holds `HttpTransport` and its token, the request types it re-exports, and `HttpInterceptor` with its multi-bound token. That is one role, the transport's published contract: the interceptor is its one extension point ([TD-0027](../td-0027-the-http-boundary-interceptors-by-multi-binding-and-one-http-error/)), and its type is declared in that file, so the token stays beside it.
+:::
+
+### A kernel primitive and a private helper
+
+A class that extends a kernel primitive (`Entity`, `AggregateRoot`, `ValueObject`, `DomainError`), implements `UseCase` or extends `HttpResolver` sits in a file named for that primitive. The class name would not tell: `Money` carries no role word.
+
+```ts title="libs/orders/core/src/lib/domain/value-objects/money.value-object.ts"
+import { ValueObject } from '@tactical-ddd/core';
+
+import { roundToCents } from './round-to-cents';
+
+export class Money extends ValueObject {
+  readonly amount: number;
+
+  constructor(amount: number, readonly currency: string) {
+    super();
+    this.amount = roundToCents(amount);
+  }
+}
+```
+
+The helper beside it has no role suffix, and that is correct: it is a pure function, private to its folder.
+
+```ts title="libs/orders/core/src/lib/domain/value-objects/round-to-cents.ts"
+export const roundToCents = (amount: number): number =>
+  Math.round(amount * 100) / 100;
+```
+
+### A spec and a test double
+
+A spec takes the full name of its subject and sits beside it: `place-order.use-case.spec.ts`. A test double, here a fake port, is a `.testing.ts`, beside what it doubles or in a `type:testing` library.
+
+```ts title="libs/orders/core/src/lib/application/ports/draft-store.testing.ts"
+import type { OrderDraftDto } from '@acme/orders-contracts';
+
+import type { DraftStorePort } from './draft-store.port';
+
+export class FakeDraftStore implements DraftStorePort {
+  readonly saved: OrderDraftDto[] = [];
+
+  async load(): Promise<OrderDraftDto | null> {
+    return this.saved.at(-1) ?? null;
+  }
+
+  async save(draft: OrderDraftDto): Promise<void> {
+    this.saved.push(draft);
+  }
+}
+```
+
+Only specs, other `.testing.ts` files and `type:testing` libraries import it. A module that binds the double ships test code:
+
+```ts title="libs/orders/core/src/lib/orders-core.module.ts" del={1,4} ins={5}
+import { FakeDraftStore } from './application/ports/draft-store.testing';
+
+export const ordersCoreModule = new ContainerModule((options) => {
+  options.bind(DraftStorePort.$).to(FakeDraftStore).inSingletonScope();
+  options.bind(DraftStorePort.$).to(MemoryDraftStoreAdapter).inSingletonScope();
+});
+```
+
+### A role the table does not have
+
+A workspace that needs a role the table lacks (`.guard.ts`, `.mapper.ts`, `.constants.ts`), or a naming scheme of its own, records it in its `docs/adr/` with the suffixes and the folders:
+
+```md title="docs/adr/0004-a-mapper-is-a-mapper-file.md"
+# 0004 — A mapper is a `.mapper.ts`
+
+A `.mapper.ts` holds pure functions that turn one endpoint's response into a DTO.
+Folder: `core/src/lib/infrastructure/mappers/`.
+```
+
+The principle stays fixed: one naming scheme per workspace, a role read from the name, no synonyms within the scheme. The files the generators write keep the table's names, and a workspace's scheme never renames them. A workspace with its own recorded scheme checks the signals below against that scheme.
+
+## Signals of a violation
+
+Violations come in four kinds. A name does not state the role: a synonym of a listed suffix, a kernel subclass or a bound class in a file without its suffix, a listed suffix given another meaning. A suffix stands where its role may not be: a port in `contracts`, a resolver outside `infrastructure/`. A file holds two roles: a token declared next to an implementation. A test double reaches code that is not a test.
+
+<Signal
+  by="lint"
+  rule={{
+    id: '@tactical-ddd/no-testing-import-in-source',
+    message:
+      'TD-0023: draft-store.testing.ts is a test double imported by a file that is not a spec — import the port and bind its adapter; a .testing.ts is imported by specs, other .testing.ts files and type:testing libraries only',
+  }}
+>
+  A file that is not a spec, a `.testing.ts` or part of a `type:testing` library imports a `*.testing.ts`.
+
+  Import the port and bind the real adapter. The double stays in specs.
+</Signal>
+
+<Signal by="review">
+  A `*.port.ts` under `libs/*/contracts/**`, or a `*.interface.ts` under `libs/*/core/**` or under `libs/*/ports/**`.
+
+  A port moves to `core/src/lib/application/ports/` or to the context's `ports` library. A type other contexts read stays in `contracts` as an `.interface.ts`.
+</Signal>
+
+<Signal by="review">
+  A synonym in `git diff --name-only`, which `grep -E '\.(types|events|dtos|enums|tokens|ports|usecase)\.ts$|-(use-case|port|resolver|repository|facade)\.ts$'` prints.
+
+  Rename the file to the listed suffix: singular, written once, after the last dot. `auth.types.ts` becomes `auth.type.ts`, and `sign-in-use-case.ts` becomes `sign-in.use-case.ts`.
+</Signal>
+
+<Signal by="review">
+  A suffix outside its layer: `*.resolver.ts` or `*.repository.ts` outside `libs/*/core/src/lib/infrastructure/`; `*.adapter.ts` or `*.interceptor.ts` outside an `infrastructure` folder or library; `*.use-case.ts`, `*.facade.ts` or `*.event-handler.ts` outside `application/`; `*.port.ts` outside `application/`, `libs/*/ports/src/lib/` or (as `*-config.port.ts`) a `shared/infrastructure*` library; `*.entity.ts`, `*.aggregate.ts` or `*.value-object.ts` outside `domain/`.
+
+  Move the file to the layer its suffix names, or give it the suffix of the role it has.
+</Signal>
+
+<Signal by="review">
+  `extends DomainError`, `extends Entity`, `extends AggregateRoot` or `extends ValueObject` in a file not named `.error.ts`, `.entity.ts`, `.aggregate.ts` or `.value-object.ts`; `implements UseCase<` outside a `.use-case.ts`; `extends HttpResolver<` outside a `.resolver.ts`.
+
+  Name the file after the primitive its class extends, or move the class into a file of its own.
+</Signal>
+
+<Signal by="review">
+  `Symbol.for(` in a `*.resolver.ts`, `*.repository.ts`, `*.adapter.ts`, `*.use-case.ts` or `*.facade.ts`: a token declared next to an implementation.
+
+  Declare the token in the file of the type it keys: a `.port.ts` or an `.interface.ts`.
+</Signal>
+
+<Signal by="review">
+  A class bound in a `*.module.ts` whose file name carries no role suffix.
+
+  Give the file the suffix of what the class is. A file without a suffix holds a pure function or a constant only.
+</Signal>
+
+<Signal by="review">
+  A workspace record that gives a listed suffix a new meaning.
+
+  Keep the listed suffix as the table defines it, and give the new role a suffix of its own.
+</Signal>
+
+## Alternative approaches
+
+<details>
+<summary>Why not rely on folders and leave the file names free?</summary>
+
+A signal then needs the path, which a reviewer of one hunk does not see. An import statement shows the file name, not the folder the file was moved from. Subfolders are also flattened the moment a domain is small. Folders stay a convention; names carry the rule.
+
+</details>
+
+<details>
+<summary>Why not put the role in the class name only?</summary>
+
+`SignInUseCase` and `SignInResolver` are visible only after the file is opened: not in `git diff --name-only`, a barrel's `export *` line or an import path. Entities and value objects carry no role word in their class names at all (`PinCredential`, `Pin`), so the rule would miss the primitives [TD-0011](../td-0011-one-primitive-per-concept/) cares about most.
+
+</details>
+
+<details>
+<summary>Why not add an ESLint filename rule to every workspace?</summary>
+
+`unicorn/filename-case` checks the case, not the role. A pattern rule such as `check-file/filename-naming-convention` is a new dependency in every generated workspace, a glob table the generators rewrite whenever a workspace adds a role, and a rule that fires on every helper, barrel and spec until it is configured around them. Names are not boundaries: lint is the authority where an import crosses a layer ([TD-0006](../td-0006-boundaries-enforced-by-tags/)), and the layer rules already catch the dangerous case, an import of `infrastructure` from `application`. The choice is revisited if role files without a suffix keep turning up in review.
+
+</details>
+
+<details>
+<summary>Why not leave out the default, or make the table binding for all code?</summary>
+
+The records ship to every workspace, and with no default their signals would mean something different in each. A closed table overreaches the other way: naming is a team convention more than an architecture rule. So the table is binding where this package is the author, the generated files, and a workspace that departs from it records where.
+
+</details>
+
+<details>
+<summary>Why not accept synonyms such as `.types.ts` and `.events.ts`?</summary>
+
+Every signal then needs two patterns, and the second is the one nobody remembers.
+
+</details>
+
+<details>
+<summary>Why not name every port `.port.ts`, in `contracts` as in `core`?</summary>
+
+It matches the word the records use for both, but the suffix would no longer say which side of the boundary the type is on, and "a consumer imports a `.port`" would fire on legitimate imports from `contracts`.
+
+</details>
+
+## Related records
+
+<CardGrid>
+  <RecordCard
+    id="TD-0001"
+    title="Contracts contain types only"
+    description="What a contracts file may hold, and why a token sits with its type."
+    href="../td-0001-contracts-contain-types-only/"
+  />
+  <RecordCard
+    id="TD-0002"
+    title="The facade is the only public surface"
+    description="The question the two suffixes for an interface and a port answer."
+    href="../td-0002-facade-is-the-only-public-surface/"
+  />
+  <RecordCard
+    id="TD-0004"
+    title="Inward dependencies inside core"
+    description="The layer folders each suffix is tied to."
+    href="../td-0004-inward-dependencies-inside-core/"
+  />
+  <RecordCard
+    id="TD-0006"
+    title="Boundaries are enforced by tags"
+    description="Lint as the authority on imports, not on names."
+    href="../td-0006-boundaries-enforced-by-tags/"
+  />
+  <RecordCard
+    id="TD-0011"
+    title="One kernel primitive per concept"
+    description="The primitives the domain suffixes hold."
+    href="../td-0011-one-primitive-per-concept/"
+  />
+  <RecordCard
+    id="TD-0024"
+    title="A context's ports live in its ports library"
+    description="The ports library, the second home of a port file."
+    href="../td-0024-a-contexts-ports-live-in-its-ports-library/"
+  />
+  <RecordCard
+    id="TD-0025"
+    title="One placement table for a port and its adapter"
+    description="Where each port and adapter file goes."
+    href="../td-0025-a-port-and-its-adapter-have-one-placement-table/"
+  />
+  <RecordCard
+    id="TD-0027"
+    title="The HTTP boundary: interceptors and one HttpError"
+    description="What an interceptor file implements and who binds it."
+    href="../td-0027-the-http-boundary-interceptors-by-multi-binding-and-one-http-error/"
+  />
+</CardGrid>

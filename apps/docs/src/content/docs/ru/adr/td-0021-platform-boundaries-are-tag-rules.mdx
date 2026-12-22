@@ -1,0 +1,398 @@
+---
+title: Границы платформ — правила тегов
+description: Проект одной платформы не зависит от библиотеки другой платформы. Три правила тегов разделяют node, web и native, а один блок ESLint отклоняет встроенные модули Node там, где их загрузил бы бандл браузера или React Native.
+record: TD-0021-platform-boundaries-are-tag-rules.md
+sidebar:
+  label: Границы платформ — правила тегов
+  attrs:
+    data-record: TD-0021
+---
+
+import { CardGrid } from '@astrojs/starlight/components';
+import RecordCard from '../../../../components/RecordCard.astro';
+import RecordMeta from '../../../../components/RecordMeta.astro';
+import Signal from '../../../../components/Signal.astro';
+
+<RecordMeta enforced={['lint', 'check', 'review']}>
+  Тег `platform:*` у приложений и библиотек, три платформенных ограничения в корневом конфиге ESLint, блок `node:*` в собственном конфиге ESLint проекта и миграция 0.6.0, которая приводит существующее рабочее пространство к тому же состоянию
+</RecordMeta>
+
+:::tip[Коротко]
+Проект с тегом `platform:web`, `platform:native` или `platform:node` **не зависит от библиотеки другой платформы** — ни напрямую, ни через другие библиотеки. За этим следят три ограничения правила `@nx/enforce-module-boundaries`. Библиотека, которая работает везде, **не несёт тега платформы**. Встроенный модуль Node — не проект, поэтому один блок `no-restricted-imports` отклоняет `node:*` в каждом web- и native-проекте и в каждой библиотеке `core`, `contracts` и `ports`.
+:::
+
+## Проблема
+
+[TD-0020](../td-0020-platform-specific-layers-are-separate-libraries/) выносит слой, которому нужен SDK платформы, в отдельную библиотеку `<layer>-<platform>` с тегом `platform:node`, `platform:web` или `platform:native`. Имя и тег говорят, где работает код. Импортировать его в другом месте они никому не мешают:
+
+```ts title="apps/shop/src/composition-root.ts"
+// ✗ shop — браузерное приложение, а эта библиотека работает только в Node
+import { ordersNodeInfrastructureModule } from '@acme/orders-infrastructure-node';
+```
+
+В редакторе импорт компилируется. Ломается он позже, в Vite или Metro, либо в бандл попадает код, который не может выполниться. То же происходит, когда браузерный код импортирует `node:fs` — в своём файле или через библиотеку, от которой зависит.
+
+Правило определяют два обстоятельства.
+
+- **Шаблон по имени не держится.** Рабочее пространство, построенное на этих записях, сначала закрыло брешь фрагментом `no-restricted-imports` в корневом конфиге ESLint. Фрагмент отклонял `<prefix>/*-node` и `node:*`, и каждый потребитель не на Node вручную подключал его через spread в свой конфиг. От тега там отказались, потому что у приложений не было тегов. Здесь генератор `composition-root` уже ставит приложению тег `type:app` ([TD-0018](../td-0018-only-the-composition-root-depends-on-core-and-infrastructure/)), поэтому тем же вызовом он ставит и тег платформы.
+- **Встроенный модуль Node — не проект.** [TD-0006](../td-0006-boundaries-enforced-by-tags/) делает каждую границу между проектами правилом тегов. `node:fs` не разрешается ни в один проект, и для такого импорта `@nx/enforce-module-boundaries` завершает проверку раньше, чем прочитает хоть одно ограничение. Отклонить его не может ни один ключ ограничения: ни `onlyDependOnLibsWithTags`, ни `notDependOnLibsWithTags`, ни `bannedExternalImports`, который проверяется только для npm-пакетов.
+
+## Решение
+
+**Проект одной платформы не зависит от библиотеки другой платформы.** В корневом конфиге ESLint лежат три ограничения, по одному на платформу, и каждое использует `notDependOnLibsWithTags`: `web` не может достать до `node` и `native`, `native` — до `node` и `web`, `node` — до `web` и `native`.
+
+- Nx требует, чтобы импорт разрешало каждое ограничение, под которое попадает проект. Библиотеку `type:features` + `platform:web` одновременно держат ограничения слоёв и ограничение платформы.
+- `notDependOnLibsWithTags` проверяется для каждого проекта, достижимого из импортированного. Web-проект, который импортирует не привязанную к платформе библиотеку, а та зависит от библиотеки `-node`, тоже отклоняется.
+
+**Нет тега платформы — значит, любая платформа.** Проект без тега `platform:*` не попадает ни под одно из трёх ограничений, и ни одно ограничение не запрещает его как цель импорта. Проект несёт не больше одного тега платформы. Библиотека для двух платформ не несёт ни одного, потому что второй тег поместил бы её в список запрещённых для первого.
+
+| Проект | Тег платформы |
+| --- | --- |
+| Библиотека `<layer>-<platform>`: `infrastructure-node`, `features-web`, `ui-native` | `platform:<platform>` |
+| `ui` и `features` без суффикса, которые пишет пресет фреймворка | `platform:web` для `react`, `vue`, `lit`; `platform:native` для `react-native` |
+| Приложение с Composition Root | `platform:<p>` рядом с `type:app` |
+| `contracts`, `ports`, `core`, `shared/contracts`, `shared/utils`, `shared/infrastructure` | нет |
+
+**Встроенные модули Node отклоняет одно правило по пути.** Блок `no-restricted-imports` для `node:*` стоит в собственном конфиге ESLint каждого проекта `platform:web` и `platform:native`, будь то библиотека или приложение, и каждой библиотеки `type:core`, `type:contracts` и `type:ports`. Каждая граница между проектами остаётся правилом тегов, и ни один шаблон по имени библиотеки не пишется.
+
+**Генераторы только добавляют.** Каждый генератор, который пишет проект с тегом `platform:*`, следит, чтобы три ограничения существовали: `init` — всегда, `domain` и `shared-kernel` — в запуске, который создал платформенную библиотеку, `composition-root` — вместе с ограничением `type:app`. Ограничение добавляется, только если в конфиге нет записи с его исходным тегом; существующая остаётся такой, какой её написало рабочее пространство.
+
+## В коде
+
+### Три платформенных ограничения
+
+Ограничения стоят в `depConstraints` корневого конфига ESLint, рядом с ограничениями области, домена и типа из TD-0006.
+
+```js title="eslint.config.mjs"
+depConstraints: [
+  // выше стоят ограничения области, домена и типа из TD-0006
+  {
+    sourceTag: 'platform:web',
+    notDependOnLibsWithTags: ['platform:node', 'platform:native'],
+  },
+  {
+    sourceTag: 'platform:native',
+    notDependOnLibsWithTags: ['platform:node', 'platform:web'],
+  },
+  {
+    sourceTag: 'platform:node',
+    notDependOnLibsWithTags: ['platform:web', 'platform:native'],
+  },
+];
+```
+
+Ни один генератор не пишет платформенное ограничение со списком `onlyDependOnLibsWithTags`, и ни один не пишет `bannedExternalImports`. Этот ключ добавляет само рабочее пространство, например `bannedExternalImports: ['react-native', 'react-native-*']` для `platform:web`. Платформенные пакеты — открытый список, а записи, которые выглядят безопасными, в обычных рабочих пространствах неверны: `react-native-web` — зависимость для web. Генератор никогда не удаляет и не заменяет ключ, поэтому такое расширение переживает каждый следующий запуск.
+
+### Импорт между платформами
+
+Ограничение `type:app` разрешает импорт из раздела «Проблема»: приложению можно загружать инфраструктуру. Отклоняет его платформенное ограничение, потому что `shop` — это `platform:web`, а библиотека — `platform:node`. `nx lint` печатает:
+
+```text
+A project tagged with "platform:web" can not depend on libs tagged with
+"platform:node", "platform:native"
+
+Violation detected in:
+- shop -> @acme/orders-infrastructure-node
+```
+
+Путь важен, когда зависимость непрямая. Не привязанная к платформе библиотека, которая импортирует библиотеку `-node`, ломает каждого web- и native-потребителя, и отчёт называет всю цепочку: `shop -> @acme/shared-infrastructure -> @acme/shared-infrastructure-node`.
+
+Библиотека без тега платформы проходит для любого потребителя. Так генерируются `contracts`, `ports`, `core`, `shared/contracts`, `shared/utils` и `shared/infrastructure`:
+
+```json title="libs/orders/core/project.json"
+{
+  "tags": ["scope:domain", "domain:orders", "type:core"]
+}
+```
+
+### Тег платформы у приложения
+
+Генератор `composition-root` добавляет `platform:<p>` рядом с `type:app` — в `project.json` или в `nx.tags` файла `package.json` приложения.
+
+```bash
+npx nx g @tactical-ddd/nx:composition-root --project=shop --preset=react
+```
+
+```json title="apps/shop/project.json"
+{
+  "tags": ["type:app", "platform:web"]
+}
+```
+
+Он классифицирует приложение по его собственной конфигурации, в таком порядке:
+
+1. **React Native** → `native`: исполнители `@nx/react-native:*` или `@nx/expo:*`, `metro.config.*`, `react-native` или `expo` в манифесте.
+2. **Node** → `node`: исполнители `@nx/node:*` или `@nx/js:node`, цель сборки webpack, rspack или esbuild, в опциях которой названа цель или платформа `node`, `webpack.config.*` или `rspack.config.*` с `target: 'node'`, `@nestjs/core` в манифесте.
+3. **Браузер** → `web`: исполнители `@nx/vite:*` или `@nx/web:*`, цель сборки или конфиг webpack или rspack с целью web, `vite.config.*`, `index.html` в корне или в `src/`.
+4. **Ни одного из этих признаков** → решает `--preset`: `react-native` → `native`; `react`, `vue`, `lit` → `web`.
+
+Если приложение ничто не классифицирует, генератор не добавляет тег платформы и пишет предупреждение:
+
+```text
+shop was not tagged with a platform: no platform sign and preset 'none'.
+Add platform:node, platform:web or platform:native to it by hand (TD-0021).
+```
+
+Генератор никогда не удаляет тег. Приложение, у которого уже есть тег `platform:*`, сохраняет его, а классификация, которая с ним расходится, попадает в лог и не применяется.
+
+### Блок `node:*`
+
+Блок пишет генератор, который создаёт проект, — в собственный конфиг ESLint проекта (плоский `eslint.config.*` или устаревший `.eslintrc*`, который поддерживают хелперы), через AST-хелперы `@nx/eslint`. Для `contracts`, `ports` и `core` контекста это `domain`, для `shared/contracts` — `shared-kernel`. Web- или native-приложение получает блок от `composition-root`.
+
+```js title="libs/orders/features/eslint.config.mjs"
+{
+  files: ['**/*.ts', '**/*.tsx', '**/*.js', '**/*.jsx'],
+  ignores: ['**/*.spec.*', '**/*.test.*'],
+  rules: {
+    'no-restricted-imports': ['error', { patterns: [{
+      group: ['node:*'],
+      message:
+        'Node built-in: not available in a browser or React Native bundle (TD-0021).',
+    }] }],
+  },
+},
+```
+
+Спеки и тесты исключены: они выполняются в Node и в бандл не попадают. Имена без префикса (`fs`, `crypto`, `buffer`) в блок не входят: сборщики для браузера и React Native подменяют их полифилами, и запрет имени запретил бы полифил.
+
+`core`, `contracts` и `ports` несут блок, потому что у них по определению нет платформы, а загружает их каждое приложение, которое использует их контекст, какой бы ни была его платформа. Встроенный модуль, импортированный там, попадает в бандл браузера или React Native первого же такого приложения.
+
+Собственный `no-restricted-imports` проекта тоже несёт этот шаблон. В плоском конфиге более поздний блок, который задаёт правило для тех же файлов, заменяет опции правила. Поэтому каждый блок проекта, включающий правило для его исходников, получает группу `node:*` в дополнение к своим шаблонам и сохраняет свои. В библиотеке `core` это блоки слоёв из [TD-0004](../td-0004-inward-dependencies-inside-core/):
+
+```js title="libs/orders/core/eslint.config.mjs" ins={8-12}
+// блок для files: ['src/lib/application/**/*.ts'], его спеки и тесты исключены
+patterns: [
+  {
+    group: ['../**/infrastructure/*', '../**/infrastructure'],
+    message:
+      'Clean Architecture violation: Application layer cannot import from Infrastructure layer.',
+  },
+  {
+    group: ['node:*'],
+    message:
+      'Node built-in: not available in a browser or React Native bundle (TD-0021).',
+  },
+],
+```
+
+Ни один из двух наборов шаблонов не заменяет другой. У спеков и тестов слоя есть свой блок слоя, а блок, который нацелен только на спеки и тесты, никогда не получает `node:*`.
+
+:::caution[Корневой блок может перекрыть блок проекта]
+Если корневой конфиг включает `no-restricted-imports` без `node:*`, генератор предупреждает, что он перекрывает блок проекта.
+:::
+
+### Код, которому нужен встроенный модуль Node
+
+Встроенный модуль, который понадобился коду для браузера или React Native либо библиотеке `core`, `contracts` или `ports`, не разрешают, а переносят. Такому коду место в библиотеке `-node` за портом.
+
+```ts title="libs/orders/core/src/lib/infrastructure/adapters/fs-invoice-archive.adapter.ts"
+// ✗ у core нет платформы: web-приложение этого контекста забрало бы node:fs в бандл
+import { writeFile } from 'node:fs/promises';
+```
+
+```text
+'node:fs/promises' import is restricted from being used by a pattern.
+Node built-in: not available in a browser or React Native bundle (TD-0021).
+```
+
+Блок не запрещает ничего из того, что эти библиотеки могут содержать. В `contracts` и `ports` лежат только типы и токены ([TD-0001](../td-0001-contracts-contain-types-only/)), а адаптер в `core`, которому нужен встроенный модуль, — платформенный адаптер, и его место в `infrastructure-node`. Создайте библиотеку, порт и адаптер:
+
+```bash
+npx nx g @tactical-ddd/nx:domain orders --directory=libs/orders --prefix=@acme \
+  --layers=infrastructure --platform=node
+npx nx g @tactical-ddd/nx:port --domain=orders --name=invoice-archive --placement=ports
+npx nx g @tactical-ddd/nx:adapter --domain=orders --name=fs-invoice-archive \
+  --port=invoice-archive --platform=node
+```
+
+Порт лежит в библиотеке `ports` контекста ([TD-0024](../td-0024-a-contexts-ports-live-in-its-ports-library/)), у которой нет платформы:
+
+```ts title="libs/orders/ports/src/lib/invoice-archive.port.ts"
+import type { ServiceToken } from '@tactical-ddd/core';
+
+export type InvoiceArchivePort = Readonly<{
+  save(invoiceId: string, pdf: Uint8Array): Promise<void>;
+}>;
+
+export const InvoiceArchivePort = {
+  $: Symbol.for('orders/InvoiceArchivePort') as ServiceToken<InvoiceArchivePort>,
+};
+```
+
+Адаптер лежит в библиотеке `platform:node`:
+
+```ts title="libs/orders/infrastructure-node/src/lib/fs-invoice-archive.adapter.ts"
+// ✓ библиотека platform:node: её загружает только Node-приложение
+import { writeFile } from 'node:fs/promises';
+
+import { injectable } from 'inversify';
+
+import type { InvoiceArchivePort } from '@acme/orders-ports';
+
+@injectable()
+export class FsInvoiceArchiveAdapter implements InvoiceArchivePort {
+  async save(invoiceId: string, pdf: Uint8Array): Promise<void> {
+    await writeFile(`invoices/${invoiceId}.pdf`, pdf);
+  }
+}
+```
+
+Use case в `core` внедряет `InvoiceArchivePort.$`. Адаптер привязывает `ordersNodeInfrastructureModule`, а этот модуль загружает только Composition Root Node-приложения. Порт такого рода, не связанный с бизнесом, объявляют в `shared/contracts`.
+
+### Существующее рабочее пространство
+
+Миграция 0.6.0 приводит рабочее пространство, созданное более ранней версией, к тому же состоянию:
+
+```bash
+npx nx migrate @tactical-ddd/nx@latest
+npx nx migrate --run-migrations
+npx nx run-many -t lint
+```
+
+- Она добавляет каждое платформенное ограничение, исходного тега которого нет.
+- Она добавляет `platform:<p>` каждой библиотеке, у которой есть тег `type:*`, а имя каталога оканчивается на `-node`, `-web` или `-native`.
+- Она ставит тег библиотекам `ui` и `features`, которые `domain` написал с пресетом фреймворка. Пресет читается из `nx.json` (`generators["@tactical-ddd/nx"].domain.preset`), а если его там нет — из фреймворков в зависимостях рабочего пространства: `react-native` или `expo` → native; `react-dom`, `vue` или `lit` → web. Есть оба вида или нет ни одного — тега не будет.
+- Она ставит тег каждому приложению, у которого в корне исходников есть `composition-root.ts` и которое удаётся классифицировать описанным выше способом.
+- Она пишет блок `node:*` в каждый проект, который должен его нести, имеет собственный конфиг ESLint и ещё не содержит такого блока, и добавляет шаблон в собственный `no-restricted-imports` проекта. Перед этим она приводит блоки слоёв каждой библиотеки `core` к виду из TD-0004, чтобы спек в `domain/` или `application/` сохранил правила слоя без `node:*`.
+- Она пишет в лог каждый проект, которому поставила тег, который не смогла классифицировать, которому добавила блок или у которого не нашла конфига ESLint, и каждый написанный вручную шаблон `no-restricted-imports`, отклоняющий имя библиотеки с окончанием `-node`, `-web` или `-native`, — чтобы рабочее пространство могло от него отказаться.
+
+Миграция никогда не удаляет и не заменяет тег, а существующее платформенное ограничение и проект, у которого уже есть тег `platform:*`, оставляет как есть. Повторный запуск ничего не меняет. Рабочее пространство без корневого конфига ESLint или без правила `@nx/enforce-module-boundaries` пропускается с предупреждением.
+
+## Признаки нарушения
+
+Нарушения бывают трёх видов. Неверен тег: библиотека, которая работает везде, несёт тег платформы, проект несёт два тега, либо у платформенной библиотеки или приложения тега нет. Встроенный модуль Node проходит: его импортируют там, где он запрещён, либо блок, который его отклоняет, отсутствует или отключён. Граница платформ записана не тремя ограничениями, а иначе: встроенные модули в `bannedExternalImports`, шаблон по именам библиотек, список `onlyDependOnLibsWithTags`.
+
+<Signal
+  by={['lint', 'check']}
+  rule={[
+    {
+      id: 'no-restricted-imports',
+      message:
+        "'node:fs/promises' import is restricted from being used by a pattern. Node built-in: not available in a browser or React Native bundle (TD-0021).",
+    },
+    {
+      id: '@tactical-ddd/no-boundary-rule-disable',
+      message:
+        'TD-0021: this comment turns no-restricted-imports off for a node:* import — remove it and move the code to a -node library behind a port',
+    },
+    'node-imports-blocked',
+  ]}
+>
+  `from 'node:` в файле проекта `platform:web` или `platform:native` либо библиотеки `type:core`, `type:contracts` или `type:ports`; конфиг ESLint такого проекта без группы `node:*`; `eslint-disable` для `no-restricted-imports` в таком проекте.
+
+  Перенести код в библиотеку `-node` за порт в `ports` контекста или в `shared/contracts`. Вернуть блок и удалить комментарий.
+</Signal>
+
+<Signal by="check" rule={['no-platform-tag-on-core-layers', 'one-platform-tag']}>
+  `platform:` в тегах библиотеки `contracts`, `ports` или `core` либо `libs/shared/contracts`, `libs/shared/utils` или `libs/shared/infrastructure`; или два тега `platform:*` у одного проекта.
+
+  Убрать тег. Библиотека для всех платформ не несёт ни одного, а код, которому нужна одна платформа, переезжает в библиотеку `<layer>-<platform>`.
+</Signal>
+
+<Signal by="check" rule="platform-tag-matches-suffix">
+  Библиотека в `libs/**/*-node`, `*-web` или `*-native`, в тегах которой нет `platform:*` или стоит другой.
+
+  Поставить библиотеке тег платформы, соответствующий её суффиксу.
+</Signal>
+
+<Signal by="check" rule="boundary-table-rows">
+  `bannedExternalImports` с `node:*`, `fs` или другим встроенным модулем в записи `depConstraints`.
+
+  Убрать запись: для встроенного модуля правило никогда не срабатывает. Эту работу делает блок `node:*`.
+</Signal>
+
+<Signal by={['check', 'review']} rule="no-library-pattern-in-restricted-imports">
+  Группа `no-restricted-imports` с шаблоном по имени библиотеки (`*-node`, `*-node/*`, `*-native`) или фрагмент корневого конфига, экспортированный, чтобы потребители подключали его через spread.
+
+  Удалить шаблон и фрагмент. Поставить проектам теги — и импорт отклонят три платформенных ограничения.
+</Signal>
+
+<Signal by={['check', 'review']} rule="boundary-table-rows">
+  Исходный тег `platform:*`, ограничение которого использует `onlyDependOnLibsWithTags`, или запуск генератора, после которого из платформенного ограничения пропал `bannedExternalImports` рабочего пространства.
+
+  Переписать ограничение через `notDependOnLibsWithTags`. Вернуть пропавший ключ и сообщить о запуске как об ошибке: генератор только добавляет.
+</Signal>
+
+<Signal by={['check', 'review']} rule="app-has-platform-tag">
+  Приложение с `src/composition-root.ts` и `type:app`, но без тега `platform:*`, и в выводе генератора нет предупреждения, которое это объясняет.
+
+  Вручную добавить в теги приложения `platform:node`, `platform:web` или `platform:native`.
+</Signal>
+
+## Альтернативные подходы
+
+<details>
+<summary>Почему не отклонять библиотеки `-node` шаблоном по имени в корневом фрагменте, который каждый потребитель подключает через spread?</summary>
+
+Шаблон вроде `<prefix>/*-node` не видит одноплатформенный слой, в имени которого нет суффикса: `ui` и `features`, которые пишет пресет фреймворка. Он держится, только пока каждый новый потребитель не забывает подключить фрагмент, а список потребителей расходится с реально существующими проектами. К тому же это правило по путям между проектами, которое отклоняет TD-0006.
+
+</details>
+
+<details>
+<summary>Почему не добавить `node:*` в `bannedExternalImports` ограничений web и native?</summary>
+
+Оно никогда не срабатывает. Правило границ завершает проверку раньше, чем прочитает хоть одно ограничение, если цель импорта — встроенный модуль, а `bannedExternalImports` проверяется только для npm-пакетов.
+
+</details>
+
+<details>
+<summary>Почему не ставить не привязанным к платформе библиотекам тег `platform:any` или все три тега сразу?</summary>
+
+Тогда такая библиотека оказалась бы в списке запрещённых у каждой платформы, либо каждому ограничению понадобилось бы исключение для неё. Отсутствие тега уже означает «любая платформа».
+
+</details>
+
+<details>
+<summary>Почему не дать каждой платформе список `onlyDependOnLibsWithTags`?</summary>
+
+Такой список должен называть каждый тег, который может нести цель импорта. Каждое платформенное ограничение перечисляло бы все теги `type:*` и ломалось бы при каждом новом типе. `notDependOnLibsWithTags` называет только запрещённое.
+
+</details>
+
+<details>
+<summary>Почему не писать блок `node:*` в каждый проект без `platform:node`?</summary>
+
+Рабочее пространство, где все приложения работают на Node, держит Node-адаптеры в `shared/infrastructure`. Блок после обновления подсветил бы красным каждый такой импорт — в библиотеках, которые не загружает ни один бандл браузера или React Native. Не привязанные к платформе библиотеки, в которых может лежать такой код, — это `shared/infrastructure`, `shared/utils` и `utils` контекста. За тем, чтобы в них не было встроенных модулей там, где до них дотягивается web- или native-проект, следит ревью. `core`, `contracts` и `ports` несут блок, потому что их загружает каждое приложение их контекста.
+
+</details>
+
+## Связанные записи
+
+<CardGrid>
+  <RecordCard
+    id="TD-0006"
+    title="Границы проверяет линтер по тегам"
+    description="Механизм тегов и таблица ограничений, в которой лежат платформенные ограничения."
+    href="../td-0006-boundaries-enforced-by-tags/"
+  />
+  <RecordCard
+    id="TD-0018"
+    title="От core и инфраструктуры зависит только Composition Root"
+    description="Тег type:app, рядом с которым стоит тег платформы."
+    href="../td-0018-only-the-composition-root-depends-on-core-and-infrastructure/"
+  />
+  <RecordCard
+    id="TD-0020"
+    title="Платформенный слой — отдельная библиотека"
+    description="Библиотеки слой-платформа и значения тегов, которые ограничивает эта запись."
+    href="../td-0020-platform-specific-layers-are-separate-libraries/"
+  />
+  <RecordCard
+    id="TD-0004"
+    title="Зависимости внутри core направлены внутрь"
+    description="Блоки слоёв в core, в которые добавляется шаблон node:*."
+    href="../td-0004-inward-dependencies-inside-core/"
+  />
+  <RecordCard
+    id="TD-0024"
+    title="Порты контекста лежат в его библиотеке ports"
+    description="У библиотеки ports нет тега платформы, и она — один из трёх типов библиотек, которые несут блок."
+    href="../td-0024-a-contexts-ports-live-in-its-ports-library/"
+  />
+  <RecordCard
+    id="TD-0001"
+    title="Контракты содержат только типы"
+    description="Почему блок ничего не стоит библиотеке contracts или ports."
+    href="../td-0001-contracts-contain-types-only/"
+  />
+</CardGrid>

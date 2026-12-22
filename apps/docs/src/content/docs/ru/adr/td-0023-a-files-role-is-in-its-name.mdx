@@ -1,0 +1,386 @@
+---
+title: Роль файла видна по имени
+description: Последний сегмент имени файла перед .ts, отделённый точкой, говорит, что лежит в файле. Таблица суффиксов по умолчанию обязательна для каждого файла, который пишет генератор, и служит соглашением для файлов команды, пока рабочее пространство не записало свою схему.
+record: TD-0023-a-files-role-is-in-its-name.md
+sidebar:
+  label: Роль файла видна по имени
+  attrs:
+    data-record: TD-0023
+---
+
+import { CardGrid, FileTree } from '@astrojs/starlight/components';
+import RecordCard from '../../../../components/RecordCard.astro';
+import RecordMeta from '../../../../components/RecordMeta.astro';
+import Signal from '../../../../components/Signal.astro';
+
+<RecordMeta enforced={['lint', 'review']}>
+  Имена файлов в `src/lib/` библиотек `contracts`, `ports`, `core`, `features` и `infrastructure-<platform>` контекста, а также `shared/contracts` и `shared/infrastructure*`
+</RecordMeta>
+
+:::tip[Коротко]
+Роль файла — это **последний сегмент имени перед `.ts`, отделённый точкой**: `place-order.use-case.ts`, `draft-store.port.ts`. Таблица по умолчанию перечисляет суффиксы, содержимое файла с каждым из них и место, где он лежит. Таблица обязательна для каждого файла, который пишет генератор. Файлы команды тоже следуют ей, если рабочее пространство не записало свою схему именования в своём `docs/adr/`.
+:::
+
+## Проблема
+
+Остальные записи описывают нарушение так, как оно выглядит в диффе, и большинство этих описаний — имена файлов: потребитель импортирует `.use-case` или `.port`, barrel-файл `core` экспортирует `.facade` или `.resolver`, порт лежит в папке `infrastructure/`. Каждое из них предполагает, что роль файла читается из его пути.
+
+Если фиксированный суффикс есть только у части ролей, поиск по суффиксу пропускает файл, названный иначе, а ревьюер не отличает пропущенную роль от роли, которой не было.
+
+Рабочее пространство, которое именует файлы само, сходится в большинстве имён и расходится в остальных:
+
+```text
+contracts/src/lib/ports/session-store.port.ts          порт в одной папке
+contracts/src/lib/interfaces/token-refresher.port.ts   порт в другой
+contracts/src/lib/types/session.type.ts
+contracts/src/lib/types/auth.types.ts                  та же роль, множественное число
+contracts/src/lib/tokens/session-store.ts              токен без суффикса
+core/src/lib/domain/value-object/                      папка в единственном числе
+core/src/lib/infrastructure/store-session-store.ts     адаптер, по имени не видно
+```
+
+## Решение
+
+**Роль файла — последний сегмент имени перед `.ts`, отделённый точкой.** Основа имени — понятие в kebab-case, суффикс — роль: `sign-in.use-case.ts`, `sign-in.port.ts`, `sign-in.resolver.ts`. Суффикс пишется один раз, в единственном числе и никогда не переносится в основу имени: `sign-in-use-case.ts`, `sign-in.usecase.ts` и `auth.types.ts` роли не называют.
+
+Таблица — набор ролей по умолчанию.
+
+| Суффикс | Что лежит в файле | Где лежит |
+| --- | --- | --- |
+| `.interface.ts` | Интерфейс, который библиотека `contracts` **публикует**, с его токеном `$`: тип фасада и ролевые интерфейсы, пересечением которых он собран (у них токена нет), либо порт в `shared/contracts`, которым может пользоваться любой контекст | `contracts/src/lib/interfaces/` |
+| `.dto.ts` | Форма данных, которая пересекает границу, без поведения | `contracts/src/lib/dto/` |
+| `.event.ts` | Типы событий одного издателя: один факт или объединение фактов этого издателя | `contracts/src/lib/events/` |
+| `.enum.ts` | Один строковый enum | `contracts/src/lib/enums/` |
+| `.type.ts` | Псевдонимы типов одного понятия: исход, состояние, форма конфигурации, контекст и события машины | `contracts/src/lib/types/`; в `core` и `features` — рядом с файлом, типы которого он объявляет |
+| `.token.ts` | Токен, тип которого объявлен в другом файле: коллекция с несколькими привязками, значение | `contracts/src/lib/tokens/` |
+| `.entity.ts`, `.aggregate.ts` | Одна `Entity`; один `AggregateRoot` | `core/src/lib/domain/entities/`; `domain/aggregates/` |
+| `.value-object.ts` | Один `ValueObject` | `core/src/lib/domain/value-objects/` |
+| `.error.ts` | Один класс ошибки: `DomainError` в `domain`, обычная `Error`, которую бросает адаптер, в `infrastructure` | `core/src/lib/domain/errors/`; рядом с адаптером, который её бросает |
+| `.service.ts` | Доменный сервис (правило над несколькими доменными объектами); сервис приложения (владеет долгоживущим актором, состояние которого публикует фасад) | `core/src/lib/domain/services/`; `core/src/lib/application/services/` |
+| `.facade.ts` | `Core<Name>Facade`, один на домен | `core/src/lib/application/`, без подпапки |
+| `.use-case.ts` | Один `UseCase` | `core/src/lib/application/use-cases/` |
+| `.port.ts` | Порт, который **не публикуется**, с его токеном `$` | `core/src/lib/application/ports/`; `ports/src/lib/`, если его реализует платформенный адаптер или приложение; как `<x>-config.port.ts` — рядом с общим адаптером, который он настраивает |
+| `.event-handler.ts` | Один `*EventHandler` | `core/src/lib/application/event-handlers/` |
+| `.machine.ts` | Одна машина состояний: бизнес-состояние в `core`; сценарий экрана в `features` | `core/src/lib/application/machines/`; `features/src/lib/machines/` |
+| `.factory.ts` | Фабрика, которую привязывает модуль; она собирает то, что лежит рядом (актор машины) | Папка того, что она собирает (`machines/`) |
+| `.resolver.ts` | Один эндпоинт: `extends HttpResolver` или реализует `Resolver` | Только `core/src/lib/infrastructure/resolvers/` |
+| `.repository.ts` | Адаптер репозитория (его порт — `.port.ts`) | Только `core/src/lib/infrastructure/repositories/` |
+| `.interceptor.ts` | Один интерсептор транспорта: реализует `HttpInterceptor`, привязан на `HttpInterceptor.$` | `shared/infrastructure/src/lib/`; `core/src/lib/infrastructure/interceptors/`, если ему нужно состояние домена |
+| `.adapter.ts` | Любой другой адаптер: хранилище, keychain, сокет-канал, API устройства, `HttpTransport` | `core/src/lib/infrastructure/adapters/`; `src/lib/` библиотеки `infrastructure-<platform>` или `shared/infrastructure*` |
+| `.module.ts` | `ContainerModule` библиотеки, один на библиотеку, назван по контексту и слою: `<name>-core.module.ts`, `<name>-features.module.ts`, `<name>-infrastructure-<platform>.module.ts`, `shared-infrastructure-<platform>.module.ts` | `src/lib/` библиотеки, которую он привязывает, без подпапки |
+| `.controller.ts` | Реактивный контроллер Lit над фасадом | `features/src/lib/controllers/` |
+| `.testing.ts` | Тестовые дублёры, только для спеков: фейковый порт, адаптер в памяти, билдер | Рядом с тем, что он подменяет, или в библиотеке `type:testing` |
+
+**`.interface.ts` публикуется, `.port.ts` — нет.** В библиотеке `contracts` нет `.port.ts`; в библиотеках `core` и `ports` нет `.interface.ts`. `.interface.ts` — это опубликованный язык контекста ([TD-0002](../td-0002-facade-is-the-only-public-surface/)). `.port.ts` — шов того контекста, который его объявляет: импорт такого файла извне его `core` — глубокий импорт, а в библиотеке `ports` он виден только этому контексту и приложению ([TD-0024](../td-0024-a-contexts-ports-live-in-its-ports-library/)). Порт, которым может пользоваться любой контекст, например `HttpTransport` или `EventBus`, опубликован, поэтому это `.interface.ts` в `shared/contracts`. Все остальные порты размещает таблица [TD-0025](../td-0025-a-port-and-its-adapter-have-one-placement-table/).
+
+**Одна роль на файл.** В файле лежит роль, которую называет суффикс, и только те спутники, без которых её нельзя объявить: тип и его токен `$`, а также типы, которые использует только его собственная сигнатура. Порт и его адаптер — два файла. Так же use case и порт, который он вызывает, и резолвер и порт, который он реализует. Токен объявляется в файле типа, ключом которого он служит, и никогда — в файле реализации.
+
+**Папка слоя — правило, подпапка — соглашение.** `domain/`, `application/` и `infrastructure/` закреплены в [TD-0004](../td-0004-inward-dependencies-inside-core/) и его блоках линтера. Подпапки из таблицы — это место, куда кладут новый файл, и то, что пишет генератор; небольшой домен, который держит три use case'а прямо в `application/`, получит на ревью мелкое замечание. Суффикс не в своём слое — нарушение, в какой бы папке файл ни лежал: `.resolver.ts` в `application/`, `.port.ts` в `infrastructure/`.
+
+**Некоторые имена намеренно стоят вне таблицы.** Это `index.ts` (barrel-файл), хук React или композабл Vue (`hooks/use-<x>.ts`, `composables/use-<x>.ts`), `*.spec.ts`, `.gitkeep`, а также `README.md` и руководство для агентов (`AGENTS.md` или `CLAUDE.md`), которые генератор пишет в корень библиотеки. Любой другой файл без суффикса роли в `src/lib/` — приватный помощник своей папки: чистая функция или константа, но никогда не класс, который привязывает модуль, и не наследник примитива ядра.
+
+**Рабочее пространство может добавить роли или заменить таблицу и записывает, что именно.** Как это делается, показывает последний сценарий ниже.
+
+Раз имена закреплены, остальные записи называют признак по суффиксу: «файл `*.machine.ts`», а не «файл машины».
+
+:::note[Имена модулей в платформенных библиотеках]
+Библиотека `features-<platform>` сохраняет имя модуля `<name>-features.module.ts` и экспорт `<name>FeaturesModule`: приложение загружает библиотеку `features` только одной платформы, поэтому имена не сталкиваются. Модуль `infrastructure-<platform>` несёт платформу в имени файла и в идентификаторе, потому что одно приложение может загрузить рядом бесплатформенный и платформенный модули Shared Kernel.
+:::
+
+## В коде
+
+### Что пишут генераторы
+
+Каждый файл исходного кода, который генератор пишет в `libs/**/src/`, оканчивается суффиксом из таблицы либо это `index.ts`, хук или композабл `use-*.ts`, `*.spec.ts` или `.gitkeep`. Каждый попадает в папку, которую называет таблица:
+
+```sh
+npx nx g @tactical-ddd/nx:use-case --domain=orders --name=place-order
+npx nx g @tactical-ddd/nx:port --domain=orders --name=draft-store
+npx nx g @tactical-ddd/nx:adapter --domain=orders --name=memory-draft-store \
+  --port=draft-store
+npx nx g @tactical-ddd/nx:resolver --domain=orders --name=order-list
+```
+
+<FileTree>
+
+- libs/orders/core/src/lib
+  - application
+    - use-cases
+      - **place-order.use-case.ts** `PlaceOrderUseCase`
+    - ports
+      - **draft-store.port.ts** `DraftStorePort` и его токен `$`
+      - **order-list.port.ts** `OrderListPort`
+  - infrastructure
+    - adapters
+      - **memory-draft-store.adapter.ts** `MemoryDraftStoreAdapter`
+    - resolvers
+      - **order-list.resolver.ts** `OrderListResolver`
+
+</FileTree>
+
+Рядом с каждым классом появляется и `*.spec.ts`, если у библиотеки есть конфигурация jest или vitest. Генератор никогда не переименовывает файл, который уже есть в рабочем пространстве. Файл-пример, который оставляет в библиотеке `ui` генератор библиотек самого фреймворка, в эту запись не входит.
+
+Файл, который команда пишет руками, следует той же таблице или схеме, записанной в рабочем пространстве. Класс, привязанный в модуле, лежит в файле с суффиксом роли.
+
+### Одна роль на файл
+
+Порт, объявленный в файле своего адаптера, привязывает каждого потребителя порта к одной реализации:
+
+```ts title="libs/orders/core/src/lib/infrastructure/adapters/memory-draft-store.adapter.ts" ins={1} del={3-9}
+import type { DraftStorePort } from '../../application/ports/draft-store.port';
+
+export type DraftStorePort = Readonly<{
+  load(): Promise<OrderDraftDto | null>;
+  save(draft: OrderDraftDto): Promise<void>;
+}>;
+export const DraftStorePort = {
+  $: Symbol.for('orders/DraftStorePort') as ServiceToken<DraftStorePort>,
+};
+
+@injectable()
+export class MemoryDraftStoreAdapter implements DraftStorePort {
+  private draft: OrderDraftDto | null = null;
+
+  async load(): Promise<OrderDraftDto | null> {
+    return this.draft;
+  }
+
+  async save(draft: OrderDraftDto): Promise<void> {
+    this.draft = draft;
+  }
+}
+```
+
+Удалённые строки без изменений становятся файлом `application/ports/draft-store.port.ts`: порт, его токен, и больше ничего. `.token.ts` нужен для другого случая — токена, тип которого лежит в другом файле.
+
+:::note[Файл, похожий на исключение]
+`http-transport.interface.ts` в `shared/contracts` содержит `HttpTransport` с его токеном, типы запроса, которые он реэкспортирует, и `HttpInterceptor` с его токеном на несколько привязок. Это одна роль — опубликованный контракт транспорта: интерсептор — единственная его точка расширения ([TD-0027](../td-0027-the-http-boundary-interceptors-by-multi-binding-and-one-http-error/)), и его тип объявлен в этом же файле, поэтому токен остаётся рядом.
+:::
+
+### Примитив ядра и приватный помощник
+
+Класс, который наследует примитив ядра (`Entity`, `AggregateRoot`, `ValueObject`, `DomainError`), реализует `UseCase` или наследует `HttpResolver`, лежит в файле, названном по этому примитиву. По имени класса роль не определить: в `Money` нет слова, которое её называет.
+
+```ts title="libs/orders/core/src/lib/domain/value-objects/money.value-object.ts"
+import { ValueObject } from '@tactical-ddd/core';
+
+import { roundToCents } from './round-to-cents';
+
+export class Money extends ValueObject {
+  readonly amount: number;
+
+  constructor(amount: number, readonly currency: string) {
+    super();
+    this.amount = roundToCents(amount);
+  }
+}
+```
+
+У помощника рядом суффикса роли нет, и это правильно: это чистая функция, приватная для своей папки.
+
+```ts title="libs/orders/core/src/lib/domain/value-objects/round-to-cents.ts"
+export const roundToCents = (amount: number): number =>
+  Math.round(amount * 100) / 100;
+```
+
+### Спек и тестовый дублёр
+
+Спек берёт полное имя того, что он проверяет, и лежит рядом: `place-order.use-case.spec.ts`. Тестовый дублёр, здесь фейковый порт, — это `.testing.ts`, рядом с тем, что он подменяет, или в библиотеке `type:testing`.
+
+```ts title="libs/orders/core/src/lib/application/ports/draft-store.testing.ts"
+import type { OrderDraftDto } from '@acme/orders-contracts';
+
+import type { DraftStorePort } from './draft-store.port';
+
+export class FakeDraftStore implements DraftStorePort {
+  readonly saved: OrderDraftDto[] = [];
+
+  async load(): Promise<OrderDraftDto | null> {
+    return this.saved.at(-1) ?? null;
+  }
+
+  async save(draft: OrderDraftDto): Promise<void> {
+    this.saved.push(draft);
+  }
+}
+```
+
+Его импортируют только спеки, другие файлы `.testing.ts` и библиотеки `type:testing`. Модуль, который привязывает дублёр, отправляет тестовый код в поставку:
+
+```ts title="libs/orders/core/src/lib/orders-core.module.ts" del={1,4} ins={5}
+import { FakeDraftStore } from './application/ports/draft-store.testing';
+
+export const ordersCoreModule = new ContainerModule((options) => {
+  options.bind(DraftStorePort.$).to(FakeDraftStore).inSingletonScope();
+  options.bind(DraftStorePort.$).to(MemoryDraftStoreAdapter).inSingletonScope();
+});
+```
+
+### Роль, которой нет в таблице
+
+Рабочее пространство, которому нужна роль вне таблицы (`.guard.ts`, `.mapper.ts`, `.constants.ts`) или своя схема именования, записывает её в своём `docs/adr/` вместе с суффиксами и папками:
+
+```md title="docs/adr/0004-a-mapper-is-a-mapper-file.md"
+# 0004 — Маппер — это `.mapper.ts`
+
+В `.mapper.ts` лежат чистые функции, которые превращают ответ одного эндпоинта в DTO.
+Папка: `core/src/lib/infrastructure/mappers/`.
+```
+
+Принцип остаётся неизменным: одна схема именования на рабочее пространство, роль читается из имени, синонимов внутри схемы нет. Файлы, которые пишут генераторы, сохраняют имена из таблицы, и схема рабочего пространства их не переименовывает. Рабочее пространство со своей записанной схемой сверяет признаки ниже с ней.
+
+## Признаки нарушения
+
+Нарушения бывают четырёх видов. Имя не называет роль: синоним суффикса из таблицы, наследник примитива ядра или привязанный класс в файле без своего суффикса, суффикс из таблицы с другим значением. Суффикс стоит там, где его роли быть не может: порт в `contracts`, резолвер вне `infrastructure/`. В файле две роли: токен объявлен рядом с реализацией. Тестовый дублёр попадает в код, который не является тестом.
+
+<Signal
+  by="lint"
+  rule={{
+    id: '@tactical-ddd/no-testing-import-in-source',
+    message:
+      'TD-0023: draft-store.testing.ts is a test double imported by a file that is not a spec — import the port and bind its adapter; a .testing.ts is imported by specs, other .testing.ts files and type:testing libraries only',
+  }}
+>
+  Файл, который не является спеком, файлом `.testing.ts` или частью библиотеки `type:testing`, импортирует `*.testing.ts`.
+
+  Импортировать порт и привязать настоящий адаптер. Дублёр остаётся в спеках.
+</Signal>
+
+<Signal by="review">
+  `*.port.ts` в `libs/*/contracts/**` либо `*.interface.ts` в `libs/*/core/**` или в `libs/*/ports/**`.
+
+  Порт перенести в `core/src/lib/application/ports/` или в библиотеку `ports` контекста. Тип, который читают другие контексты, остаётся в `contracts` как `.interface.ts`.
+</Signal>
+
+<Signal by="review">
+  Синоним в выводе `git diff --name-only`: его печатает `grep -E '\.(types|events|dtos|enums|tokens|ports|usecase)\.ts$|-(use-case|port|resolver|repository|facade)\.ts$'`.
+
+  Переименовать файл под суффикс из таблицы: в единственном числе, один раз, после последней точки. `auth.types.ts` становится `auth.type.ts`, а `sign-in-use-case.ts` — `sign-in.use-case.ts`.
+</Signal>
+
+<Signal by="review">
+  Суффикс вне своего слоя: `*.resolver.ts` или `*.repository.ts` вне `libs/*/core/src/lib/infrastructure/`; `*.adapter.ts` или `*.interceptor.ts` вне папки или библиотеки `infrastructure`; `*.use-case.ts`, `*.facade.ts` или `*.event-handler.ts` вне `application/`; `*.port.ts` вне `application/`, `libs/*/ports/src/lib/` или (как `*-config.port.ts`) библиотеки `shared/infrastructure*`; `*.entity.ts`, `*.aggregate.ts` или `*.value-object.ts` вне `domain/`.
+
+  Перенести файл в слой, который называет его суффикс, или дать ему суффикс той роли, которая у него есть.
+</Signal>
+
+<Signal by="review">
+  `extends DomainError`, `extends Entity`, `extends AggregateRoot` или `extends ValueObject` в файле, который не назван `.error.ts`, `.entity.ts`, `.aggregate.ts` или `.value-object.ts`; `implements UseCase<` вне `.use-case.ts`; `extends HttpResolver<` вне `.resolver.ts`.
+
+  Назвать файл по примитиву, который наследует его класс, или вынести класс в отдельный файл.
+</Signal>
+
+<Signal by="review">
+  `Symbol.for(` в `*.resolver.ts`, `*.repository.ts`, `*.adapter.ts`, `*.use-case.ts` или `*.facade.ts`: токен объявлен рядом с реализацией.
+
+  Объявить токен в файле типа, ключом которого он служит: в `.port.ts` или в `.interface.ts`.
+</Signal>
+
+<Signal by="review">
+  В `*.module.ts` привязан класс, в имени файла которого нет суффикса роли.
+
+  Дать файлу суффикс того, чем является класс. В файле без суффикса лежит только чистая функция или константа.
+</Signal>
+
+<Signal by="review">
+  Запись рабочего пространства даёт суффиксу из таблицы новое значение.
+
+  Оставить суффикс таким, каким его определяет таблица, а новой роли дать свой суффикс.
+</Signal>
+
+## Альтернативные подходы
+
+<details>
+<summary>Почему не положиться на папки и не оставить имена файлов свободными?</summary>
+
+Тогда признаку нужен путь, а ревьюер одного фрагмента диффа его не видит. Инструкция импорта показывает имя файла, а не папку, из которой файл перенесли. К тому же подпапки исчезают, как только домен оказывается маленьким. Папки остаются соглашением; правило несут имена.
+
+</details>
+
+<details>
+<summary>Почему не указывать роль только в имени класса?</summary>
+
+`SignInUseCase` и `SignInResolver` видны, только когда файл открыт: их нет ни в `git diff --name-only`, ни в строке `export *` barrel-файла, ни в пути импорта. У сущностей и объектов-значений в именах классов вообще нет слова о роли (`PinCredential`, `Pin`), поэтому правило не охватило бы примитивы, которые важнее всего для [TD-0011](../td-0011-one-primitive-per-concept/).
+
+</details>
+
+<details>
+<summary>Почему не добавить в каждое рабочее пространство правило ESLint для имён файлов?</summary>
+
+`unicorn/filename-case` проверяет регистр, а не роль. Правило по шаблонам, такое как `check-file/filename-naming-convention`, — это новая зависимость в каждом сгенерированном рабочем пространстве, таблица glob-шаблонов, которую генераторы переписывают при каждой новой роли, и правило, которое срабатывает на каждом помощнике, barrel-файле и спеке, пока его не настроят в обход них. Имена — не границы: линтер решает там, где импорт пересекает слой ([TD-0006](../td-0006-boundaries-enforced-by-tags/)), а правила слоёв уже ловят опасный случай — импорт `infrastructure` из `application`. К этому выбору вернутся, если на ревью будут и дальше попадаться файлы ролей без суффикса.
+
+</details>
+
+<details>
+<summary>Почему не обойтись без таблицы по умолчанию или не сделать её обязательной для всего кода?</summary>
+
+Записи поставляются в каждое рабочее пространство, и без таблицы по умолчанию их признаки значили бы в каждом своё. Закрытая таблица — перегиб в другую сторону: именование — скорее соглашение команды, чем правило архитектуры. Поэтому таблица обязательна там, где автор — этот пакет, то есть в сгенерированных файлах, а рабочее пространство, которое от неё отступает, записывает, в чём именно.
+
+</details>
+
+<details>
+<summary>Почему не разрешить синонимы вроде `.types.ts` и `.events.ts`?</summary>
+
+Тогда каждому признаку нужны два шаблона, и второй — тот, который никто не помнит.
+
+</details>
+
+<details>
+<summary>Почему не называть `.port.ts` каждый порт, в `contracts` так же, как в `core`?</summary>
+
+Это совпадает со словом, которым записи называют и то и другое, но суффикс перестал бы говорить, по какую сторону границы лежит тип, а признак «потребитель импортирует `.port`» срабатывал бы на законных импортах из `contracts`.
+
+</details>
+
+## Связанные записи
+
+<CardGrid>
+  <RecordCard
+    id="TD-0001"
+    title="Контракты содержат только типы"
+    description="Что может лежать в файле contracts и почему токен стоит рядом со своим типом."
+    href="../td-0001-contracts-contain-types-only/"
+  />
+  <RecordCard
+    id="TD-0002"
+    title="Фасад — единственная публичная поверхность"
+    description="Вопрос, на который отвечают два суффикса — интерфейса и порта."
+    href="../td-0002-facade-is-the-only-public-surface/"
+  />
+  <RecordCard
+    id="TD-0004"
+    title="Зависимости внутри core направлены внутрь"
+    description="Папки слоёв, к которым привязан каждый суффикс."
+    href="../td-0004-inward-dependencies-inside-core/"
+  />
+  <RecordCard
+    id="TD-0006"
+    title="Границы проверяет линтер по тегам"
+    description="Линтер решает об импортах, а не об именах."
+    href="../td-0006-boundaries-enforced-by-tags/"
+  />
+  <RecordCard
+    id="TD-0011"
+    title="Одному понятию — один примитив ядра"
+    description="Примитивы, которые лежат в файлах с доменными суффиксами."
+    href="../td-0011-one-primitive-per-concept/"
+  />
+  <RecordCard
+    id="TD-0024"
+    title="Порты контекста лежат в его библиотеке ports"
+    description="Библиотека ports — второй дом файла порта."
+    href="../td-0024-a-contexts-ports-live-in-its-ports-library/"
+  />
+  <RecordCard
+    id="TD-0025"
+    title="Одна таблица размещения порта и адаптера"
+    description="Куда идёт каждый файл порта и адаптера."
+    href="../td-0025-a-port-and-its-adapter-have-one-placement-table/"
+  />
+  <RecordCard
+    id="TD-0027"
+    title="HTTP-граница: интерсепторы и одна HttpError"
+    description="Что реализует файл интерсептора и кто его привязывает."
+    href="../td-0027-the-http-boundary-interceptors-by-multi-binding-and-one-http-error/"
+  />
+</CardGrid>

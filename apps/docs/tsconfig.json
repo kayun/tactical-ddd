@@ -6,6 +6,10 @@
     "module": "preserve",
     "moduleResolution": "bundler"
   },
-  "include": ["src/**/*.spec.ts", "src/landing-url.ts"],
+  "include": [
+    "src/**/*.spec.ts",
+    "src/landing-url.ts",
+    "src/components/record-titles.ts"
+  ],
   "exclude": ["dist", "node_modules", ".astro"]
 }

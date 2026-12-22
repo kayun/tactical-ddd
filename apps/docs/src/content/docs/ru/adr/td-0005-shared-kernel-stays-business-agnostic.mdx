@@ -1,0 +1,402 @@
+---
+title: Shared Kernel не знает о бизнесе
+description: Shared Kernel — это три библиотеки — contracts, utils и infrastructure, — и ни в одной из них нет бизнес-языка. Адаптер объявляет свой конфигурационный порт рядом с собой, а реализует его приложение.
+record: TD-0005-shared-kernel-stays-business-agnostic.md
+sidebar:
+  label: Shared Kernel не знает о бизнесе
+  attrs:
+    data-record: TD-0005
+---
+
+import { CardGrid, FileTree } from '@astrojs/starlight/components';
+import RecordCard from '../../../../components/RecordCard.astro';
+import RecordMeta from '../../../../components/RecordMeta.astro';
+import Signal from '../../../../components/Signal.astro';
+
+<RecordMeta enforced={['lint', 'check', 'review']}>
+  `libs/shared/contracts`, `libs/shared/utils`, `libs/shared/infrastructure` и их платформенные варианты; место, где объявлен конфигурационный порт адаптера
+</RecordMeta>
+
+:::tip[Коротко]
+Shared Kernel — это **три библиотеки**: `shared/contracts` для типов и токенов, `shared/utils` для чистых вспомогательных функций, `shared/infrastructure` для адаптеров. **Ни в одной из них нет бизнес-языка.** Адаптер, которому нужна конфигурация, объявляет свой **конфигурационный порт** рядом с собой, а приложение реализует этот порт в Composition Root.
+:::
+
+## Проблема
+
+В каждом рабочем пространстве появляется место для «того, что нужно везде». Обычно оно начинается с одной библиотеки:
+
+```ts title="libs/shared/src/index.ts"
+// ✗ одна библиотека для всего, что «нужно везде»
+export * from './lib/types';
+export * from './lib/http-client';
+export * from './lib/format-date';
+export * from './lib/order-status';
+```
+
+Типы лежат рядом с HTTP-клиентом и функциями для дат, а потом библиотека начинает узнавать о бизнесе. Из этого следуют две вещи.
+
+- **Один импорт тянет за собой всё.** Файл, которому нужна `formatDate`, теперь зависит от HTTP-клиента и от каждого пакета, от которого зависит клиент.
+- **Библиотека становится узлом.** От неё зависит каждый домен, поэтому любое её изменение ставит под угрозу всё рабочее пространство.
+
+Когда библиотеку делят, возникает ещё один вопрос: где лежит конфигурация адаптера. Базовый url — не глобальный тип. Его форма принадлежит адаптеру, который его читает.
+
+## Решение
+
+Shared Kernel — это три библиотеки. У каждой одна ответственность и своё правило.
+
+| Библиотека | Что в ней лежит | Чего в ней никогда нет |
+| --- | --- | --- |
+| `shared/contracts` | Глобальные интерфейсы и DI-токены, общие DTO, глобальные псевдонимы типов | Реализаций, импортов библиотек рабочего пространства |
+| `shared/utils` | Чистые вспомогательные функции без побочных эффектов | Ввода-вывода, кода фреймворков, бизнес-правил |
+| `shared/infrastructure` | Конкретные адаптеры для сквозных технологий и их **конфигурационные порты** | Объявлений типов, кроме конфигурационных портов своих адаптеров; доменной логики |
+
+**Ни в одной из трёх нет бизнес-языка.** Имена вроде `Order`, `Invoice` или `Beneficiary` принадлежат домену.
+
+<FileTree>
+
+- libs/shared
+  - contracts/src
+    - index.ts
+    - lib/interfaces
+      - http-transport.interface.ts `HttpTransport` и его токен `$`
+      - event-bus.interface.ts `EventBus` и его токен `$`
+  - utils/src
+    - index.ts
+    - lib/ чистые вспомогательные функции
+  - infrastructure/src
+    - index.ts экспортирует адаптер и его конфигурационный порт
+    - lib
+      - fetch-http-transport.adapter.ts `FetchHttpTransport`
+      - **fetch-http-transport-config.port.ts** конфигурационный порт адаптера
+  - infrastructure-web/ по желанию, по одной на платформу
+  - ui-web/ по желанию, дизайн-система
+
+</FileTree>
+
+Эти библиотеки создаёт генератор `shared-kernel`, вместе с HTTP-транспортом и его конфигурационным портом:
+
+```sh
+npx nx g @tactical-ddd/nx:shared-kernel --platforms=web
+```
+
+**Конфигурацией владеет то, что настраивают.** Адаптер, которому нужна конфигурация, объявляет свой конфигурационный порт рядом с собой: форму конфигурации и токен `$`. Порт лежит не в `shared/contracts`, потому что форма принадлежит адаптеру. Приложение реализует порт в Composition Root, и обычно один сервис конфигурации реализует сразу несколько таких портов.
+
+Конфигурационный порт контекста подчиняется тому же принципу. Он объявлен в библиотеке `ports` этого контекста ([TD-0024](../td-0024-a-contexts-ports-live-in-its-ports-library/)). Где лежит каждый вид конфигурационного порта, сказано в таблице размещения [TD-0025](../td-0025-a-port-and-its-adapter-have-one-placement-table/), в её строках 4 и 6.
+
+**Платформенные варианты подчиняются тому же правилу.** У Shared Kernel могут появиться `shared/infrastructure-<platform>` для адаптеров над SDK платформы, не знающих о бизнесе, и `shared/ui-<platform>` для дизайн-системы ([TD-0020](../td-0020-platform-specific-layers-are-separate-libraries/)). Бизнес-языка в них тоже нет. Их порты лежат в `shared/contracts`, а barrel-файл платформенно-независимой `shared/infrastructure` никогда не реэкспортирует вариант.
+
+## В коде
+
+### Общий порт объявлен один раз
+
+`shared/contracts` объявляет порт и его токен. Файл ниже пишет генератор:
+
+```ts title="libs/shared/contracts/src/lib/interfaces/http-transport.interface.ts"
+import type {
+  HttpTransport as KernelHttpTransport,
+  ServiceToken,
+} from '@tactical-ddd/core';
+
+export type HttpTransport = KernelHttpTransport;
+
+export const HttpTransport = {
+  $: Symbol.for('shared/HttpTransport') as ServiceToken<HttpTransport>,
+};
+```
+
+`shared/infrastructure` реализует этот интерфейс. Заново она его не объявляет. Адаптер ниже — сокращённая версия того, что пишет генератор:
+
+```ts title="libs/shared/infrastructure/src/lib/fetch-http-transport.adapter.ts" del={1-3} ins={4}
+export interface HttpTransport {
+  send<TResponse>(request: HttpRequest): Promise<TResponse>;
+}
+import type { HttpRequest, HttpTransport } from '@acme/shared-contracts';
+
+@injectable()
+export class FetchHttpTransport implements HttpTransport {
+  constructor(
+    @inject(FetchHttpTransportConfigPort.$)
+    private readonly config: FetchHttpTransportConfigPort,
+  ) {}
+
+  async send<TResponse>(request: HttpRequest): Promise<TResponse> {
+    const { baseUrl, headers } = this.config.getFetchHttpTransportConfig();
+    const response = await fetch(new URL(request.url, baseUrl), {
+      method: request.method,
+      headers,
+    });
+
+    return (await response.json()) as TResponse;
+  }
+}
+```
+
+Второе объявление дало бы рабочему пространству два типа под одним именем, и токен из `shared/contracts` перестал бы описывать то, что реализует адаптер.
+
+### Конфигурационный порт стоит рядом со своим адаптером
+
+Адаптеру выше нужен базовый url. Он объявляет то, что ему нужно, в своей же библиотеке, в файле с именем `<x>-config.port.ts`:
+
+```ts title="libs/shared/infrastructure/src/lib/fetch-http-transport-config.port.ts"
+import type { ServiceToken } from '@tactical-ddd/core';
+
+export type FetchHttpTransportConfig = Readonly<{
+  baseUrl: string;
+  headers?: Readonly<Record<string, string>>;
+}>;
+
+export type FetchHttpTransportConfigPort = Readonly<{
+  getFetchHttpTransportConfig(): FetchHttpTransportConfig;
+}>;
+
+export const FetchHttpTransportConfigPort = {
+  $: Symbol.for(
+    'shared/FetchHttpTransportConfigPort',
+  ) as ServiceToken<FetchHttpTransportConfigPort>,
+};
+```
+
+У каждого конфигурационного порта такая форма: тип `XConfigPort` с одним методом `getXConfig()` и токен `XConfigPort.$`. Barrel-файл библиотеки экспортирует этот файл, потому что приложению нужно импортировать порт, чтобы его реализовать:
+
+```ts title="libs/shared/infrastructure/src/index.ts"
+export * from './lib/fetch-http-transport.adapter';
+export * from './lib/fetch-http-transport-config.port';
+```
+
+:::note[Единственный файл с одними типами в `shared/infrastructure`]
+В `shared/infrastructure` лежат адаптеры, а не объявления. Конфигурационный порт — исключение, потому что его единственный потребитель — адаптер рядом с ним. Все остальные порты Shared Kernel идут в `shared/contracts`.
+:::
+
+### Конфигурационный порт привязывает приложение
+
+Значений конфигурации не знает ни одна библиотека. Их знает приложение, поэтому оно реализует порт поверх своего сервиса конфигурации и привязывает токен в Composition Root. Один сервис конфигурации может реализовать несколько конфигурационных портов:
+
+```ts title="apps/shop/src/composition-root.ts"
+import { OrdersConfigPort } from '@acme/orders-ports';
+import { HttpTransport } from '@acme/shared-contracts';
+import {
+  FetchHttpTransport,
+  FetchHttpTransportConfigPort,
+} from '@acme/shared-infrastructure';
+
+// Один сервис конфигурации на все конфигурационные порты приложения.
+const config: FetchHttpTransportConfigPort & OrdersConfigPort = {
+  getFetchHttpTransportConfig: () => ({
+    baseUrl: import.meta.env.VITE_API_URL,
+  }),
+  getOrdersConfig: () => ({ pageSize: 20 }),
+};
+
+// Внутри initAppContainer(), до container.load(…):
+container.bind(HttpTransport.$).to(FetchHttpTransport).inSingletonScope();
+container.bind(FetchHttpTransportConfigPort.$).toConstantValue(config);
+container.bind(OrdersConfigPort.$).toConstantValue(config);
+```
+
+`OrdersConfigPort` — конфигурационный порт контекста; его конфигурация здесь состоит из одного значения, `pageSize`. Порт лежит в `libs/orders/ports/src/lib/orders-config.port.ts`, и пишет его команда `npx nx g @tactical-ddd/nx:port orders --domain=orders --placement=config`.
+
+Модуль библиотеки никогда не привязывает конфигурационный порт, даже к значению по умолчанию:
+
+```ts title="libs/orders/core/src/lib/orders-core.module.ts" del={3-5}
+export const ordersCoreModule = new ContainerModule((options) => {
+  options.bind(OrdersFacade.$).to(CoreOrdersFacade).inSingletonScope();
+  options.bind(OrdersConfigPort.$).toConstantValue({
+    getOrdersConfig: () => ({ pageSize: 20 }),
+  });
+});
+```
+
+### Функция в `shared/utils` — чистая
+
+Вспомогательная функция возвращает один и тот же результат для одних и тех же аргументов. Она не выполняет ввод-вывод и не читает часы: текущее время передаёт вызывающий код.
+
+```ts title="libs/shared/utils/src/lib/is-expired.ts" del={3-5} ins={6-8}
+import type { IsoDateString } from '@acme/shared-contracts';
+
+export function isExpired(expiresAt: IsoDateString): boolean {
+  return Date.parse(expiresAt) <= Date.now();
+}
+export function isExpired(expiresAt: IsoDateString, now: number): boolean {
+  return Date.parse(expiresAt) <= now;
+}
+```
+
+`shared/utils` может импортировать `shared/contracts` и больше ничего. Об импорте `@acme/shared-infrastructure` отсюда сообщит `@nx/enforce-module-boundaries`: библиотека `type:utils` зависит только от `type:contracts` и `type:utils`.
+
+### Бизнес-словарь уходит в домен
+
+Кандидат в `shared/*`, в котором есть бизнес-термин, принадлежит домену, сколько бы контекстов его ни читало.
+
+```ts title="libs/shared/contracts/src/lib/enums/order-status.enum.ts"
+// ✗ бизнес-термин в Shared Kernel
+export enum OrderStatus {
+  Placed = 'placed',
+  Paid = 'paid',
+}
+```
+
+Этот enum переезжает в `contracts` контекста, который им владеет: `libs/orders/contracts/src/lib/enums/order-status.enum.ts`. Другой контекст читает его оттуда:
+
+```ts title="libs/payments/core/src/lib/application/use-cases/pay-order.use-case.ts"
+// ✓ contracts владельца, а не Shared Kernel
+import { OrderStatus } from '@acme/orders-contracts';
+```
+
+Если термином не владеет ни один существующий домен, это недостающий контекст, а не повод расширять Shared Kernel. Подробнее — в [TD-0003](../td-0003-cross-domain-through-contracts/).
+
+### Порт платформенного варианта остаётся в `shared/contracts`
+
+Адаптер, который импортирует SDK платформы, идёт в `shared/infrastructure-<platform>`. Его порт остаётся в `shared/contracts`, поэтому код на любой платформе внедряет один и тот же токен.
+
+```ts title="libs/shared/contracts/src/lib/interfaces/key-value-storage.interface.ts"
+import type { ServiceToken } from '@tactical-ddd/core';
+
+export interface KeyValueStorage {
+  read(key: string): Promise<string | null>;
+  write(key: string, value: string): Promise<void>;
+}
+
+export const KeyValueStorage = {
+  $: Symbol.for('shared/KeyValueStorage') as ServiceToken<KeyValueStorage>,
+};
+```
+
+```ts title="libs/shared/infrastructure-web/src/lib/local-storage-key-value-storage.adapter.ts"
+import type { KeyValueStorage } from '@acme/shared-contracts';
+import { injectable } from 'inversify';
+
+@injectable()
+export class LocalStorageKeyValueStorage implements KeyValueStorage {
+  async read(key: string): Promise<string | null> {
+    return localStorage.getItem(key);
+  }
+
+  async write(key: string, value: string): Promise<void> {
+    localStorage.setItem(key, value);
+  }
+}
+```
+
+Имена остаются техническими: `KeyValueStorage`, а не `CartStorage`. Платформенно-независимый barrel-файл не реэкспортирует вариант, иначе браузерный адаптер загружало бы каждое приложение:
+
+```ts title="libs/shared/infrastructure/src/index.ts" del={3}
+export * from './lib/fetch-http-transport.adapter';
+export * from './lib/fetch-http-transport-config.port';
+export * from '@acme/shared-infrastructure-web';
+```
+
+## Признаки нарушения
+
+Нарушения бывают трёх видов. Shared Kernel узнаёт о бизнесе: общая библиотека импортирует библиотеку домена, или общий тип носит бизнес-имя. Библиотека берёт на себя чужую работу: `shared/utils` выполняет ввод-вывод или читает часы, или в `shared/contracts` лежит тип конфигурации адаптера. Конфигурационный порт подключён не там: его библиотека его не экспортирует, или его привязывает модуль библиотеки.
+
+<Signal
+  by="lint"
+  rule={{
+    id: '@nx/enforce-module-boundaries',
+    message:
+      'A project tagged with "scope:shared" can only depend on libs tagged with "scope:shared"',
+  }}
+>
+  Библиотека `shared/*` импортирует библиотеку `scope:domain`: `from '@acme/orders-contracts'` в файле под `libs/shared/`.
+
+  Убрать импорт. Общий код, которому нужен тип домена, уже знает о бизнесе: перенести его в этот домен.
+</Signal>
+
+<Signal
+  by="lint"
+  rule={{
+    id: '@tactical-ddd/config-port-bound-by-root',
+    message:
+      'TD-0005: ordersCoreModule binds OrdersConfigPort.$, a config port whose values no library knows — bind it in the composition root of the application',
+  }}
+>
+  Конфигурационный порт привязывает модуль библиотеки: `bind(OrdersConfigPort.$)` в файле `*.module.ts` под `libs/`.
+
+  Убрать привязку из модуля. Приложение привязывает порт к своему сервису конфигурации в Composition Root.
+</Signal>
+
+<Signal by="check" rule="config-port-exported">
+  Файл `*-config.port.ts`, который не экспортирует `src/index.ts` его библиотеки.
+
+  Добавить экспорт в barrel-файл. Приложение не может реализовать порт, который не может импортировать.
+</Signal>
+
+<Signal by="review">
+  `shared/utils` выполняет ввод-вывод или читает часы: функция вызывает `fetch`, читает хранилище или вызывает `Date.now()`.
+
+  Передать значение или текущее время параметром. Операция, которой нужен ввод-вывод, — это адаптер в `shared/infrastructure` за портом из `shared/contracts`.
+</Signal>
+
+<Signal by="review">
+  Бизнес-термин в имени общего типа: `OrderStatus`, `InvoiceDto` или `BeneficiaryId` под `libs/shared/`.
+
+  Перенести тип в `contracts` домена, который им владеет. Если им не владеет ни один домен, создать этот домен ([TD-0003](../td-0003-cross-domain-through-contracts/)).
+</Signal>
+
+<Signal by="review">
+  Тип конфигурации адаптера лежит в `shared/contracts`: `FetchHttpTransportConfig` или один `AppConfig` на все адаптеры.
+
+  Объявить форму и её конфигурационный порт в `<x>-config.port.ts` рядом с адаптером и экспортировать файл из barrel-файла этой библиотеки.
+</Signal>
+
+:::caution[Правильные теги не избавляют библиотеку от бизнес-языка]
+Библиотека с тегом `scope:shared`, в которой назван эндпоинт или бизнес-DTO, проходит линтер: её импорты разрешены. Словарь видит только ревью, поэтому на него читают каждое новое имя под `libs/shared/`.
+:::
+
+## Альтернативные подходы
+
+<details>
+<summary>Почему не оставить одну библиотеку `shared`?</summary>
+
+Она смешивает чистые типы с вводом-выводом. Каждый потребитель типа получает в придачу адаптеры и их зависимости.
+
+</details>
+
+<details>
+<summary>Почему не обойтись без Shared Kernel?</summary>
+
+Каждый домен писал бы свой HTTP-клиент, свой адаптер хранилища и свой логгер. Копии расходятся, и исправление в одной не доходит до остальных.
+
+</details>
+
+<details>
+<summary>Почему не держать типы конфигурации в `shared/contracts`?</summary>
+
+Самой общей библиотеке пришлось бы описывать конфигурацию вещей, о которых она ничего не знает. К тому же каждое изменение конфигурации проходило бы через библиотеку, от которой зависит больше всего кода.
+
+</details>
+
+## Связанные записи
+
+<CardGrid>
+  <RecordCard
+    id="TD-0001"
+    title="Контракты содержат только типы"
+    description="Правило для той части Shared Kernel, что лежит в contracts."
+    href="../td-0001-contracts-contain-types-only/"
+  />
+  <RecordCard
+    id="TD-0003"
+    title="Между доменами — через contracts"
+    description="Давление, которому противостоит эта запись: общий код, узнающий о бизнесе."
+    href="../td-0003-cross-domain-through-contracts/"
+  />
+  <RecordCard
+    id="TD-0020"
+    title="Платформенный слой — отдельная библиотека"
+    description="Платформенные варианты Shared Kernel."
+    href="../td-0020-platform-specific-layers-are-separate-libraries/"
+  />
+  <RecordCard
+    id="TD-0024"
+    title="Порты контекста лежат в его библиотеке ports"
+    description="Где объявлен конфигурационный порт самого контекста."
+    href="../td-0024-a-contexts-ports-live-in-its-ports-library/"
+  />
+  <RecordCard
+    id="TD-0025"
+    title="Одна таблица размещения порта и адаптера"
+    description="Таблица размещения: конфигурационные порты — в строках 4 и 6."
+    href="../td-0025-a-port-and-its-adapter-have-one-placement-table/"
+  />
+</CardGrid>

@@ -1,0 +1,365 @@
+---
+title: Cross-domain through contracts
+description: Every piece of data has one owning domain. Other domains call the owner's facade or react to the owner's events, both declared in its contracts, and business code never moves into the shared kernel.
+record: TD-0003-cross-domain-through-contracts.md
+sidebar:
+  label: Cross-domain through contracts
+  attrs:
+    data-record: TD-0003
+---
+
+import { CardGrid, FileTree } from '@astrojs/starlight/components';
+import RecordCard from '../../../components/RecordCard.astro';
+import RecordMeta from '../../../components/RecordMeta.astro';
+import Signal from '../../../components/Signal.astro';
+
+<RecordMeta enforced={['check', 'review']}>
+  Every `scope:domain` library. This is the rule that keeps business code out of the shared kernel
+</RecordMeta>
+
+:::tip[In short]
+Every piece of data has **one owning domain**. A domain that needs the data calls the owner's facade. A domain that must react to a change subscribes to the owner's event. The facade and the events are declared in the owner's `contracts`. Data that no domain owns is a missing bounded context, never a reason to put business code into `shared/*`.
+:::
+
+## The problem
+
+Sooner or later two domains need the same data. `orders` shows an order, and `payments` needs the total of that order to charge a card. The cheapest-looking move is to lift the request, the DTO or the whole repository into the shared kernel, so that neither domain duplicates it:
+
+```ts title="libs/shared/infrastructure/src/lib/orders-api.adapter.ts"
+// ✗ an endpoint and a business DTO in the shared kernel
+export type OrderDto = { id: string; total: number; status: string };
+
+export const fetchOrder = (id: string): Promise<OrderDto> =>
+  fetch(`/api/orders/${id}`).then((response) => response.json());
+```
+
+Lint accepts this file: a domain may import a `scope:shared` library. The cost comes later.
+
+- **The shared kernel becomes a hub.** It starts to hold endpoints and business vocabulary, and every domain depends on it.
+- **A change to a shared DTO is a change to the whole workspace.** Every consumer has to move in the same commit.
+- **One DTO has to fit every consumer.** It grows to the union of what they all need, although two contexts legitimately see the same entity differently.
+
+The duplication that prompted the move is a symptom. Two domains that fetch the same resource show that the data has no owner.
+
+## The decision
+
+Every piece of data has exactly one owning domain. Another domain has two ways to use it, and both go through the owner's `contracts` library.
+
+| What a domain needs from the owner | How it gets it | Declared in |
+| --- | --- | --- |
+| An answer now: the data itself | It injects `<Owner>Facade.$` and calls the facade | `libs/<owner>/contracts/src/lib/interfaces/` |
+| To learn that something happened | It subscribes to the owner's domain event | `libs/<owner>/contracts/src/lib/events/` |
+
+The composition root makes both work. It loads the owner's `core` module, which binds the facade, and it binds the one event bus.
+
+<FileTree>
+
+- libs
+  - orders owns the order
+    - contracts/src/lib
+      - interfaces
+        - **orders-facade.interface.ts** what another domain calls
+    - core/ endpoints, queries and cache keys of orders, all private
+  - payments owns the payment
+    - contracts/src/lib
+      - interfaces
+        - payments-facade.interface.ts
+      - events
+        - **payment-captured.event.ts** what another domain reacts to
+    - core/ imports `@acme/orders-contracts`, never `@acme/orders-core`
+  - shared/ no endpoint, no business DTO, no domain term
+
+</FileTree>
+
+When no existing domain owns the data, a bounded context is missing. Create a new domain with the generator. A business-aware module in `shared/*` is never the answer.
+
+## In code
+
+### A need for data is a facade call
+
+The owner publishes the read in its facade.
+
+```ts title="libs/orders/contracts/src/lib/interfaces/orders-facade.interface.ts"
+import type { Command, Facade, Query, ServiceToken } from '@tactical-ddd/core';
+
+export type OrdersFacade = Facade<{
+  queries: { orderTotal(orderId: string): Query<OrderTotalDto> };
+  commands: { placeOrder(input: PlaceOrderDto): Command };
+}>;
+
+export const OrdersFacade = {
+  $: Symbol.for('orders/OrdersFacade') as ServiceToken<OrdersFacade>,
+};
+```
+
+The consumer injects the token. It imports `@acme/orders-contracts` and nothing else from `orders`.
+
+```ts title="libs/payments/core/src/lib/application/use-cases/pay-order.use-case.ts"
+import type { UseCase } from '@tactical-ddd/core';
+import { inject, injectable } from 'inversify';
+
+import { OrdersFacade } from '@acme/orders-contracts';
+
+import { ChargeCardPort } from '../ports/charge-card.port';
+
+@injectable()
+export class PayOrderUseCase implements UseCase<[string], Promise<void>> {
+  constructor(
+    @inject(OrdersFacade.$) private readonly orders: OrdersFacade,
+    @inject(ChargeCardPort.$) private readonly chargeCard: ChargeCardPort,
+  ) {}
+
+  async execute(orderId: string): Promise<void> {
+    const { amount, currency } = await this.orders.orderTotal(orderId);
+    await this.chargeCard.resolve({ orderId, amount, currency });
+  }
+}
+```
+
+`paymentsCoreModule` does not bind `OrdersFacade.$`. The composition root loads `ordersCoreModule` into the same container, and that module binds the token.
+
+Reuse through the owner's facade also removes duplicate work at run time. One code path means one cache key, hence one request. Two private copies of the same fetch mean two requests.
+
+### A notification is an event
+
+`orders` shows whether an order is paid, so it has to learn that a payment was captured. `payments` does not call `orders` for that. It publishes a fact, and `orders` subscribes. The `event` generator writes both files. The payload and the handler's body are filled in afterwards.
+
+```sh
+npx nx g @tactical-ddd/nx:event payment-captured \
+  --domain=payments --subscriber=orders --handler=refresh-order
+```
+
+The event is a type in the publisher's `contracts`:
+
+```ts title="libs/payments/contracts/src/lib/events/payment-captured.event.ts"
+import type { DomainEvent } from '@tactical-ddd/core';
+
+export type PaymentCaptured = DomainEvent<
+  'payments.PaymentCaptured',
+  { orderId: string; paymentId: string }
+>;
+
+export type PaymentsEvent = PaymentCaptured;
+```
+
+The subscriber is a handler in its own `core`. It injects the bus typed by the publisher's events and runs a use case of its own domain.
+
+```ts title="libs/orders/core/src/lib/application/event-handlers/refresh-order-on-payment-captured.event-handler.ts"
+import type { Unsubscribe } from '@tactical-ddd/core';
+import { inject, injectable } from 'inversify';
+
+import type { PaymentsEvent } from '@acme/payments-contracts';
+import { EventBus } from '@acme/shared-contracts';
+
+import { RefreshOrderUseCase } from '../use-cases/refresh-order.use-case';
+
+@injectable()
+export class RefreshOrderOnPaymentCapturedEventHandler {
+  constructor(
+    @inject(EventBus.$) private readonly bus: EventBus<PaymentsEvent>,
+    @inject(RefreshOrderUseCase) private readonly refresh: RefreshOrderUseCase,
+  ) {}
+
+  start(): Unsubscribe {
+    return this.bus.on('payments.PaymentCaptured', ({ orderId }) =>
+      this.refresh.execute(orderId),
+    );
+  }
+}
+```
+
+Events travel over the one bus the composition root binds on `EventBus.$`. No domain constructs a bus of its own ([TD-0022](../td-0022-one-event-bus-per-composition-root/)).
+
+:::note[A facade call or an event?]
+A synchronous need for data is a facade call: the caller cannot continue without the answer. A one-directional notification is an event: the publisher does not know who listens and waits for nobody.
+:::
+
+### Cache keys and endpoints stay with the owner
+
+Cache keys, SQL, endpoints and the way a query is built are private to the owning domain. A shared key that lets one domain drop the cache entry of another breaks that:
+
+```ts
+// ✗ libs/shared/utils/src/lib/cache-keys.ts: a key two domains agree on
+export const orderCacheKey = (orderId: string): string => `orders/${orderId}`;
+
+// ✗ libs/payments/core: payments drops an entry that orders owns
+await this.cache.remove(orderCacheKey(orderId));
+```
+
+The domain whose entry went stale subscribes to the other domain's event and invalidates its own key. The handler above runs this use case:
+
+```ts title="libs/orders/core/src/lib/application/use-cases/refresh-order.use-case.ts"
+@injectable()
+export class RefreshOrderUseCase implements UseCase<[string], Promise<void>> {
+  constructor(@inject(OrderCachePort.$) private readonly cache: OrderCachePort) {}
+
+  async execute(orderId: string): Promise<void> {
+    // The adapter of this port builds the key. Both stay inside orders.
+    await this.cache.invalidate(orderId);
+  }
+}
+```
+
+`payments` knows nothing about the cache of `orders`, and the key string appears in one library.
+
+### Two facades that inject each other
+
+Suppose `orders` asked `payments` for the payment status through `PaymentsFacade`, while `payments` already asks `orders` for the total.
+
+```ts
+// ✗ each core injects the facade of the other domain
+
+// libs/payments/core/src/lib/application/use-cases/pay-order.use-case.ts
+@injectable()
+export class PayOrderUseCase {
+  constructor(@inject(OrdersFacade.$) private readonly orders: OrdersFacade) {}
+}
+
+// libs/orders/core/src/lib/application/use-cases/find-order.use-case.ts
+@injectable()
+export class FindOrderUseCase {
+  constructor(
+    @inject(PaymentsFacade.$) private readonly payments: PaymentsFacade,
+  ) {}
+}
+```
+
+Each library still imports only the other's `contracts`, so no project cycle forms. The failure comes at run time. To build `OrdersFacade` the container needs `FindOrderUseCase`, then `PaymentsFacade`, then `PayOrderUseCase`, then `OrdersFacade` again, and it throws when it resolves the first of the two facades.
+
+The fix is to turn one direction into an event. `payments` keeps its facade call, because it needs an answer. `orders` drops the injection and learns about the payment from `payments.PaymentCaptured`, as shown above.
+
+```ts title="libs/orders/core/src/lib/application/use-cases/find-order.use-case.ts" del={5}
+@injectable()
+export class FindOrderUseCase {
+  constructor(
+    @inject(OrderRepositoryPort.$) private readonly orders: OrderRepositoryPort,
+    @inject(PaymentsFacade.$) private readonly payments: PaymentsFacade,
+  ) {}
+}
+```
+
+:::caution[Lint and the project graph stay silent]
+Neither `nx lint` nor `nx graph` reports this cycle: both see two `core` libraries that depend on two `contracts` libraries. Before the application starts, only the workspace check and the composition root's spec catch it.
+:::
+
+### The spec that fails in CI
+
+The composition root's spec builds the container the way start-up does, resolves every `<Name>Facade.$` the root loads and disposes it. Two facades that inject each other make it fail in CI, not on the first screen that needs one of them.
+
+```ts title="apps/web-app/src/composition-root.spec.ts"
+import { OrdersFacade } from '@acme/orders-contracts';
+import { PaymentsFacade } from '@acme/payments-contracts';
+
+import { initAppContainer } from './composition-root';
+
+describe('composition root', () => {
+  it('resolves every facade it loads and disposes', () => {
+    const app = initAppContainer();
+
+    try {
+      expect(app.container.get(OrdersFacade.$)).toBeDefined();
+      expect(app.container.get(PaymentsFacade.$)).toBeDefined();
+    } finally {
+      app.dispose();
+    }
+  });
+});
+```
+
+The `composition-root` generator writes this spec beside a root it creates:
+
+```sh
+npx nx g @tactical-ddd/nx:composition-root web-app --preset=react
+```
+
+It does so in an application that has a `jest.config.*`, a `vitest.config.*` or a `vite.config.*` with a `test` block, and it never writes over an existing spec. Any other application writes the same spec itself: one whose root was written by hand, or one that had no test runner when the root was created. The spec has to keep up with the root: when the root loads one more domain, the spec resolves one more facade.
+
+### Data that no domain owns
+
+Suppose `orders` and `payments` both fetch the customer's address, and neither of them is the place where an address is changed. Moving the fetch to `shared/*` hides the question. The answer is a new bounded context:
+
+```sh
+npx nx g @tactical-ddd/nx:domain customers --directory=libs/customers
+```
+
+Both domains then inject `CustomersFacade.$`, like any other consumer. The new context also gets its row in the [context map](../../concepts/context-map/), which the team keeps.
+
+## Signals of a violation
+
+Violations come in three kinds. Business code moves into the shared kernel: a shared library names an endpoint, a business DTO or a domain term. Data gets two owners: two domains send the same request or agree on one cache key. Two domains ask each other: each injects the other's facade, and the application has no spec that would resolve both before a release.
+
+<Signal by="check" rule="no-facade-cycle">
+  `@inject(<B>Facade.$)` in a file of A's `core` and `@inject(<A>Facade.$)` in a file of B's `core`.
+
+  Keep the direction that needs an answer as a facade call. Turn the other direction into an event: one domain publishes it, the other subscribes.
+</Signal>
+
+<Signal by="check" rule="composition-root-spec-exists">
+  An application has a composition root and a test runner, but no `composition-root.spec.ts` that resolves every facade the root loads.
+
+  Write the spec beside the root: call `initAppContainer()`, resolve each `<Name>Facade.$` the root loads and call `dispose()`.
+</Signal>
+
+<Signal by="review">
+  A `shared/*` library mentions an endpoint path, a business DTO, or a domain term in a type name.
+
+  Move the code to the domain that owns the data. When no domain owns it, create one with the `domain` generator.
+</Signal>
+
+<Signal by="review">
+  The same request appears in the repositories of two domains.
+
+  Decide which domain owns the data. The other domain deletes its copy and calls the owner's facade.
+</Signal>
+
+<Signal by="review">
+  Two domains reference the same cache-key string.
+
+  Leave the key in the domain that owns the entry. That domain subscribes to the other's event and invalidates the entry itself.
+</Signal>
+
+## Alternative approaches
+
+<details>
+<summary>Why not put the shared request and its DTO into a `shared/api` library?</summary>
+
+It passes lint, because the tags are valid, and it destroys the property the tags protect. One DTO must then satisfy every consumer, so it grows to their union. Different contexts legitimately see the same entity differently, and a shared DTO takes that away from them.
+
+</details>
+
+<details>
+<summary>Why not import the other domain's `core`?</summary>
+
+It fails lint: `A project tagged with "domain:payments" can only depend on libs tagged with "domain:payments", "scope:shared", "type:contracts"`. It also couples the consumer to an implementation that is free to change.
+
+</details>
+
+<details>
+<summary>Why not keep a shared cache-key module, so that two domains can invalidate each other's entries?</summary>
+
+That is a dependency expressed as a string constant. The dependency graph does not show it, so the two domains are coupled and no tool says so: the worst of both worlds.
+
+</details>
+
+## Related records
+
+<CardGrid>
+  <RecordCard
+    id="TD-0002"
+    title="The facade is the only public surface"
+    description="The surface the consumers of a domain use."
+    href="../td-0002-facade-is-the-only-public-surface/"
+  />
+  <RecordCard
+    id="TD-0005"
+    title="The shared kernel stays business-agnostic"
+    description="What may live in the shared kernel instead."
+    href="../td-0005-shared-kernel-stays-business-agnostic/"
+  />
+  <RecordCard
+    id="TD-0022"
+    title="One event bus per composition root"
+    description="The one bus the events travel over, and where a fact is declared."
+    href="../td-0022-one-event-bus-per-composition-root/"
+  />
+</CardGrid>

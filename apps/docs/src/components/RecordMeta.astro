@@ -1,0 +1,134 @@
+---
+/**
+ * The strip under the title of a decision record's page: its status, what
+ * the record applies to and who catches a violation. The link to the record
+ * itself is the tag in the page title (PageTitle.astro).
+ */
+import CheckTag from './CheckTag.astro';
+import type { Check } from './record-checks';
+
+/** The status line of the record, lower-cased as the record writes it. */
+type Status = 'accepted' | 'proposed' | 'superseded';
+
+interface Props {
+  /** Who catches a violation, in the order a developer meets them. */
+  enforced: Check[];
+  /** The record's status; every record so far is accepted. */
+  status?: Status;
+}
+
+const { enforced, status = 'accepted' } = Astro.props;
+// Not `locals.starlightRoute`: the llms.txt routes render the page outside a
+// Starlight route, where it is not defined.
+const ru = Astro.currentLocale === 'ru';
+
+const statusLabel: Record<Status, [en: string, ru: string]> = {
+  accepted: ['Accepted', 'Принято'],
+  proposed: ['Proposed', 'Предложено'],
+  superseded: ['Superseded', 'Заменено'],
+};
+---
+
+<dl class="record-meta not-content">
+  <div>
+    <dt>{ru ? 'Статус' : 'Status'}</dt>
+    <dd class:list={['status', status]}>{statusLabel[status][ru ? 1 : 0]}</dd>
+  </div>
+  <div>
+    <dt>{ru ? 'Действует на' : 'Applies to'}</dt>
+    <dd><slot /></dd>
+  </div>
+  <div>
+    <dt>{ru ? 'Кто ловит нарушение' : 'Checked by'}</dt>
+    <dd class="checks">
+      {
+        enforced.map((check) => (
+          <CheckTag check={check} />
+        ))
+      }
+    </dd>
+  </div>
+</dl>
+
+<style>
+  .record-meta {
+    margin: 0 0 1.5rem;
+    border: 1px solid var(--sl-color-hairline);
+    border-radius: 0.5rem;
+    font-size: var(--sl-text-sm);
+  }
+  .record-meta > div {
+    display: grid;
+    grid-template-columns: 11rem 1fr;
+    gap: 0.25rem 1rem;
+    padding: 0.6rem 1rem;
+  }
+  .record-meta > div + div {
+    border-top: 1px solid var(--sl-color-hairline);
+  }
+  dt {
+    color: var(--sl-color-gray-3);
+  }
+  dd {
+    margin: 0;
+    color: var(--sl-color-gray-1);
+    overflow-wrap: anywhere;
+  }
+  dd :global(p) {
+    margin: 0;
+  }
+  dd :global(code) {
+    background: var(--sl-color-bg-inline-code);
+    padding: 0.1em 0.3em;
+    border-radius: 0.25rem;
+    font-size: 0.92em;
+  }
+  /*
+   * The status is coloured text behind a dot, not a boxed tag: the boxes in
+   * this strip are the checks, and a status is not one of them.
+   */
+  .status {
+    display: flex;
+    align-items: center;
+    gap: 0.5em;
+    color: var(--status-color);
+    font-weight: 600;
+  }
+  .status::before {
+    content: '';
+    flex: none;
+    width: 0.6em;
+    height: 0.6em;
+    border-radius: 50%;
+    background: currentColor;
+  }
+  .accepted {
+    --status-color: var(--sl-color-green);
+  }
+  .proposed {
+    --status-color: var(--sl-color-orange);
+  }
+  .superseded {
+    --status-color: var(--sl-color-gray-3);
+  }
+  :global([data-theme='light']) .accepted {
+    --status-color: var(--sl-color-green-high);
+  }
+  :global([data-theme='light']) .proposed {
+    --status-color: var(--sl-color-orange-high);
+  }
+  .checks {
+    /* A tag's tooltip opens from the row's left edge, no wider than the row. */
+    position: relative;
+    --check-tag-position: static;
+    --check-tip-max-width: 100%;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+  }
+  @media (max-width: 40rem) {
+    .record-meta > div {
+      grid-template-columns: 1fr;
+    }
+  }
+</style>

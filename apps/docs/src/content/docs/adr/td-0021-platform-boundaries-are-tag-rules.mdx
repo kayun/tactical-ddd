@@ -1,0 +1,398 @@
+---
+title: Platform boundaries are tag rules
+description: A project of one platform never depends on a library of another platform. Three tag rules keep node, web and native apart, and one ESLint block rejects Node built-ins where a browser or React Native bundle would load them.
+record: TD-0021-platform-boundaries-are-tag-rules.md
+sidebar:
+  label: Platform boundaries are tag rules
+  attrs:
+    data-record: TD-0021
+---
+
+import { CardGrid } from '@astrojs/starlight/components';
+import RecordCard from '../../../components/RecordCard.astro';
+import RecordMeta from '../../../components/RecordMeta.astro';
+import Signal from '../../../components/Signal.astro';
+
+<RecordMeta enforced={['lint', 'check', 'review']}>
+  The `platform:*` tag of applications and libraries, the three platform rows of the root ESLint config, the `node:*` block in a project's own ESLint config, and the 0.6.0 migration that brings an existing workspace to the same state
+</RecordMeta>
+
+:::tip[In short]
+A project tagged `platform:web`, `platform:native` or `platform:node` **never depends on a library of another platform**, directly or through other libraries. Three rows of `@nx/enforce-module-boundaries` hold that. A library that runs everywhere carries **no platform tag**. A Node built-in is not a project, so one `no-restricted-imports` block rejects `node:*` in every web and native project and in every `core`, `contracts` and `ports` library.
+:::
+
+## The problem
+
+[TD-0020](../td-0020-platform-specific-layers-are-separate-libraries/) gives a layer that needs a platform SDK its own library, `<layer>-<platform>`, tagged `platform:node`, `platform:web` or `platform:native`. The name and the tag say where the code runs. They stop nobody from importing it somewhere else:
+
+```ts title="apps/shop/src/composition-root.ts"
+// ✗ shop is a browser application; this library runs in Node only
+import { ordersNodeInfrastructureModule } from '@acme/orders-infrastructure-node';
+```
+
+The import compiles in the editor. It breaks later in Vite or Metro, or it ships code that cannot run. The same happens when browser code imports `node:fs`, in its own file or through a library it depends on.
+
+Two things shape the rule.
+
+- **A name pattern does not hold.** A workspace built on these records first closed the gap with a `no-restricted-imports` fragment in the root ESLint config. It rejected `<prefix>/*-node` and `node:*`, and every non-Node consumer spread it into its own config by hand. A tag was rejected there because the applications carried no tags. Here the `composition-root` generator already tags the application `type:app` ([TD-0018](../td-0018-only-the-composition-root-depends-on-core-and-infrastructure/)), so it tags the platform in the same call.
+- **A Node built-in is not a project.** [TD-0006](../td-0006-boundaries-enforced-by-tags/) makes every boundary between projects a tag rule. `node:fs` resolves to no project, and `@nx/enforce-module-boundaries` returns before it reads any constraint for such an import. No key of a constraint can reject it: not `onlyDependOnLibsWithTags`, not `notDependOnLibsWithTags`, and not `bannedExternalImports`, which is checked for npm packages only.
+
+## The decision
+
+**A project of one platform never depends on a library of another platform.** The root ESLint config holds three rows, one per platform, and each uses `notDependOnLibsWithTags`: `web` may not reach `node` or `native`, `native` may not reach `node` or `web`, `node` may not reach `web` or `native`.
+
+- Nx requires every constraint a project matches to permit the import. A `type:features` + `platform:web` library is held by the layer rows and by the platform row at once.
+- `notDependOnLibsWithTags` is checked against every project reachable from the imported one. A web project that imports a platform-agnostic library which itself depends on a `-node` library is rejected too.
+
+**No platform tag means every platform.** A project without a `platform:*` tag matches none of the three rows, and no row forbids it as a target. A project carries at most one platform tag. A library meant for two platforms carries none, because a second tag would put it in the forbidden list of the first.
+
+| Project | Platform tag |
+| --- | --- |
+| A `<layer>-<platform>` library: `infrastructure-node`, `features-web`, `ui-native` | `platform:<platform>` |
+| The unsuffixed `ui` and `features` a framework preset writes | `platform:web` under `react`, `vue`, `lit`; `platform:native` under `react-native` |
+| An application with a composition root | `platform:<p>`, next to `type:app` |
+| `contracts`, `ports`, `core`, `shared/contracts`, `shared/utils`, `shared/infrastructure` | none |
+
+**Node built-ins are rejected by one path rule.** A `no-restricted-imports` block for `node:*` stands in the own ESLint config of every `platform:web` and `platform:native` project, library or application, and of every `type:core`, `type:contracts` and `type:ports` library. Every boundary between projects stays a tag rule, and no library-name pattern is written.
+
+**The generators only add.** Every generator that writes a `platform:*` project makes sure the three rows exist: `init` always, `domain` and `shared-kernel` in a run that wrote a platform library, `composition-root` with the `type:app` row. A row is added only when the config has no entry with its source tag; an existing one is left as the workspace wrote it.
+
+## In code
+
+### The three platform rows
+
+The rows stand in `depConstraints` of the root ESLint config, beside the scope, domain and type rows of TD-0006.
+
+```js title="eslint.config.mjs"
+depConstraints: [
+  // the scope, domain and type rows of TD-0006 stand above
+  {
+    sourceTag: 'platform:web',
+    notDependOnLibsWithTags: ['platform:node', 'platform:native'],
+  },
+  {
+    sourceTag: 'platform:native',
+    notDependOnLibsWithTags: ['platform:node', 'platform:web'],
+  },
+  {
+    sourceTag: 'platform:node',
+    notDependOnLibsWithTags: ['platform:web', 'platform:native'],
+  },
+];
+```
+
+No generator writes a platform row with an `onlyDependOnLibsWithTags` list, and none writes `bannedExternalImports`. That key is the workspace's to add, for example `bannedExternalImports: ['react-native', 'react-native-*']` on `platform:web`. The platform packages form an open list, and entries that look safe are wrong in common workspaces: `react-native-web` is a web dependency. A generator never removes or replaces a key, so such an extension survives every later run.
+
+### An import across platforms
+
+The `type:app` row permits the import from "The problem": an application may load infrastructure. The platform row rejects it, because `shop` is `platform:web` and the library is `platform:node`. `nx lint` prints:
+
+```text
+A project tagged with "platform:web" can not depend on libs tagged with
+"platform:node", "platform:native"
+
+Violation detected in:
+- shop -> @acme/orders-infrastructure-node
+```
+
+The path matters when the dependency is indirect. A platform-agnostic library that imports a `-node` library fails every web and native consumer, and the report names the chain: `shop -> @acme/shared-infrastructure -> @acme/shared-infrastructure-node`.
+
+A library without a platform tag passes for every consumer. `contracts`, `ports`, `core`, `shared/contracts`, `shared/utils` and `shared/infrastructure` are generated that way:
+
+```json title="libs/orders/core/project.json"
+{
+  "tags": ["scope:domain", "domain:orders", "type:core"]
+}
+```
+
+### The platform tag of an application
+
+The `composition-root` generator adds `platform:<p>` next to `type:app`, in `project.json` or in `nx.tags` of the application's `package.json`.
+
+```bash
+npx nx g @tactical-ddd/nx:composition-root --project=shop --preset=react
+```
+
+```json title="apps/shop/project.json"
+{
+  "tags": ["type:app", "platform:web"]
+}
+```
+
+It classifies the application from the application's own configuration, in this order:
+
+1. **React Native** → `native`: `@nx/react-native:*` or `@nx/expo:*` executors, `metro.config.*`, `react-native` or `expo` in its manifest.
+2. **Node** → `node`: `@nx/node:*` or `@nx/js:node` executors, a webpack, rspack or esbuild build target whose options name a `node` target or platform, a `webpack.config.*` or `rspack.config.*` that sets `target: 'node'`, `@nestjs/core` in its manifest.
+3. **Browser** → `web`: `@nx/vite:*` or `@nx/web:*` executors, a webpack or rspack build target or config with a web target, `vite.config.*`, an `index.html` at the root or under `src/`.
+4. **None of those signs** → `--preset` decides: `react-native` → `native`; `react`, `vue`, `lit` → `web`.
+
+When nothing classifies the application, the generator adds no platform tag and logs a warning:
+
+```text
+shop was not tagged with a platform: no platform sign and preset 'none'.
+Add platform:node, platform:web or platform:native to it by hand (TD-0021).
+```
+
+The generator never removes a tag. An application that already has a `platform:*` tag keeps it, and a classification that disagrees with it is logged, not applied.
+
+### The `node:*` block
+
+The generator that creates the project writes the block into the project's own ESLint config (a flat `eslint.config.*`, or a legacy `.eslintrc*` the helpers support), through the `@nx/eslint` AST helpers. For a context's `contracts`, `ports` and `core` that is `domain`; for `shared/contracts` it is `shared-kernel`. A web or native application gets the block from `composition-root`.
+
+```js title="libs/orders/features/eslint.config.mjs"
+{
+  files: ['**/*.ts', '**/*.tsx', '**/*.js', '**/*.jsx'],
+  ignores: ['**/*.spec.*', '**/*.test.*'],
+  rules: {
+    'no-restricted-imports': ['error', { patterns: [{
+      group: ['node:*'],
+      message:
+        'Node built-in: not available in a browser or React Native bundle (TD-0021).',
+    }] }],
+  },
+},
+```
+
+Specs and tests are excluded: they run in Node and never reach a bundle. Bare names (`fs`, `crypto`, `buffer`) are left out: browser and React Native toolchains alias them to polyfills, and rejecting the name would reject the polyfill.
+
+`core`, `contracts` and `ports` carry the block because they have no platform by definition, and every application of their context loads them, whatever its platform. A built-in imported there reaches the browser or React Native bundle of the first such application.
+
+A project's own `no-restricted-imports` carries the pattern too. In flat config a later block that sets the rule for the same files replaces the rule's options. So every block of the project that turns the rule on for its sources gets the `node:*` group joined to its patterns, and keeps its own. In a `core` library these are the layering blocks of [TD-0004](../td-0004-inward-dependencies-inside-core/):
+
+```js title="libs/orders/core/eslint.config.mjs" ins={8-12}
+// the block for files: ['src/lib/application/**/*.ts'], its specs and tests ignored
+patterns: [
+  {
+    group: ['../**/infrastructure/*', '../**/infrastructure'],
+    message:
+      'Clean Architecture violation: Application layer cannot import from Infrastructure layer.',
+  },
+  {
+    group: ['node:*'],
+    message:
+      'Node built-in: not available in a browser or React Native bundle (TD-0021).',
+  },
+],
+```
+
+Neither set of patterns replaces the other. The specs and tests of a layer have a layering block of their own, and a block that targets only specs and tests never gets `node:*`.
+
+:::caution[A root block can override the project's block]
+When the root config turns `no-restricted-imports` on without `node:*`, the generator warns that it overrides the project's block.
+:::
+
+### Code that needs a Node built-in
+
+A built-in needed by browser or React Native code, or by a `core`, `contracts` or `ports` library, is moved, not allowed. The code belongs in a `-node` library behind a port.
+
+```ts title="libs/orders/core/src/lib/infrastructure/adapters/fs-invoice-archive.adapter.ts"
+// ✗ core has no platform: a web application of this context would bundle node:fs
+import { writeFile } from 'node:fs/promises';
+```
+
+```text
+'node:fs/promises' import is restricted from being used by a pattern.
+Node built-in: not available in a browser or React Native bundle (TD-0021).
+```
+
+The block forbids nothing these libraries may hold. `contracts` and `ports` hold types and tokens only ([TD-0001](../td-0001-contracts-contain-types-only/)), and an adapter in `core` that needs a built-in is a platform adapter, which belongs in `infrastructure-node`. Create the library, the port and the adapter:
+
+```bash
+npx nx g @tactical-ddd/nx:domain orders --directory=libs/orders --prefix=@acme \
+  --layers=infrastructure --platform=node
+npx nx g @tactical-ddd/nx:port --domain=orders --name=invoice-archive --placement=ports
+npx nx g @tactical-ddd/nx:adapter --domain=orders --name=fs-invoice-archive \
+  --port=invoice-archive --platform=node
+```
+
+The port lives in the context's `ports` library ([TD-0024](../td-0024-a-contexts-ports-live-in-its-ports-library/)), which has no platform:
+
+```ts title="libs/orders/ports/src/lib/invoice-archive.port.ts"
+import type { ServiceToken } from '@tactical-ddd/core';
+
+export type InvoiceArchivePort = Readonly<{
+  save(invoiceId: string, pdf: Uint8Array): Promise<void>;
+}>;
+
+export const InvoiceArchivePort = {
+  $: Symbol.for('orders/InvoiceArchivePort') as ServiceToken<InvoiceArchivePort>,
+};
+```
+
+The adapter lives in the `platform:node` library:
+
+```ts title="libs/orders/infrastructure-node/src/lib/fs-invoice-archive.adapter.ts"
+// ✓ a platform:node library: only a Node application loads it
+import { writeFile } from 'node:fs/promises';
+
+import { injectable } from 'inversify';
+
+import type { InvoiceArchivePort } from '@acme/orders-ports';
+
+@injectable()
+export class FsInvoiceArchiveAdapter implements InvoiceArchivePort {
+  async save(invoiceId: string, pdf: Uint8Array): Promise<void> {
+    await writeFile(`invoices/${invoiceId}.pdf`, pdf);
+  }
+}
+```
+
+The use case in `core` injects `InvoiceArchivePort.$`. `ordersNodeInfrastructureModule` binds the adapter, and only the composition root of a Node application loads that module. A business-agnostic port of this kind is declared in `shared/contracts`.
+
+### An existing workspace
+
+The 0.6.0 migration brings a workspace created by an earlier version to the same state:
+
+```bash
+npx nx migrate @tactical-ddd/nx@latest
+npx nx migrate --run-migrations
+npx nx run-many -t lint
+```
+
+- It adds each platform row whose source tag is missing.
+- It adds `platform:<p>` to every library that has a `type:*` tag and a directory name ending in `-node`, `-web` or `-native`.
+- It tags the `ui` and `features` libraries that `domain` wrote under a framework preset. The preset is read from `nx.json` (`generators["@tactical-ddd/nx"].domain.preset`) or, when absent, from the workspace's framework dependencies: `react-native` or `expo` → native; `react-dom`, `vue` or `lit` → web. Both kinds present, or neither, means no tag.
+- It tags every application that has `composition-root.ts` in its source root and that the classification above can classify.
+- It writes the `node:*` block into every project that must carry it, has its own ESLint config and has no such block yet, and joins the pattern into the project's own `no-restricted-imports`. It first brings the layering blocks of every `core` library to the TD-0004 shape, so a spec under `domain/` or `application/` keeps its layering without `node:*`.
+- It logs every project it tagged, could not classify, gave the block to, or found without an ESLint config, and every hand-written `no-restricted-imports` pattern that rejects a library name ending in `-node`, `-web` or `-native`, so the workspace can retire it.
+
+The migration never removes or replaces a tag, and it leaves an existing platform row and a project that already has a `platform:*` tag as they are. A second run changes nothing. A workspace with no root ESLint config, or with no `@nx/enforce-module-boundaries` rule, is skipped with a warning.
+
+## Signals of a violation
+
+Violations come in three kinds. A tag is wrong: a library that runs everywhere carries a platform tag, a project carries two, or a platform library or an application carries none. A Node built-in gets through: it is imported where it is barred, or the block that rejects it is missing or switched off. The platform boundary is written in another form than the three rows: built-ins in `bannedExternalImports`, a pattern over library names, an `onlyDependOnLibsWithTags` list.
+
+<Signal
+  by={['lint', 'check']}
+  rule={[
+    {
+      id: 'no-restricted-imports',
+      message:
+        "'node:fs/promises' import is restricted from being used by a pattern. Node built-in: not available in a browser or React Native bundle (TD-0021).",
+    },
+    {
+      id: '@tactical-ddd/no-boundary-rule-disable',
+      message:
+        'TD-0021: this comment turns no-restricted-imports off for a node:* import — remove it and move the code to a -node library behind a port',
+    },
+    'node-imports-blocked',
+  ]}
+>
+  `from 'node:` in a file of a `platform:web` or `platform:native` project or of a `type:core`, `type:contracts` or `type:ports` library; that project's ESLint config without the `node:*` group; an `eslint-disable` of `no-restricted-imports` there.
+
+  Move the code to a `-node` library behind a port in the context's `ports` or in `shared/contracts`. Put the block back and delete the comment.
+</Signal>
+
+<Signal by="check" rule={['no-platform-tag-on-core-layers', 'one-platform-tag']}>
+  `platform:` in the tags of a `contracts`, `ports` or `core` library or of `libs/shared/contracts`, `libs/shared/utils` or `libs/shared/infrastructure`; or two `platform:*` tags on one project.
+
+  Remove the tag. A library for every platform carries none, and code that needs one platform moves to a `<layer>-<platform>` library.
+</Signal>
+
+<Signal by="check" rule="platform-tag-matches-suffix">
+  A library under `libs/**/*-node`, `*-web` or `*-native` whose tags have no `platform:*`, or a different one.
+
+  Give the library the platform tag of its suffix.
+</Signal>
+
+<Signal by="check" rule="boundary-table-rows">
+  `bannedExternalImports` that contains `node:*`, `fs` or another built-in, in a `depConstraints` entry.
+
+  Remove the entry: the rule never fires for a built-in. The `node:*` block does this job.
+</Signal>
+
+<Signal by={['check', 'review']} rule="no-library-pattern-in-restricted-imports">
+  A `no-restricted-imports` group that names a library pattern (`*-node`, `*-node/*`, `*-native`), or a root config fragment exported for consumers to spread.
+
+  Delete the pattern and the fragment. Tag the projects, and the three platform rows reject the import.
+</Signal>
+
+<Signal by={['check', 'review']} rule="boundary-table-rows">
+  A `platform:*` source tag whose row uses `onlyDependOnLibsWithTags`, or a generator run that dropped a workspace's `bannedExternalImports` from a platform row.
+
+  Rewrite the row with `notDependOnLibsWithTags`. Restore the dropped key and report the run as a bug: a generator only adds.
+</Signal>
+
+<Signal by={['check', 'review']} rule="app-has-platform-tag">
+  An application with `src/composition-root.ts` and `type:app` but no `platform:*` tag, and no warning in the generator's output that explains why.
+
+  Add `platform:node`, `platform:web` or `platform:native` to the application's tags by hand.
+</Signal>
+
+## Alternative approaches
+
+<details>
+<summary>Why not reject `-node` libraries by a name pattern in a root fragment that each consumer spreads?</summary>
+
+A pattern such as `<prefix>/*-node` cannot see a single-platform layer whose name carries no suffix: the `ui` and `features` a framework preset writes. It holds only while every new consumer remembers to spread the fragment, and the list of consumers drifts from the projects that exist. It is also the cross-project path rule that TD-0006 rejects.
+
+</details>
+
+<details>
+<summary>Why not put `node:*` into `bannedExternalImports` of the web and native rows?</summary>
+
+It never fires. The boundary rule returns before it reads any constraint when the target is a built-in, and `bannedExternalImports` is checked for npm packages only.
+
+</details>
+
+<details>
+<summary>Why not tag platform-agnostic libraries with `platform:any`, or with all three tags?</summary>
+
+An agnostic library would then sit in every platform's forbidden list, or each row would need an exception for it. The absence of a tag already says "every platform".
+
+</details>
+
+<details>
+<summary>Why not give each platform an `onlyDependOnLibsWithTags` list?</summary>
+
+Such a list must name every tag a target may carry. Each platform row would enumerate every `type:*` tag and break each time a type is added. `notDependOnLibsWithTags` names only what is forbidden.
+
+</details>
+
+<details>
+<summary>Why not write the `node:*` block into every project without `platform:node`?</summary>
+
+A workspace whose applications are all Node keeps Node adapters in `shared/infrastructure`. The block would turn each of those imports red on upgrade, in libraries no browser or React Native bundle loads. The platform-agnostic libraries that can hold such code are `shared/infrastructure`, `shared/utils` and a context's `utils`. Review keeps them free of built-ins where a web or native project reaches them. `core`, `contracts` and `ports` carry the block, because every application of their context loads them.
+
+</details>
+
+## Related records
+
+<CardGrid>
+  <RecordCard
+    id="TD-0006"
+    title="Boundaries are enforced by tags"
+    description="The tag mechanism and the constraint table that holds the platform rows."
+    href="../td-0006-boundaries-enforced-by-tags/"
+  />
+  <RecordCard
+    id="TD-0018"
+    title="Only the composition root depends on core and infrastructure"
+    description="The type:app tag the platform tag sits beside."
+    href="../td-0018-only-the-composition-root-depends-on-core-and-infrastructure/"
+  />
+  <RecordCard
+    id="TD-0020"
+    title="Platform layers are separate libraries"
+    description="The layer-platform libraries and the tag values this record constrains."
+    href="../td-0020-platform-specific-layers-are-separate-libraries/"
+  />
+  <RecordCard
+    id="TD-0004"
+    title="Inward dependencies inside core"
+    description="The layering blocks of core that the node:* pattern is joined into."
+    href="../td-0004-inward-dependencies-inside-core/"
+  />
+  <RecordCard
+    id="TD-0024"
+    title="A context's ports live in its ports library"
+    description="The ports library has no platform tag and is one of the three library types that carry the block."
+    href="../td-0024-a-contexts-ports-live-in-its-ports-library/"
+  />
+  <RecordCard
+    id="TD-0001"
+    title="Contracts contain types only"
+    description="Why the block costs a contracts or ports library nothing."
+    href="../td-0001-contracts-contain-types-only/"
+  />
+</CardGrid>

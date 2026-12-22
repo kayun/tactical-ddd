@@ -1,0 +1,81 @@
+---
+/**
+ * Starlight's page title. On the page of a decision record (`record` in the
+ * frontmatter) the title ends in a tag with the record's id, which links to
+ * the record itself in the repository: the page explains, the record is the
+ * reference.
+ */
+const { entry, lang } = Astro.locals.starlightRoute;
+const { title, record } = entry.data;
+const ru = lang === 'ru';
+const href = `https://github.com/kayun/tactical-ddd/blob/main/packages/nx/adr/${record}`;
+
+// The tag never wraps to a line of its own: the title's last word and the tag
+// stay together, so the tag always ends the last line of text. A hyphenated
+// last word is cut after its last hyphen, where a line may break: on a phone
+// "business-agnostic" and the tag are wider than the screen.
+const lastBreak = Math.max(title.lastIndexOf(' '), title.lastIndexOf('-'));
+const head = title.slice(0, lastBreak + 1);
+const lastWord = title.slice(lastBreak + 1);
+---
+
+{
+  record ? (
+    <h1 id="_top">
+      {head}
+      <span class="tail">
+        {lastWord}{' '}
+        <a
+          class="record"
+          href={href}
+          title={
+            ru
+              ? 'Оригинал записи в репозитории'
+              : 'The record in the repository'
+          }
+        >
+          {record.slice(0, 'TD-0000'.length)}
+        </a>
+      </span>
+    </h1>
+  ) : (
+    <h1 id="_top">{title}</h1>
+  )
+}
+
+<style>
+  @layer starlight.core {
+    h1 {
+      margin-top: 1rem;
+      font-size: var(--sl-text-h1);
+      line-height: var(--sl-line-height-headings);
+      font-weight: 600;
+      color: var(--sl-color-white);
+    }
+  }
+  .tail {
+    white-space: nowrap;
+  }
+  .record {
+    display: inline-block;
+    margin-inline-start: 0.05em;
+    padding: 0.3em 0.75em;
+    border: 1px solid var(--sl-color-hairline);
+    border-radius: 999px;
+    background: var(--sl-color-bg-inline-code);
+    color: var(--sl-color-gray-2);
+    font-family: var(--sl-font-mono);
+    font-size: calc(var(--sl-text-sm) * 1.2);
+    font-weight: 500;
+    line-height: 1.2;
+    text-decoration: none;
+    white-space: nowrap;
+    /* Its middle on the middle of the title's lower-case letters. */
+    vertical-align: middle;
+  }
+  .record:hover,
+  .record:focus-visible {
+    border-color: var(--sl-color-text-accent);
+    color: var(--sl-color-text-accent);
+  }
+</style>

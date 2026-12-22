@@ -1,0 +1,351 @@
+---
+title: The facade is the only public surface
+description: Everything outside a domain reaches it through one interface, the facade declared in contracts. The core library exports its container module and start hook, and nothing else.
+record: TD-0002-facade-is-the-only-public-surface.md
+sidebar:
+  label: The facade is the only public surface
+  attrs:
+    data-record: TD-0002
+---
+
+import { CardGrid, FileTree } from '@astrojs/starlight/components';
+import RecordCard from '../../../components/RecordCard.astro';
+import RecordMeta from '../../../components/RecordMeta.astro';
+import Signal from '../../../components/Signal.astro';
+
+<RecordMeta enforced={['lint', 'check', 'review']}>
+  `<domain>/contracts` (the facade interface and its roles) and `<domain>/core` (the implementation and the barrel)
+</RecordMeta>
+
+:::tip[In short]
+Code outside a domain talks to it through **one interface**: `<Name>Facade`, declared in the domain's `contracts`. The `core` library exports its container module and its start hook, and nothing else. Use cases, entities, ports and adapters are internal, and no consumer ever names them.
+:::
+
+## The problem
+
+A domain grows to dozens of use cases, entities, ports and adapters. When a consumer may reach any of them, three things follow.
+
+- **Every internal rename breaks another team.** A screen that imports `PlaceOrderUseCase` depends on how the domain is cut inside.
+- **The domain cannot change the size of its operations.** Splitting one use case into two breaks every caller.
+- **A rule that spans several operations has no home.** Callers assemble the sequence themselves, so each caller can assemble it differently.
+
+TypeScript cannot hide an exported symbol from another library. The boundary is therefore what the barrel exports, and that choice has to be explicit.
+
+## The decision
+
+Each domain declares `<Name>Facade` in `contracts` and implements it as `Core<Name>Facade` in `core`. The container module binds the class to the facade's token, so a consumer needs the interface and the token only.
+
+<FileTree>
+
+- libs/orders
+  - contracts/src
+    - index.ts exports the facade, DTOs, events, enums
+    - lib/interfaces
+      - **orders-facade.interface.ts** the interface and its `$` token
+  - core/src
+    - **index.ts** exports `ordersCoreModule` and `startOrders`, nothing else
+    - lib
+      - **orders-core.module.ts** binds `OrdersFacade.$` to `CoreOrdersFacade`
+      - application
+        - **orders.facade.ts** `CoreOrdersFacade`, internal
+        - use-cases/ internal
+        - ports/ internal
+      - domain/ internal
+      - infrastructure/ internal
+
+</FileTree>
+
+The `domain` generator writes the four highlighted files: the interface, the barrel, the module and the class.
+
+## In code
+
+### The contract
+
+The facade is a `type` built with `Facade` from `@tactical-ddd/core`, and a token beside it under the same name.
+
+```ts title="libs/orders/contracts/src/lib/interfaces/orders-facade.interface.ts"
+import type {
+  Command,
+  Facade,
+  Query,
+  ServiceToken,
+  Watch,
+} from '@tactical-ddd/core';
+
+export type OrdersFacade = Facade<{
+  queries: { products(): Query<ProductDto[]> };
+  watches: { readonly cart$: Watch<CartDto> };
+  commands: { placeOrder(input: PlaceOrderDto): Command };
+}>;
+
+export const OrdersFacade = {
+  $: Symbol.for('orders/OrdersFacade') as ServiceToken<OrdersFacade>,
+};
+```
+
+### The implementation and the barrel
+
+The class stays inside `core`. The module is the only place that names it.
+
+```ts title="libs/orders/core/src/lib/orders-core.module.ts"
+export const ordersCoreModule = new ContainerModule((options) => {
+  options.bind(PlaceOrderUseCase).toSelf().inSingletonScope();
+  options.bind(OrdersFacade.$).to(CoreOrdersFacade).inSingletonScope();
+});
+```
+
+```ts title="libs/orders/core/src/index.ts" del={2-3}
+export * from './lib/orders-core.module';
+export * from './lib/application/orders.facade';
+export * from './lib/application/use-cases/place-order.use-case';
+```
+
+Adding the facade class or a use case to the barrel is a design change, not a convenience. The application's composition root loads `ordersCoreModule`, and from then on the container hands out the implementation.
+
+### How a consumer reaches the domain
+
+A screen asks the container for the token. The hook below is written by the `domain` generator:
+
+```ts title="libs/orders/features/src/lib/hooks/use-orders-facade.ts"
+import { useInjection } from '@tactical-ddd/react';
+
+import { OrdersFacade } from '@acme/orders-contracts';
+
+export const useOrdersFacade = (): OrdersFacade =>
+  useInjection(OrdersFacade.$);
+```
+
+Another domain does the same from its `core`. It imports `@acme/orders-contracts` and never `@acme/orders-core`:
+
+```ts title="libs/payments/core/src/lib/application/use-cases/pay-order.use-case.ts"
+@injectable()
+export class PayOrderUseCase implements UseCase<[string], Promise<void>> {
+  constructor(@inject(OrdersFacade.$) private readonly orders: OrdersFacade) {}
+}
+```
+
+### Inside the domain, nobody calls the facade
+
+A use case composes other use cases and ports. Calling the facade from the inside turns the boundary around and invites re-entrancy: the facade calls the use case, which calls the facade.
+
+```ts title="libs/orders/core/src/lib/application/use-cases/place-order.use-case.ts" del={5} ins={6}
+@injectable()
+export class PlaceOrderUseCase implements UseCase<[PlaceOrderDto], Promise<void>> {
+  constructor(
+    @inject(OrderRepositoryPort.$) private readonly orders: OrderRepositoryPort,
+    @inject(OrdersFacade.$) private readonly facade: OrdersFacade,
+    @inject(ReserveStockUseCase) private readonly reserveStock: ReserveStockUseCase,
+  ) {}
+}
+```
+
+Behaviour that applies to every operation, such as logging or a permission check, belongs in `CoreOrdersFacade`. It is the one place every operation passes through.
+
+### Roles narrow the facade, they are not entry points
+
+A large facade may be the intersection of role interfaces declared beside it. A consumer that only browses then types its field with one role.
+
+```ts title="libs/orders/contracts/src/lib/interfaces/orders-facade.interface.ts"
+export type OrdersCatalog = Facade<{
+  queries: { products(): Query<ProductDto[]> };
+  watches: { readonly cart$: Watch<CartDto> };
+}>;
+export type OrdersCheckout = Facade<{
+  commands: { placeOrder(input: PlaceOrderDto): Command };
+}>;
+
+export type OrdersFacade = OrdersCatalog & OrdersCheckout;
+export const OrdersFacade = {
+  $: Symbol.for('orders/OrdersFacade') as ServiceToken<OrdersFacade>,
+};
+```
+
+```ts
+@injectable()
+export class CatalogStore {
+  constructor(
+    // the facade's token, a field typed by one role
+    @inject(OrdersFacade.$) private readonly catalog: OrdersCatalog,
+  ) {}
+}
+```
+
+A role has no token and no class of its own. `CoreOrdersFacade` stays the only implementation and the only binding, so the domain still has one entry point and one place that states everything it can do.
+
+```ts
+// ✗ a role with its own token is a second entry point
+export const OrdersCatalog = {
+  $: Symbol.for('orders/OrdersCatalog') as ServiceToken<OrdersCatalog>,
+};
+
+// ✗ an interface has a body, so members can appear outside any role
+export interface OrdersFacade extends OrdersCatalog, OrdersCheckout {}
+```
+
+### `contracts` publishes, `ports` wires
+
+A domain has two libraries of declarations, and only one of them is public.
+
+| Library | Holds | Who may import it |
+| --- | --- | --- |
+| `contracts` | The facade and its token, domain events, the DTOs and enums that other contexts and screens read | Any library |
+| `ports` | The ports an `infrastructure-<platform>` library implements, and the config ports the application implements | The context's own `core` and infrastructure, `type:testing` libraries and the application |
+
+A port in `contracts` would publish a wiring seam to every other context. See [TD-0024](../td-0024-a-contexts-ports-live-in-its-ports-library/) for the `ports` library.
+
+## Signals of a violation
+
+Violations come in three kinds. Outside code goes around the facade: it imports the domain's internals or reaches its ports. The domain gets a second entry point: an extra export from `core`, a second facade token or class. The facade is used where it does not belong: a use case injects it, or two domains inject each other's facades.
+
+<Signal
+  by="lint"
+  rule={{
+    id: '@nx/enforce-module-boundaries',
+    message:
+      'A project tagged with "domain:payments" can only depend on libs tagged with "domain:payments", "scope:shared", "type:contracts"',
+  }}
+>
+  `from '@acme/orders-ports'` in a file of another context.
+
+  Use the other context's facade from its `contracts`.
+</Signal>
+
+<Signal
+  by="lint"
+  rule={{
+    id: '@tactical-ddd/core-barrel-exports-the-module',
+    message:
+      "TD-0002: the core barrel exports './lib/application/use-cases/place-order.use-case', more than the container module and its start hook — keep it inside the library and export only <name>CoreModule and start<Name> from ./lib/<name>-core.module, as nx g @tactical-ddd/nx:domain writes it",
+  }}
+>
+  The `core` barrel lists more than the container module and the start hook.
+
+  Remove the export. A consumer that needed it gets a facade method.
+</Signal>
+
+<Signal
+  by="lint"
+  rule={{
+    id: '@tactical-ddd/no-facade-in-use-case',
+    message:
+      'TD-0002: a use case injects OrdersFacade, which inverts the boundary of its own domain — inject the use cases and ports it needs by their tokens; only features and the composition root resolve the facade',
+  }}
+>
+  A use case injects `<Name>Facade`.
+
+  Inject the use case or the port the facade method would call.
+</Signal>
+
+<Signal
+  by={['lint', 'check']}
+  rule={[
+    {
+      id: '@tactical-ddd/facade-role-without-token',
+      message:
+        'TD-0002: OrdersCatalog.$ gives a role of OrdersFacade a token of its own, so the role becomes a second entry point to resolve — drop it and inject OrdersFacade.$ into a field typed by the role; only the facade carries $, as nx g @tactical-ddd/nx:domain writes it',
+    },
+    {
+      id: '@tactical-ddd/facade-is-a-type-alias',
+      message:
+        'TD-0002: OrdersFacade is an interface, whose body lets a member be declared on the facade outside a role — declare type OrdersFacade = Facade<{…}> or the intersection of its roles, as nx g @tactical-ddd/nx:domain writes it',
+    },
+    'one-facade-token-per-context',
+    'one-facade-class-per-context',
+  ]}
+>
+  A second facade token or a second `Core*Facade` class in one context; a role interface with its own token; `interface <Name>Facade` in place of `type <Name>Facade =`.
+
+  Keep one token and one class. Split the facade by roles, as above.
+</Signal>
+
+<Signal by="check" rule="port-exported-from-contracts">
+  A `*ConfigPort` or a `*StoragePort` exported from a `contracts` barrel.
+
+  Move the port to the context's `ports` library, or to `core/src/lib/application/ports/` when only `core` implements it.
+</Signal>
+
+<Signal by="check" rule="no-facade-cycle">
+  `@inject(PaymentsFacade.$)` in the `core` of orders and `@inject(OrdersFacade.$)` in the `core` of payments.
+
+  Let one side publish an event and the other subscribe ([TD-0003](../td-0003-cross-domain-through-contracts/)).
+</Signal>
+
+<Signal by="review">
+  A consumer imports a symbol from a file that ends in `.use-case`, `.entity` or `.repository`; or a consumer outside the context imports one that ends in `.port`.
+
+  Add the operation to the facade and call it there. The application is the exception: it implements and binds a config port from the context's `ports` library.
+</Signal>
+
+:::caution[The cycle that lint does not see]
+Two domains that inject each other's facade form no project cycle: each `core` imports only the other's `contracts`. Lint stays silent, and the container fails at start-up when it resolves the first of the two. Only the workspace check reads both files together.
+:::
+
+## Alternative approaches
+
+<details>
+<summary>Why not export the use cases directly?</summary>
+
+Their number and shape are implementation detail. Consumers would depend on how the domain is decomposed inside, and each split or merge of a use case would break them.
+
+</details>
+
+<details>
+<summary>Why not have several entry points, one token per feature?</summary>
+
+Consumers would have to know which entry point holds what, and the domain would have no single place that states its full capability. Role interfaces are a different thing: a role has no token to resolve and no class to bind, and every role resolves to the same `Core<Name>Facade`.
+
+</details>
+
+<details>
+<summary>Why not expose the container and let consumers resolve what they need?</summary>
+
+The container becomes the public API, and every internal binding becomes a contract.
+
+</details>
+
+## Related records
+
+<CardGrid>
+  <RecordCard
+    id="TD-0001"
+    title="Contracts contain types only"
+    description="Where the facade interface lives."
+    href="../td-0001-contracts-contain-types-only/"
+  />
+  <RecordCard
+    id="TD-0008"
+    title="Value and freshness are one state"
+    description="How a read is typed, and how roles narrow a facade."
+    href="../td-0008-value-and-freshness-are-one-state/"
+  />
+  <RecordCard
+    id="TD-0004"
+    title="Inward dependencies inside core"
+    description="How core is arranged behind the facade."
+    href="../td-0004-inward-dependencies-inside-core/"
+  />
+  <RecordCard
+    id="TD-0017"
+    title="inversify is the container"
+    description="The module and the start hook the barrel exports."
+    href="../td-0017-inversify-is-the-container/"
+  />
+  <RecordCard
+    id="TD-0003"
+    title="Cross-domain through contracts"
+    description="Why two facades must not inject each other."
+    href="../td-0003-cross-domain-through-contracts/"
+  />
+  <RecordCard
+    id="TD-0024"
+    title="A context's ports live in its ports library"
+    description="The wiring seams that are not public surface."
+    href="../td-0024-a-contexts-ports-live-in-its-ports-library/"
+  />
+  <RecordCard
+    id="TD-0025"
+    title="One placement table for a port and its adapter"
+    description="Where the config ports the application binds are declared."
+    href="../td-0025-a-port-and-its-adapter-have-one-placement-table/"
+  />
+</CardGrid>

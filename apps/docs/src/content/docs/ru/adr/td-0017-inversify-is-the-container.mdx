@@ -1,0 +1,631 @@
+---
+title: inversify — контейнер
+description: inversify 8 — контейнер внедрения зависимостей. Каждый домен объявляет свои привязки в модуле контейнера библиотеки core, а единственный Container создаёт приложение в своём Composition Root.
+record: TD-0017-inversify-is-the-container.md
+sidebar:
+  label: inversify — контейнер
+  attrs:
+    data-record: TD-0017
+---
+
+import { CardGrid } from '@astrojs/starlight/components';
+import RecordCard from '../../../../components/RecordCard.astro';
+import RecordMeta from '../../../../components/RecordMeta.astro';
+import Signal from '../../../../components/Signal.astro';
+
+<RecordMeta enforced={['lint', 'check', 'review']}>
+  Как классы домена регистрируются для внедрения зависимостей, что экспортируют barrel-файлы `core` и `features`, где живёт единственный `Container` и как до него добираются React, Vue и Lit
+</RecordMeta>
+
+:::tip[Коротко]
+Контейнер — **inversify 8**. Домен перечисляет свои привязки в `ContainerModule` внутри `core` и экспортирует этот модуль и хук запуска, больше ничего. Приложение создаёт **ровно один `Container`** в `initAppContainer()`, загружает в него все модули и запускает домены. Экран получает фасад по токену через тонкий мост для React, Vue или Lit.
+:::
+
+## Проблема
+
+Фасаду нужны use case'ы, use case'у — порт, порту — адаптер. Кто-то должен собрать этот граф. Если архитектура не говорит кто, каждое рабочее пространство отвечает по-своему.
+
+```ts
+// ✗ библиотека экранов собирает домен вручную
+const facade = new CoreOrdersFacade(
+  new PlaceOrderUseCase(new HttpOrderRepository(transport)),
+);
+```
+
+- **Barrel-файлу `core` приходится экспортировать внутренности**, и фасад перестаёт быть единственной публичной поверхностью ([TD-0002](../td-0002-facade-is-the-only-public-surface/)).
+- **Конструкторы написаны дважды**: в классе и в каждом месте, где его собирают.
+- **За время жизни никто не отвечает.** Два экрана, собравшие фасад, получают две копии его состояния, и запущенное ими никто не останавливает.
+- **Ответы расходятся**: какой контейнер, какие декораторы, откуда берётся хук над фасадом.
+
+Схема ниже год проработала в одном рабочем пространстве; оттуда же функция остановки, область видимости singleton и конфигурационный порт, который реализует приложение.
+
+## Решение
+
+Контейнер — inversify, линейка `^8`. Он не зависит от UI-фреймворка, у него есть `ContainerModule` для привязок домена и области видимости singleton, transient и request, а версии 8 не нужен импорт `reflect-metadata`.
+
+| Часть | Где лежит | Правило |
+| --- | --- | --- |
+| DI-токен | Рядом с типом, который он обозначает | `Symbol.for('<context>/<Name>') as ServiceToken<Name>` |
+| Классы | `core` | `@injectable()` и `@inject(…)` на каждом параметре конструктора |
+| Привязки домена | `core/src/lib/<name>-core.module.ts` | `<name>CoreModule`, все привязки — singleton, и `start<Name>` |
+| Привязки экранных сценариев | `features/src/lib/<name>-features.module.ts` | `<name>FeaturesModule`: фабрики над токенами фасадов |
+| Контейнер | `apps/<app>/src/composition-root.ts` | `initAppContainer()` — единственный `new Container()` |
+| Мост к фреймворку | `@tactical-ddd/react`, `vue`, `lit` | Передаёт контейнер в UI и разрешает токен |
+| Спек модуля | Рядом с каждым `*.module.ts` | Загружает модуль в новый контейнер |
+
+Генератор `domain` пишет модули, их спеки и хук над фасадом; `composition-root` пишет корень и его спек:
+
+```sh
+npx nx g @tactical-ddd/nx:composition-root --project=shop --preset=react
+```
+
+## В коде
+
+### Токен называет владельца и несёт свой тип
+
+Токен — зарегистрированный символ, приведённый к `ServiceToken` того типа, в который он разрешается. Он лежит рядом с этим типом, в поле `$`.
+
+```ts title="libs/orders/core/src/lib/application/ports/clock.port.ts" del={6} ins={7}
+import type { ServiceToken } from '@tactical-ddd/core';
+
+export type ClockPort = Readonly<{ now(): Date }>;
+
+export const ClockPort = {
+  $: Symbol.for('ClockPort'),
+  $: Symbol.for('orders/ClockPort') as ServiceToken<ClockPort>,
+};
+```
+
+- **Приведение типа несёт тип.** `container.bind`, `container.get`, `@inject` и `useInjection` выводят его из токена.
+- **Импорт — только типа**, и он добавляется к уже имеющемуся в файле type-импорту ядра. `contracts` и `ports` ничего не импортируют из `inversify`.
+- **Ключ начинается с владельца**: это значение тега `domain:` библиотеки ([TD-0019](../td-0019-libraries-are-organised-by-bounded-context/)) или `shared/` в Shared Kernel (`shared/HttpTransport`). `Symbol.for` читает один реестр на весь JavaScript-realm: два контекста с голым ключом `'ClockPort'` получили бы один и тот же символ, и привязка одного отвечала бы на `container.get` другого.
+
+:::note[Миграции для рабочих пространств, созданных до 0.6.0]
+`context-scoped-tokens` добавляет префикс каждому голому ключу в его объявлении и в каждом другом `Symbol.for(` с этим ключом; если у ключа два владельца, остальные использования выводятся в лог, а не угадываются. `kernel-service-token` переводит приведения токенов с `ServiceIdentifier` из inversify на `ServiceToken` и объявляет `@tactical-ddd/core` там, где его нет в манифесте. `inversify` миграция оставляет и выводит в лог команду `nx lint --fix`, которая уберёт его там, где он не используется; файл, где `ServiceIdentifier` нужен для чего-то ещё, выводится в лог и не меняется.
+:::
+
+### Классы, модуль и хук запуска
+
+Внутри `core` класс помечен `@injectable()`, а каждый параметр конструктора — `@inject`, включая параметр, типизированный классом. Тогда `import type` не сломает привязку незаметно, а esbuild, SWC и vitest разрешают граф без design-time метаданных.
+
+```ts title="libs/orders/core/src/lib/application/use-cases/place-order.use-case.ts" del={5} ins={6}
+@injectable()
+export class PlaceOrderUseCase implements UseCase<[PlaceOrderDto], Promise<void>> {
+  constructor(
+    @inject(OrderRepositoryPort.$) private readonly orders: OrderRepositoryPort,
+    private readonly reserveStock: ReserveStockUseCase,
+    @inject(ReserveStockUseCase) private readonly reserveStock: ReserveStockUseCase,
+  ) {}
+}
+```
+
+Модуль привязывает порты к адаптерам, use case'ы — к самим себе, HTTP-интерсепторы домена — на `HttpInterceptor.$` ([TD-0027](../td-0027-the-http-boundary-interceptors-by-multi-binding-and-one-http-error/)), а токен фасада — к `Core<Name>Facade`.
+
+```ts title="libs/orders/core/src/lib/orders-core.module.ts"
+export const ordersCoreModule = new ContainerModule(
+  (options: ContainerModuleLoadOptions) => {
+    options
+      .bind(OrderRepositoryPort.$)
+      .to(HttpOrderRepository)
+      .inSingletonScope();
+    options.bind(PlaceOrderUseCase).toSelf().inSingletonScope();
+    options.bind(OrdersFacade.$).to(CoreOrdersFacade).inSingletonScope();
+  },
+);
+
+export const startOrders = (container: Container): (() => void) => {
+  // пропущенная привязка упадёт здесь, при запуске, а не на первом экране
+  container.get(OrdersFacade.$);
+
+  const session = container.get(OrderSessionService);
+  session.start();
+  return () => session.stop();
+};
+```
+
+- **Каждая привязка — singleton.** Transient-фасад продублировал бы акторов, которых он публикует. Привязка, которая должна быть transient, объясняет это в комментарии.
+- **Модуль никогда не привязывает токен другого домена.** Use case платежей внедряет `OrdersFacade.$` из `@acme/orders-contracts`; оба модуля загружает Composition Root ([TD-0003](../td-0003-cross-domain-through-contracts/)).
+- **`start<Name>` запускает долгоживущих акторов** и возвращает функцию, которая останавливает их в обратном порядке; второй вызов ничего не останавливает дважды. К транспорту хук ничего не прикрепляет. Приложение вызывает его один раз, после загрузки модулей и до первого экрана, и сохраняет функцию остановки.
+- **Barrel-файл — это `export * from './lib/orders-core.module'`** и больше ничего. `CoreOrdersFacade` привязывает модуль, поэтому потребителю не нужен ни класс, ни use case, ни порт.
+- **Спек создаёт класс через `new`** с написанными вручную двойниками. Спек, которому нужен контейнер, создаёт новый и привязывает константы.
+
+У фасада нет жизненного цикла. Запуск и остановка принадлежат `start<Name>` и его функции остановки; метод фасада позволил бы делать это любому потребителю.
+
+```ts title="libs/orders/contracts/src/lib/interfaces/orders-facade.interface.ts" del={3}
+export type OrdersFacade = Facade<{
+  commands: {
+    initialize(): Command;
+    placeOrder(input: PlaceOrderDto): Command;
+  };
+}>;
+```
+
+Команда домена, которая только звучит как метод жизненного цикла, например «завершить сессию», — отдельная команда фасада ([TD-0010](../td-0010-commands-return-no-data/)). Токен фасада никогда не внедряют с типом класса, `@inject(OrdersFacade.$) orders: CoreOrdersFacade`, чтобы добраться до такого метода.
+
+### `features` и мосты
+
+`<name>FeaturesModule` привязывает фабрики экранных сценариев, которые принимают токены фасадов из `contracts`, и ничего из `core`. Кроме того, сгенерированная библиотека `features` один раз оборачивает мост и разрешает фасад там:
+
+```ts title="libs/orders/features/src/lib/hooks/use-orders-facade.ts"
+import { useInjection } from '@tactical-ddd/react';
+
+import { OrdersFacade } from '@acme/orders-contracts';
+
+export const useOrdersFacade = (): OrdersFacade =>
+  useInjection(OrdersFacade.$);
+```
+
+Для Vue пишется такой же composable, для Lit — `<Name>FacadeController`, наследник `InjectionController`. Barrel-файл экспортирует модуль и эту обёртку. С пресетом `none` генератор не пишет ни того, ни другого: нет пакета привязок, на котором её строить. То, что публикует фасад, экран передаёт в `useWatch` или `WatchController` ([TD-0008](../td-0008-value-and-freshness-are-one-state/)).
+
+Мосты лежат в runtime-пакетах:
+
+- `@tactical-ddd/react`: `DIProvider`, `useInjection(token)` и `useContainer(select?)`. Селектор выполняется один раз на монтирование и нужен там, где одного токена мало: например, чтобы собрать машину экранного сценария из её фабрики. Он разрешает; он никогда не привязывает и не загружает.
+- `@tactical-ddd/vue`: `diPlugin`, который предоставляет контейнер под ключом внедрения `DI_CONTAINER`, и `useInjection(token)`.
+- `@tactical-ddd/lit`: `provideContainer(element, container)` — контекст, который проходит через shadow root'ы, и `InjectionController`, который разрешает токен при чтении `value`.
+
+Все три держат `inversify` в `peerDependencies` и импортируют из него только типы. Тип несёт токен, поэтому ни один вызов его не повторяет:
+
+```ts del={1,3} ins={2,4}
+const orders = useInjection<OrdersFacade>(OrdersFacade.$);
+const orders = useInjection(OrdersFacade.$);
+const flow = useContainer().get(CheckoutFlowFactory).create();
+const flow = useContainer((c) => c.get(CheckoutFlowFactory).create());
+```
+
+### Composition Root
+
+`initAppContainer()` лежит в `composition-root.ts` в корне исходников приложения.
+
+```ts title="apps/shop/src/composition-root.ts"
+export const initAppContainer = (): AppContainer => {
+  const container = new Container();
+
+  // 1. До любого модуля: шина событий, общие адаптеры,
+  //    конфигурационные порты, общие интерсепторы
+  const bus = new DomainEventBus<AppEvent>({
+    onError: (error, event) => console.error({ eventType: event.type, error }),
+  });
+  container.bind(EventBus.$).toConstantValue(bus);
+  container.bind(HttpTransport.$).to(FetchHttpTransport).inSingletonScope();
+  container.bind(FetchHttpTransportConfigPort.$).toConstantValue({
+    getFetchHttpTransportConfig: () => ({ baseUrl: 'https://api.example.com/' }),
+  });
+  container.bind(OrdersConfigPort.$).toConstantValue({
+    getOrdersConfig: () => ({ pageSize: 20 }),
+  });
+
+  // 2. Модули доменов; их порядок — порядок их интерсепторов
+  container.load(ordersCoreModule, paymentsCoreModule, ordersFeaturesModule);
+
+  // 3. Хуки запуска; dispose вызывает их функции остановки
+  //    в обратном порядке, один раз
+  const disposers = [startOrders(container), startPayments(container)];
+  let disposed = false;
+
+  return {
+    container,
+    dispose: () => {
+      if (disposed) return;
+      disposed = true;
+      [...disposers].reverse().forEach((dispose) => dispose());
+    },
+  };
+};
+```
+
+Ни один другой файл, кроме тестовых, не импортирует модуль `core`, хук запуска, модуль `features`, модуль `infrastructure-<platform>` или общий адаптер ([TD-0018](../td-0018-only-the-composition-root-depends-on-core-and-infrastructure/)). Шина привязывается первой ([TD-0022](../td-0022-one-event-bus-per-composition-root/)). `OrdersConfigPort` объявлен в библиотеке `ports` домена ([TD-0024](../td-0024-a-contexts-ports-live-in-its-ports-library/); [TD-0025](../td-0025-a-port-and-its-adapter-have-one-placement-table/), строка 4), поэтому приложение привязывает свой конфиг, не импортируя `core` ради типа.
+
+Существующий корень генератор никогда не перезаписывает; он перечисляет в предупреждении модули, которые этот корень не загружает. В корне, который генератор создаёт сам:
+
+- Он загружает каждый `<name>CoreModule`, по имени контекста, затем у каждого домена — библиотеку `features` платформы приложения, а если такой нет — бесплатформенную ([TD-0020](../td-0020-platform-specific-layers-are-separate-libraries/), [TD-0021](../td-0021-platform-boundaries-are-tag-rules/)). Библиотека другой платформы пропускается с записью в лог; приложение без тега платформы при нескольких кандидатах не получает ни одной, с предупреждением.
+- Он привязывает транспорт и его конфигурационный порт, если `shared/infrastructure` экспортирует адаптер и общие контракты существуют; иначе обе привязки записаны комментариями ([TD-0026](../td-0026-the-shared-kernel-scaffolds-a-fetch-http-transport/)). `baseUrl` задаёт приложение.
+- Он не загружает ни одного модуля `infrastructure-<platform>` и не привязывает конфигурационные порты доменов: их добавляет приложение.
+
+Приложение передаёт контейнер в свой UI один раз: React монтирует `DIProvider`, Vue устанавливает `diPlugin`, Lit вызывает `provideContainer` до загрузки модуля, который определяет корневой элемент.
+
+### Спек рядом с каждым модулем
+
+У каждого `*.module.ts` рядом лежит `<module-file>.spec.ts` ([TD-0023](../td-0023-a-files-role-is-in-its-name/)). Он создаёт новый контейнер, загружает соседний модуль и разрешает то, что модуль привязывает; спек `core` разрешает фасад.
+
+```ts title="libs/orders/core/src/lib/orders-core.module.spec.ts"
+const container = new Container();
+// то, что модуль не привязывает сам, — двойник-константа
+container.bind(HttpTransport.$).toConstantValue({ send: jest.fn() });
+container.load(ordersCoreModule);
+
+expect(container.get(OrdersFacade.$)).toBeInstanceOf(CoreOrdersFacade);
+```
+
+- Изменение, которое добавляет привязку, добавляет и строку, которая её разрешает. Новый модуль приходит вместе со спеком, удалённый забирает спек с собой. Модуль, который пока ничего не привязывает, проверяет, что `load` не бросает исключение.
+- Спек никогда не загружает модуль другой библиотеки или Composition Root: внешняя зависимость — двойник, привязанный через `toConstantValue`.
+- В тестовом конфиге библиотеки с модулем нет `passWithNoTests`. Библиотека с тест-раннером, в которой ещё нет кода (`shared/utils`, общая `ui-<platform>`), его сохраняет.
+
+:::caution[Тестовая фикстура, а не второй корень]
+Один контейнер на тест, только соседний модуль, и никто его не импортирует. Поэтому спек модуля — единственный файл вне `composition-root.ts` и библиотек `type:testing`, которому можно импортировать `*.module.ts` и вызывать `container.load(` и `container.get(`, в том числе в `features`.
+:::
+
+### Манифесты, компилятор и тест-раннер
+
+- **Библиотека объявляет в `package.json` то, что импортируют её файлы.** `contracts` объявляет `@tactical-ddd/core`; `core` — свой `contracts`, ядро и `inversify`; сгенерированная `features` — свой `contracts`, `inversify` и пакет привязок; `infrastructure-<platform>` — `inversify`; `ports` — ничего, пока первый порт не принесёт ядро. `ports` своего контекста объявляется с первого файла, который его импортирует. Генератор никогда не удаляет `inversify`, объявленный более ранним релизом.
+- **Соседняя библиотека объявляется как `workspace:*`** (`*` в npm) и никогда — версией из её манифеста.
+- **Рабочее пространство объявляет `inversify` один раз.** Генераторы добавляют его, только если его нет, поэтому зафиксированный диапазон не повышается. Мажорная версия ниже 8 даёт предупреждение, и библиотеки тогда объявляют поддерживаемый диапазон: сгенерированный код использует API версии 8 (`ContainerModuleLoadOptions`, синхронный `load`).
+- **Генератор `composition-root` объявляет в `package.json` приложения то, что импортирует созданный им корень**: `inversify`, каждую библиотеку `core` и `features`, которую корень загружает, ядро и общие контракты при живой шине, общую инфраструктуру при живом транспорте и каждый пакет `contracts`, который импортирует спек корня. Рядом с существующим корнем генератор ничего не объявляет.
+- **Настройки компилятора пишут генераторы**: `experimentalDecorators`, `emitDecoratorMetadata` и `moduleResolution`, который понимает `exports`, потому что inversify публикует только карту `exports`. `reflect-metadata` никто не импортирует.
+
+inversify и `@tactical-ddd/*` поставляются только как ESM, поэтому проект на jest компилирует inversify, а также ядро и привязки, если импортирует их как значения, и не пропускает их вместе с остальным `node_modules`:
+
+```ts title="libs/orders/core/jest.config.cts"
+module.exports = {
+  transformIgnorePatterns: [
+    'node_modules/(?!(inversify|@inversifyjs|@tactical-ddd/core)/)',
+  ],
+};
+```
+
+## Признаки нарушения
+
+Нарушения бывают четырёх видов. Контейнер создают, загружают или читают вне Composition Root. Библиотека выставляет наружу или привязывает чужое: внутренности в barrel-файле `core`, токен фасада другого домена, метод жизненного цикла на фасаде. Токен или внедрение отходят от заданной формы. У модуля нет спека, который его загружает.
+
+<Signal
+  by="lint"
+  rule={{
+    id: '@tactical-ddd/container-in-composition-root-only',
+    message:
+      'TD-0017: new Container() outside composition-root.ts creates a second container — put the bindings in the module of the library, which initAppContainer() loads',
+  }}
+>
+  `new Container(` вне `composition-root.ts`, спека или библиотеки `type:testing`.
+
+  Перенести привязки в модуль библиотеки. Его загрузит Composition Root.
+</Signal>
+
+<Signal
+  by="lint"
+  rule={[
+    {
+      id: '@tactical-ddd/no-container-in-features',
+      message:
+        'TD-0017: container.get( in a features library outside a useContainer selector — resolve the facade with use<Name>Facade(), or pass a selector to useContainer',
+    },
+    {
+      id: '@nx/enforce-module-boundaries',
+      message:
+        'A project tagged with "type:features" can only depend on libs tagged with "type:contracts", "type:utils", "type:ui", "type:testing", "type:features"',
+    },
+  ]}
+>
+  `container.load(` или `toDynamicValue(` в библиотеке `features`; `container.get(` там же вне селектора `useContainer` (кроме спека модуля); `new SomeCoreClass(` вне библиотеки `core` этого класса.
+
+  Разрешать фасад через `use<Name>Facade()`. То, ради чего нужен был класс из `core`, становится методом фасада.
+</Signal>
+
+<Signal
+  by="lint"
+  rule={{
+    id: '@tactical-ddd/core-barrel-exports-the-module',
+    message:
+      "TD-0017: the core barrel exports the adapter './lib/infrastructure/repositories/http-order.repository' — keep it inside the library and bind it to its port in <name>-core.module.ts",
+  }}
+>
+  Barrel-файл `core` экспортирует файл `.facade`, `.use-case`, `.port`, `.repository`, `.resolver` или `.interceptor`.
+
+  Оставить экспорт файла модуля и больше ничего.
+</Signal>
+
+<Signal
+  by="lint"
+  rule={{
+    id: '@tactical-ddd/bind-own-facade-only',
+    message:
+      'TD-0017: paymentsCoreModule binds OrdersFacade.$, the facade token of another domain — inject OrdersFacade.$ and let the composition root load ordersCoreModule, which binds it',
+  }}
+>
+  `bind(<Other>Facade.$)` в модуле другого домена.
+
+  Убрать привязку и внедрить токен. Модуль, который его привязывает, загрузит Composition Root.
+</Signal>
+
+<Signal
+  by="lint"
+  rule={{
+    id: '@tactical-ddd/inject-every-constructor-parameter',
+    message:
+      'TD-0017: the constructor parameter reserveStock of PlaceOrderUseCase has no @inject — add @inject(Token.$), or @inject(SomeClass) for a parameter typed by a class',
+  }}
+>
+  Параметр конструктора в `core` без `@inject` рядом.
+
+  Добавить `@inject(Token.$)` или `@inject(SomeClass)` для параметра, типизированного классом.
+</Signal>
+
+<Signal
+  by="lint"
+  rule={[
+    {
+      id: '@tactical-ddd/contracts-types-only',
+      message:
+        'TD-0017: an import from inversify in a contracts library, which stays free of the container — type the token with ServiceToken from an import type of @tactical-ddd/core',
+    },
+    {
+      id: '@tactical-ddd/ports-types-only',
+      message:
+        'TD-0017: an import from inversify in a ports library, which stays free of the container — type the token with ServiceToken from an import type of @tactical-ddd/core',
+    },
+  ]}
+>
+  Любой импорт из `inversify` в библиотеке `contracts` или `ports`.
+
+  Типизировать токен через `ServiceToken`. Value-импорт там нарушает ещё и [TD-0001](../td-0001-contracts-contain-types-only/): перенести такой код в `core`.
+</Signal>
+
+<Signal
+  by="lint"
+  rule={{
+    id: '@tactical-ddd/no-config-port-in-contracts',
+    message:
+      'TD-0017: the type OrdersConfigPort declares a config port in a contracts library, which only holds what other contexts may use — declare it in libs/<context>/ports/src/lib/<x>-config.port.ts, which nx g @tactical-ddd/nx:port --placement=config writes, or beside its shared adapter in libs/shared/infrastructure*/src/lib/',
+  }}
+>
+  `*ConfigPort`, объявленный в библиотеке `contracts`.
+
+  Перенести его в библиотеку `ports` домена.
+</Signal>
+
+<Signal
+  by="lint"
+  rule={{
+    id: '@tactical-ddd/token-typed-as-service-token',
+    message:
+      "TD-0017: the token Symbol.for('ClockPort') is not cast as ServiceToken<T>, so bind, get and @inject cannot infer what it resolves to — cast it as ServiceToken<X> with import type { ServiceToken } from \u0027@tactical-ddd/core\u0027, as nx g @tactical-ddd/nx:domain and nx g @tactical-ddd/nx:port write it",
+  }}
+>
+  Токен `Symbol.for(` без `as ServiceToken<`.
+
+  Добавить приведение к `ServiceToken` того типа, в который разрешается токен.
+</Signal>
+
+<Signal
+  by="lint"
+  rule={{
+    id: '@tactical-ddd/no-explicit-injection-type',
+    message:
+      'TD-0017: useInjection has an explicit type argument, which can disagree with the token — drop it, OrdersFacade.$ already carries the type',
+  }}
+>
+  `useInjection(` или `new InjectionController(` с явным аргументом типа.
+
+  Убрать аргумент типа. Токен уже несёт его.
+</Signal>
+
+<Signal
+  by="lint"
+  rule={{
+    id: '@tactical-ddd/no-http-in-start-hook',
+    message:
+      'TD-0017: the start hook startOrders names HttpInterceptor — bind the interceptor on HttpInterceptor.$ in ordersCoreModule; the hook starts long-lived actors only',
+  }}
+>
+  Хук запуска или его функция остановки называет `HttpInterceptor` или транспорт.
+
+  Привязать интерсептор на `HttpInterceptor.$` в модуле.
+</Signal>
+
+<Signal
+  by="lint"
+  rule={{
+    id: '@tactical-ddd/token-key-names-its-owner',
+    message:
+      "TD-0017: the token key 'ClockPort' has no owner prefix, so another context's token of the same key gets the same Symbol.for symbol — key it 'orders/ClockPort', as the generators write it; the migration context-scoped-tokens prefixes the keys of an older workspace",
+  }}
+>
+  Ключ токена `Symbol.for('<Name>')` без префикса владельца (`<context>/` или `shared/`).
+
+  Добавить к ключу имя контекста или `shared/` в Shared Kernel.
+</Signal>
+
+<Signal
+  by="lint"
+  rule={{
+    id: '@tactical-ddd/module-spec-loads-its-sibling',
+    message:
+      'TD-0017: orders-core.module.spec.ts loads paymentsCoreModule, a module other than the one beside it — bind what the module does not bind as a double with toConstantValue',
+  }}
+>
+  Спек модуля импортирует `*.module`, отличный от соседнего, или `composition-root`; `container.load(` или импорт `*.module` в любом другом файле `libs/**` вне библиотеки `type:testing`.
+
+  Привязать внешнюю зависимость как двойника. Загрузку модулей оставить Composition Root.
+</Signal>
+
+<Signal
+  by={['lint', 'check']}
+  rule={[
+    {
+      id: '@tactical-ddd/no-reflect-metadata',
+      message:
+        'TD-0017: an import of reflect-metadata, a metadata polyfill inversify 8 does not need — delete the import and put nothing in its place; the experimentalDecorators and emitDecoratorMetadata settings the generators write into the tsconfig are all @injectable() needs',
+    },
+    'no-inversify-react',
+  ]}
+>
+  `import 'reflect-metadata'` где угодно или `inversify-react` в `package.json`.
+
+  Удалить импорт. Убрать зависимость и использовать мост из `@tactical-ddd/react`.
+</Signal>
+
+<Signal
+  by={['lint', 'review']}
+  rule={{
+    id: '@tactical-ddd/no-lifecycle-on-facade',
+    message:
+      'TD-0017: OrdersFacade declares initialize, so every consumer of the facade could start or stop the domain — start and stop the domain in start<Name> and the disposer it returns, which only composition-root.ts calls; a domain command that sounds like one is a facade command named for what it does',
+  }}
+>
+  `initialize`, `start`, `stop`, `shutdown` или `dispose` на интерфейсе `<Name>Facade` в `contracts` или на роли, пересечением которых он собран; токен фасада, внедрённый с типом конкретного класса.
+
+  Перенести работу в `start<Name>` и его функцию остановки. Внедрённое поле типизировать интерфейсом фасада; тип класса находят на ревью.
+</Signal>
+
+<Signal by="check" rule="inversify-range">
+  Диапазон `inversify` ниже `^8` в сгенерированном `package.json`.
+
+  Объявить линейку `^8`. Сгенерированные модули используют API версии 8.
+</Signal>
+
+<Signal by="check" rule="module-spec-present">
+  `*.module.ts` в `libs/**` без соседнего `*.module.spec.ts` в библиотеке с целью `test`; спек модуля без `container.load(` или `expect(`; спек модуля `core` без `container.get(<Name>Facade.$)`.
+
+  Добавить спек: загрузить модуль в новый контейнер и разрешить то, что он привязывает.
+</Signal>
+
+<Signal by="check" rule="module-spec-resolves-bindings">
+  Diff добавляет `bind(` в `*.module.ts` и не трогает его `*.module.spec.ts`: модуль привязывает токен, который его спек не разрешает.
+
+  Добавить в спек строку, которая разрешает новую привязку.
+</Signal>
+
+<Signal by="check" rule="module-library-without-pass-with-no-tests">
+  `passWithNoTests` в конфиге jest или vitest библиотеки, в которой есть `*.module.ts`.
+
+  Убрать ключ. Он скрыл бы спек модуля, удалённый по ошибке.
+</Signal>
+
+## Альтернативные подходы
+
+<details>
+<summary>Почему не взять контейнером React Context или `provide`/`inject` из Vue?</summary>
+
+Нет жизненного цикла, нет областей видимости, а бизнес-логика привязывается к дереву рендера фреймворка: use case нельзя было бы ни протестировать, ни запустить без него.
+
+</details>
+
+<details>
+<summary>Почему не выбрать TSyringe, Awilix или собственный контейнер?</summary>
+
+В TSyringe нет модулей: каждое приложение перечисляло бы все привязки всех доменов. Awilix разрешает по имени параметра, что ломается при минификации, а его строковый ключ теряет тип токена. Собственный контейнер — это больше кода, чем домены, которые он обслуживал бы.
+
+</details>
+
+<details>
+<summary>Почему не типизировать токены через `ServiceIdentifier` из inversify или не оставить их без типа?</summary>
+
+С `ServiceIdentifier` библиотекам `contracts` и `ports` пришлось бы импортировать и объявлять пакет контейнера, чтобы типизировать инертную константу. С токеном без типа каждый `container.get` и `useInjection` повторял бы дженерик, и неверный скомпилировался бы.
+
+</details>
+
+<details>
+<summary>Почему не экспортировать `Core<Name>Facade` из barrel-файла или не дать `features` самой привязать нужное из `core`?</summary>
+
+Потребитель, который может импортировать класс, создаст его через `new`, и модуль перестанет быть единственным местом, где собран домен. Привязку из `features` пробовали на практике: конструкторы писались дважды, barrel-файл `core` экспортировал внутренности, а библиотека фич становилась Composition Root домена, который должна только потреблять.
+
+</details>
+
+<details>
+<summary>Почему не дать хуку запуска подключать политики транспорта?</summary>
+
+До точки подключения интерсепторов он добрался бы только через конкретный класс адаптера, который `core` называть нельзя, а остановка вошла бы в жизненный цикл каждого домена ради того, что собирает контейнер ([TD-0027](../td-0027-the-http-boundary-interceptors-by-multi-binding-and-one-http-error/)).
+
+</details>
+
+<details>
+<summary>Почему не взять в зависимости `inversify-react` и его аналог для Vue?</summary>
+
+Они фиксируют мажорную версию контейнера и добавляют хуки, которые архитектуре не нужны, а мост занимает пятнадцать строк.
+
+</details>
+
+<details>
+<summary>Почему не оставить контейнер в записях неназванным?</summary>
+
+Рабочие пространства, которые так делали, разошлись по каждому вопросу, на который отвечает эта запись.
+
+</details>
+
+<details>
+<summary>Почему не написать спек модуля позже или не дать ему загружать модули, от которых он зависит?</summary>
+
+Без спека и с `passWithNoTests` в библиотеке потерянная привязка фасада или адаптер, привязанный не к тому порту, всплывали только в спеке корня приложения или не всплывали вовсе. Спек, который загружает другие модули, проверяет связывание нескольких библиотек и импортирует через их границы ([TD-0018](../td-0018-only-the-composition-root-depends-on-core-and-infrastructure/)); двойник-константа оставляет его спеком одного модуля.
+
+</details>
+
+## Связанные записи
+
+<CardGrid>
+  <RecordCard
+    id="TD-0001"
+    title="Контракты содержат только типы"
+    description="Токен и импорт только типа."
+    href="../td-0001-contracts-contain-types-only/"
+  />
+  <RecordCard
+    id="TD-0003"
+    title="Между доменами — через contracts"
+    description="Почему модуль никогда не привязывает токен другого домена."
+    href="../td-0003-cross-domain-through-contracts/"
+  />
+  <RecordCard
+    id="TD-0008"
+    title="Значение и свежесть — единое состояние"
+    description="Что экран делает с тем, что публикует фасад."
+    href="../td-0008-value-and-freshness-are-one-state/"
+  />
+  <RecordCard
+    id="TD-0010"
+    title="Команды не возвращают данных"
+    description="Команда, которая звучит как жизненный цикл, — команда фасада."
+    href="../td-0010-commands-return-no-data/"
+  />
+  <RecordCard
+    id="TD-0018"
+    title="От core и инфраструктуры зависит только Composition Root"
+    description="Почему корень — единственный потребитель core."
+    href="../td-0018-only-the-composition-root-depends-on-core-and-infrastructure/"
+  />
+  <RecordCard
+    id="TD-0019"
+    title="Библиотеки организованы по ограниченным контекстам"
+    description="Тег domain, значение которого становится префиксом ключа токена."
+    href="../td-0019-libraries-are-organised-by-bounded-context/"
+  />
+  <RecordCard
+    id="TD-0020"
+    title="Платформенный слой — отдельная библиотека"
+    description="Какую библиотеку features загружает приложение."
+    href="../td-0020-platform-specific-layers-are-separate-libraries/"
+  />
+  <RecordCard
+    id="TD-0021"
+    title="Границы платформ — правила тегов"
+    description="Почему библиотека другой платформы пропускается."
+    href="../td-0021-platform-boundaries-are-tag-rules/"
+  />
+  <RecordCard
+    id="TD-0022"
+    title="Одна шина событий на Composition Root"
+    description="Шина, которую корень привязывает первой."
+    href="../td-0022-one-event-bus-per-composition-root/"
+  />
+  <RecordCard
+    id="TD-0024"
+    title="Порты контекста лежат в его библиотеке ports"
+    description="Библиотека, в которой объявлен конфигурационный порт домена."
+    href="../td-0024-a-contexts-ports-live-in-its-ports-library/"
+  />
+  <RecordCard
+    id="TD-0025"
+    title="Одна таблица размещения порта и адаптера"
+    description="Какой модуль или корень привязывает каждый порт."
+    href="../td-0025-a-port-and-its-adapter-have-one-placement-table/"
+  />
+  <RecordCard
+    id="TD-0026"
+    title="Shared Kernel генерирует HTTP-транспорт на fetch"
+    description="Транспорт, который привязывает корень."
+    href="../td-0026-the-shared-kernel-scaffolds-a-fetch-http-transport/"
+  />
+  <RecordCard
+    id="TD-0027"
+    title="HTTP-граница: интерсепторы и одна HttpError"
+    description="Интерсепторы, которые привязывает модуль core или корень."
+    href="../td-0027-the-http-boundary-interceptors-by-multi-binding-and-one-http-error/"
+  />
+</CardGrid>

@@ -1,0 +1,387 @@
+---
+title: Библиотеки организованы по ограниченным контекстам
+description: Папка непосредственно в libs — это ограниченный контекст или Shared Kernel, и каждая библиотека лежит по пути libs/context/layer. Приложение не добавляет туда папок и держит навигацию, конфигурацию, ресурсы и Composition Root в собственном src.
+record: TD-0019-libraries-are-organised-by-bounded-context.md
+sidebar:
+  label: Библиотеки организованы по ограниченным контекстам
+  attrs:
+    data-record: TD-0019
+---
+
+import { CardGrid, FileTree } from '@astrojs/starlight/components';
+import RecordCard from '../../../../components/RecordCard.astro';
+import RecordMeta from '../../../../components/RecordMeta.astro';
+import Signal from '../../../../components/Signal.astro';
+
+<RecordMeta enforced={['lint', 'check', 'review']}>
+  Папки непосредственно в `libs/`, опция `--directory` генератора `domain`, код, который остаётся в `apps/<app>/src`, способ, которым библиотека `features` открывает свои экраны, и `docs/context-map.md`
+</RecordMeta>
+
+:::tip[Коротко]
+Папка непосредственно в `libs/` — это **ограниченный контекст** или `shared`. Каждая библиотека лежит по пути `libs/<context>/<layer>`, и между контекстом и слоем ничего нет. Приложение не добавляет папок в `libs/`: его навигация, конфигурация, ресурсы и Composition Root остаются в `apps/<app>/src`. Список контекстов команда ведёт в `docs/context-map.md`, и ни один генератор его не заполняет.
+:::
+
+## Проблема
+
+В рабочем пространстве редко бывает одно приложение. Веб-клиент, мобильный клиент и сервер появляются один за другим, и первой приходит в голову раскладка «папка на приложение»: `libs/web/*`, `libs/mobile/*`, `libs/server/*`. Генератор `domain` не возражает, потому что его `--directory` — свободная опция:
+
+```bash
+# ✗ принимается без предупреждения: @acme/auth-core в libs/mobile/auth/core
+npx nx g @tactical-ddd/nx:domain auth --directory=libs/mobile/auth --prefix=@acme
+```
+
+Такая раскладка ломается в трёх местах.
+
+- **У каждого приложения появляется своя копия модели.** Контекст вроде `auth` используют несколько приложений. При папке на приложение у каждого заводится свой `auth`, и у данных нет единственного владельца ([TD-0003](../td-0003-cross-domain-through-contracts/)).
+- **Правила границ не видят такую папку.** Они рассуждают контекстами: `domain:<name>` может зависеть от себя, от `scope:shared` и от `type:contracts` других контекстов ([TD-0006](../td-0006-boundaries-enforced-by-tags/)). У папки с именем приложения нет тега в этом графе. Её библиотеки получают тег `scope:shared`, хотя ими пользуется одно приложение, или остаются без тегов.
+- **На вопрос «куда положить библиотеку» получается неверный ответ.** Отвечают «кто пользуется ею сегодня», а не «что она моделирует».
+
+Ещё двум вещам негде жить. Composition Root находится в приложении ([TD-0017](../td-0017-inversify-is-the-container/)), а навигация, конфигурация и ресурсы приложения сползают в библиотеку `libs/<app>/common`. Кроме того, рабочему пространству с несколькими контекстами нужен их список. Запись формулирует правила, а не ведёт перечень, а сгенерированный гайд и копии записей переписывает `agents-context-sync`, поэтому список в них будет затёрт или устареет.
+
+## Решение
+
+В `libs/` допустимы только две формы: `libs/<context>/<layer>` и `libs/shared/<layer>`.
+
+<FileTree>
+
+- libs
+  - auth ограниченный контекст, тег `domain:auth`
+    - contracts
+    - core
+    - features
+    - features-native платформа — это суффикс слоя
+  - orders
+    - contracts
+    - core
+    - features
+  - shared единственная папка, которая не контекст
+    - contracts
+    - infrastructure
+    - utils
+- apps
+  - web/src
+    - composition-root.ts
+  - mobile/src
+    - composition-root.ts
+- docs
+  - **context-map.md** по строке на контекст, ведёт команда
+
+</FileTree>
+
+| Код | Где он лежит |
+| --- | --- |
+| Слой контекста | `libs/<context>/<layer>` с тегами `scope:domain`, `domain:<context>` и `type:<layer>` |
+| Платформенный слой | `libs/<context>/<layer>-<platform>`: суффикс, а не папка ([TD-0020](../td-0020-platform-specific-layers-are-separate-libraries/)) |
+| Shared Kernel | `libs/shared/<layer>` с тегом `scope:shared` |
+| Корневая навигация, конфигурация приложения, ресурсы, Composition Root | `apps/<app>/src` |
+| Список контекстов | `docs/context-map.md` |
+
+За таблицей стоят шесть правил.
+
+- **Папка в `libs/` — это не приложение, не платформа и не продукт.** Имя папки, тег `domain:<context>` и префикс `<context>-` в именах библиотек — одно слово.
+- **Новое приложение никогда не создаёт папку в `libs/`.** Оно — Composition Root. Оно импортирует нужные контексты и самое большее добавляет слой в существующий контекст или создаёт новый контекст.
+- **Одно слово для двух моделей — это два контекста.** Они получают уточнённые имена. Папка приложения никогда не служит способом их различить.
+- **Код, локальный для приложения, остаётся в приложении.** Его не выносят в библиотеку «для переиспользования»: у второго приложения своя навигация, конфигурация и ресурсы.
+- **Библиотека `features` описывает только свои экраны.** Переход на экран другого контекста приходит колбэком, а куда он ведёт, решает приложение.
+- **Библиотека, которую импортирует ровно одно приложение и которая не является ни слоем контекста, ни частью Shared Kernel, — это код приложения.** Она переезжает в `apps/<app>/src`.
+
+## В коде
+
+### Создание контекста
+
+Последний сегмент `--directory` — это имя контекста. Корень каждой библиотеки генератор получает как `<directory>/<layer>`, поэтому более длинная директория даёт путь из четырёх сегментов.
+
+```bash del={1} ins={2}
+npx nx g @tactical-ddd/nx:domain auth --directory=libs/mobile/auth --prefix=@acme
+npx nx g @tactical-ddd/nx:domain auth --directory=libs/auth --prefix=@acme
+```
+
+Запуск пишет `libs/auth/contracts` и `libs/auth/core`; опция `--layers` добавляет остальные слои. Каждая библиотека повторяет имя папки в имени пакета и в теге:
+
+```json
+{
+  "name": "@acme/auth-core",
+  "tags": ["scope:domain", "domain:auth", "type:core"]
+}
+```
+
+:::caution[Генератор вас не остановит]
+`--directory=libs/mobile/auth` выполняется без предупреждения. О неверном пути позже сообщит проверка рабочего пространства.
+:::
+
+### Добавление приложения
+
+В рабочее пространство, где уже есть `apps/web`, приходит мобильное приложение. Изменение добавляет файлы в `apps/mobile/` и один слой в существующий контекст. Других папок в `libs/` оно не добавляет.
+
+```bash
+# слой features для React Native рядом с веб-слоем: libs/auth/features-native
+npx nx g @tactical-ddd/nx:domain auth --directory=libs/auth --prefix=@acme \
+  --layers=features --preset=react-native --platform=native
+
+# сборка приложения: apps/mobile/src/composition-root.ts
+npx nx g @tactical-ddd/nx:composition-root --project=mobile --preset=react-native
+```
+
+То же изменение дописывает `mobile` в ячейку Consumers строки `auth` в карте контекстов. Кто использует контекст, записано в этой ячейке, а не в папках.
+
+### Что остаётся в приложении
+
+Четыре вещи принадлежат приложению и лежат в его `src`.
+
+<FileTree>
+
+- apps/web/src
+  - composition-root.ts единственный контейнер и его привязки
+  - navigation
+    - root-navigator.tsx корневой навигатор и его список параметров
+  - config
+    - app-config.ts сервис конфигурации, реализует конфигурационные порты контекстов
+  - assets/ изображения, шрифты, строки оболочки
+
+</FileTree>
+
+Сервис конфигурации реализует конфигурационные порты контекстов, которые использует приложение, а Composition Root его привязывает:
+
+```ts title="apps/web/src/config/app-config.ts"
+import type { AuthConfigPort } from '@acme/auth-ports';
+
+export const appConfig: AuthConfigPort = {
+  getAuthConfig: () => ({ sessionTimeoutMs: 15 * 60_000 }),
+};
+```
+
+```ts title="apps/web/src/composition-root.ts"
+// внутри initAppContainer(), до container.load(…)
+container.bind(AuthConfigPort.$).toConstantValue(appConfig);
+```
+
+Библиотека вроде `libs/web-common`, у которой в `nx graph` единственный потребитель — `apps/web` и нет тега `domain:<name>`, — одно из двух. Либо это замаскированный слой контекста, и тогда она переезжает в `libs/<context>/` и получает теги этого контекста. Либо это собственный код приложения, и тогда она переезжает в `apps/web/src`.
+
+### Экран, который выходит за пределы своего контекста
+
+После входа пользователь попадает на список заказов, а он принадлежит другому контексту. Экран входа об этом не знает. Переход он получает как prop:
+
+```tsx title="libs/auth/features/src/lib/sign-in-screen.tsx" del={1,3,11} ins={4-6,12}
+import { navigate } from '../../../../../apps/web/src/navigation/root-navigator';
+
+export const SignInScreen = () => {
+export type SignInScreenProps = { onSignedIn: () => void };
+
+export const SignInScreen = ({ onSignedIn }: SignInScreenProps) => {
+  const auth = useAuthFacade();
+
+  const submit = async (email: string, password: string) => {
+    const result = await auth.signIn(email, password);
+    if (result.status === SignInStatus.SignedIn) navigate('OrderList');
+    if (result.status === SignInStatus.SignedIn) onSignedIn();
+  };
+
+  return <SignInForm onSubmit={submit} />;
+};
+```
+
+То, что роутеру нужно знать о собственных экранах библиотеки, экспортируется из её barrel-файла:
+
+```ts title="libs/auth/features/src/lib/auth-route-params.type.ts"
+// Экраны этой библиотеки, и ничего о других контекстах.
+export type AuthRouteParams = {
+  SignIn: undefined;
+  ResetPassword: { email: string };
+};
+```
+
+Приложение собирает корень из этих экспортов и решает, куда ведёт каждый колбэк:
+
+```tsx title="apps/web/src/navigation/root-navigator.tsx"
+import { SignInScreen, type AuthRouteParams } from '@acme/auth-features';
+import type { OrdersRouteParams } from '@acme/orders-features';
+
+// Корневой список параметров объявлен здесь и ни в одной библиотеке.
+export type RootParams = AuthRouteParams & OrdersRouteParams;
+
+type Navigate = (route: keyof RootParams) => void;
+
+export const SignInRoute = ({ navigate }: { navigate: Navigate }) => (
+  <SignInScreen onSignedIn={() => navigate('OrderList')} />
+);
+```
+
+:::note[Роутер не предписан]
+Запись не называет роутер и не предписывает экспорт, и ни один генератор его не пишет. `AuthRouteParams` — пример: экспортируйте типизированный список маршрутов или таблицу маршрутов в той форме, которую использует ваш роутер.
+:::
+
+### Одно слово, две модели
+
+«Заказ» при оформлении покупки значит одно, а на складе — другое. Единый контекст `orders`, который обслуживает оба случая, приходит к типу, поля которого зависят от вызывающего:
+
+```ts title="libs/orders/contracts/src/lib/dto/order.dto.ts"
+// ✗ один тип, две модели: каждый потребитель заполняет свою половину
+export type OrderDto = {
+  id: string;
+  items?: OrderItemDto[]; // заполняется только при оформлении
+  paymentMethod?: string; // заполняется только при оформлении
+  parcels?: ParcelDto[]; // заполняется только на складе
+  carrier?: string; // заполняется только на складе
+};
+```
+
+У двух моделей общее только слово, поэтому они становятся двумя контекстами с уточнёнными именами:
+
+```bash
+npx nx g @tactical-ddd/nx:domain order-placement \
+  --directory=libs/order-placement --prefix=@acme
+npx nx g @tactical-ddd/nx:domain order-fulfilment \
+  --directory=libs/order-fulfilment --prefix=@acme
+```
+
+Дальше каждый контекст объявляет свой тип, и каждое его поле заполнено всегда.
+
+Обратный случай — два контекста, которые объявляют тип с одним и тем же смыслом, например два `UserSession`. У такой модели ещё нет владельца: ею владеет один контекст, а остальные читают её через его `contracts` ([TD-0003](../td-0003-cross-domain-through-contracts/)).
+
+### Карта контекстов
+
+`agents-context-sync` пишет `docs/context-map.md`, когда файла нет: заголовок, одно предложение со ссылкой на эту запись и шапку таблицы. Строки принадлежат команде, по одной на каждый тег `domain:<name>`:
+
+```md title="docs/context-map.md"
+| Context | Responsible for             | Libraries                                  | Consumers   |
+| ------- | --------------------------- | ------------------------------------------ | ----------- |
+| auth    | Sign-in and the session     | contracts, core, features, features-native | web, mobile |
+| orders  | Placing and paying an order | contracts, core, features                  | web         |
+```
+
+- Изменение, которое создаёт контекст, добавляет его строку и заполняет Responsible for.
+- Изменение, после которого приложение начинает импортировать контекст, обновляет Consumers.
+- В карте нет строки без библиотеки, и нет тега `domain:<name>` без строки.
+
+Повторный запуск `agents-context-sync` не трогает существующую карту. Ни один генератор, включая `domain`, не добавляет, не правит и не переставляет строки.
+
+## Признаки нарушения
+
+Нарушения бывают четырёх видов. Раскладка перестаёт следовать контекстам: папка в `libs/` названа именем приложения или платформы, в пути появляется лишний сегмент, тег расходится со своей папкой. Код приложения и код библиотек меняются местами: библиотека импортирует приложение, хранит корневой список маршрутов или существует ради одного приложения. У модели нет единственного смысла: два контекста объявляют один и тот же тип, или один тип обслуживает двух вызывающих. Список контекстов ведётся неверно: карта расходится с тегами, карту правит генератор, или где-то появляется второй список.
+
+<Signal
+  by={['lint', 'review']}
+  rule={{
+    id: '@nx/enforce-module-boundaries',
+    message: 'Imports of apps are forbidden',
+  }}
+>
+  Импорт из `apps/` в файле внутри `libs/**`; корневой список маршрутов или имена экранов нескольких контекстов в библиотеке внутри `libs/shared/`.
+
+  Об импорте сообщает линтер; список маршрутов остаётся на ревью. Передать переход в экран как prop, а корневой список маршрутов объявить в `apps/<app>/src`.
+</Signal>
+
+<Signal by="check" rule="library-path">
+  Новая директория `libs/<имя проекта из apps/>/`, `libs/web/`, `libs/mobile/`, `libs/server/` или `libs/common/`.
+
+  Перенести каждую библиотеку в контекст, который она моделирует, по пути `libs/<context>/<layer>`. Код, который ничего не моделирует и служит одному приложению, перенести в `apps/<app>/src`.
+</Signal>
+
+<Signal by="check" rule={['library-path', 'domain-tag-matches-folder']}>
+  Путь библиотеки из четырёх сегментов (`libs/mobile/auth/core`) или вызов генератора с `--directory=libs/<x>/<name>`; тег `domain:<name>`, который не совпадает с папкой в `libs/`, где лежит библиотека.
+
+  Запускать генератор `domain` с `--directory=libs/<name>`. Папка, тег и префикс библиотек — одно слово.
+</Signal>
+
+<Signal by="check" rule="shared-scope-placement">
+  Библиотека с тегом `scope:shared` вне `libs/shared/` или без тега `domain:` внутри `libs/<context>/`, у которой единственный потребитель — одно приложение.
+
+  Дать ей теги контекста, к которому она относится, или перенести её в это приложение.
+</Signal>
+
+<Signal by={['check', 'review']} rule="context-map-rows">
+  Тег `domain:<name>` без строки в `docs/context-map.md`, строка, у контекста которой нет библиотек, или запуск генератора, чей diff правит карту.
+
+  Проверка рабочего пространства сверяет теги со строками; diff, в котором генератор тронул карту, остаётся на ревью. Добавить или убрать строку вручную, а изменения генератора откатить.
+</Signal>
+
+<Signal by="review">
+  Два контекста объявляют тип с одним и тем же смыслом (два `UserSession`), или у контекста есть тип с полями, которые заполняет только один из его потребителей.
+
+  Дать общей модели одного владельца и читать её через `contracts` этого контекста. Контекст с двумя моделями разделить на два контекста с уточнёнными именами.
+</Signal>
+
+<Signal by="review">
+  Список контекстов добавлен в `AGENTS.md`, в запись или в копии записей в `docs/adr/td/`.
+
+  Вести список только в `docs/context-map.md`. Остальные файлы переписывает `agents-context-sync`.
+</Signal>
+
+## Альтернативные подходы
+
+<details>
+<summary>Почему не завести папку на приложение или папку `libs/<app>` только для библиотек одного приложения?</summary>
+
+Папка на приложение (`libs/web/*`, `libs/mobile/*`) дублирует каждую модель, общую для двух приложений, и скрывает, что они говорят на одном языке. Ей также нет места в графе `domain:<name>` из TD-0006. Папка `libs/<app>` для библиотек «только этого приложения» — та же раскладка под другим именем. Каждая библиотека в ней — замаскированный слой контекста или код, которому место в приложении, и такая папка притягивает бизнес-код.
+
+</details>
+
+<details>
+<summary>Почему не сделать плоский список вроде `libs/auth-core` и `libs/auth-contracts`?</summary>
+
+От конфликтов имён он защищает не хуже выбранной формы. Но слои контекста перестают лежать в одной папке, а генератор `domain` получает корень каждого слоя как `<directory>/<layer>`.
+
+</details>
+
+<details>
+<summary>Почему не положить корневой список маршрутов в общую библиотеку?</summary>
+
+Имена экранов — это язык нескольких контекстов. Общая библиотека с ними зависела бы от всех этих контекстов, что запрещает TD-0005.
+
+</details>
+
+<details>
+<summary>Почему не оставить один контекст для обоих значений слова?</summary>
+
+Его типы обрастают необязательными полями под каждое значение, и каждый потребитель должен знать, какое из значений он держит в руках.
+
+</details>
+
+<details>
+<summary>Почему бы генератору `domain` не дописывать строку для каждого контекста?</summary>
+
+В строке, которую он может написать, есть только имя и слои — две ячейки, которые `nx graph` и так знает. Важные ячейки заполняет команда. Кроме того, запись в Markdown-таблицу, принадлежащую команде, конфликтует с форматтером рабочего пространства: он заново выравнивает каждую строку, которую трогает.
+
+</details>
+
+<details>
+<summary>Почему не вести список контекстов в этой записи или в `AGENTS.md`?</summary>
+
+Запись устарела бы с первым новым контекстом. Сгенерированный раздел гайда и копии записей переписывает `agents-context-sync`, поэтому список в них разойдётся с действительностью или будет затёрт.
+
+</details>
+
+## Связанные записи
+
+<CardGrid>
+  <RecordCard
+    id="TD-0003"
+    title="Между доменами — через contracts"
+    description="Нет владельца — значит, не хватает контекста; контексты общаются через contracts, какие бы приложения их ни использовали."
+    href="../td-0003-cross-domain-through-contracts/"
+  />
+  <RecordCard
+    id="TD-0005"
+    title="Shared Kernel не знает о бизнесе"
+    description="Единственная папка в libs, которая не контекст, и почему корневой список маршрутов не может в ней жить."
+    href="../td-0005-shared-kernel-stays-business-agnostic/"
+  />
+  <RecordCard
+    id="TD-0006"
+    title="Границы проверяет линтер по тегам"
+    description="Теги domain, которые повторяет раскладка папок и перечисляет карта контекстов."
+    href="../td-0006-boundaries-enforced-by-tags/"
+  />
+  <RecordCard
+    id="TD-0017"
+    title="inversify — контейнер"
+    description="Composition Root в src приложения."
+    href="../td-0017-inversify-is-the-container/"
+  />
+  <RecordCard
+    id="TD-0020"
+    title="Платформенный слой — отдельная библиотека"
+    description="Платформенные слои как суффикс слоя, а не папка."
+    href="../td-0020-platform-specific-layers-are-separate-libraries/"
+  />
+</CardGrid>

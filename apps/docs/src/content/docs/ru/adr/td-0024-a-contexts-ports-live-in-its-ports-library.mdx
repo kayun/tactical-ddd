@@ -1,0 +1,471 @@
+---
+title: Порты контекста лежат в его библиотеке ports
+description: Порт, который реализует платформенный адаптер или приложение, объявляется в библиотеке ports своего контекста. Импортировать её могут только сам контекст и приложение, поэтому порт не становится публичным.
+record: TD-0024-a-contexts-ports-live-in-its-ports-library.md
+sidebar:
+  label: Порты контекста лежат в его библиотеке ports
+  attrs:
+    data-record: TD-0024
+---
+
+import { CardGrid, FileTree } from '@astrojs/starlight/components';
+import RecordCard from '../../../../components/RecordCard.astro';
+import RecordMeta from '../../../../components/RecordMeta.astro';
+import Signal from '../../../../components/Signal.astro';
+
+<RecordMeta enforced={['lint', 'check', 'review']}>
+  Библиотека `ports` контекста, `libs/<context>/ports`: её имя и теги, содержимое, имена файлов, манифест и то, кому можно её импортировать
+</RecordMeta>
+
+:::tip[Коротко]
+Часть портов контекста реализуется вне его `core`: библиотекой `infrastructure-<platform>` или приложением. Такой порт объявляется в **`libs/<context>/ports`** — библиотеке типов и токенов `$`, которую могут импортировать только сам контекст и приложение. `contracts` остаётся опубликованным языком: фасад, события, DTO и enum'ы.
+:::
+
+## Проблема
+
+Большинство портов объявляется и реализуется внутри `core`. Два вида портов реализуются вне его.
+
+- **Порт хранилища или устройства.** Его адаптер импортирует платформенный SDK, поэтому лежит в библиотеке `infrastructure-<platform>`, а ей нельзя импортировать `core` ([TD-0020](../td-0020-platform-specific-layers-are-separate-libraries/)).
+- **Конфигурационный порт.** Его реализует приложение, а приложению незачем импортировать `core` ради одного типа.
+
+Такой порт не может остаться в `core/src/lib/application/ports/`. Ему нужна библиотека, которую могут импортировать обе стороны.
+
+На эту роль напрашивается `contracts`, и это неверный выбор. `contracts` — единственная библиотека контекста, которую может импортировать любой другой контекст ([TD-0003](../td-0003-cross-domain-through-contracts/)). К тому же приложение загружает модули всех контекстов в один контейнер ([TD-0017](../td-0017-inversify-is-the-container/)). Поэтому порт хранилища в `orders/contracts` делает допустимым такой код:
+
+```ts title="libs/billing/core/src/lib/application/use-cases/close-invoice.use-case.ts"
+// ✗ billing читает и пишет хранилище orders
+import { DraftStoragePort } from '@acme/orders-contracts';
+
+@injectable()
+export class CloseInvoiceUseCase {
+  constructor(@inject(DraftStoragePort.$) private drafts: DraftStoragePort) {}
+}
+```
+
+Линтер молчит, потому что импортируется библиотека `type:contracts`. Контейнер молчит, потому что платформенный модуль `orders` привязывает токен в том же контейнере. Теперь `billing` читает и пишет хранилище `orders` в обход фасада `orders`. Это вторая публичная поверхность рядом с фасадом, которую запрещает [TD-0002](../td-0002-facade-is-the-only-public-surface/).
+
+## Решение
+
+Порты контекста для адаптеров вне `core` лежат в `libs/<context>/ports`.
+
+<FileTree>
+
+- libs/orders
+  - contracts/ опубликованный язык: фасад, события, DTO, enum'ы
+  - **ports**
+    - package.json `@acme/orders-ports`
+    - src
+      - index.ts реэкспортирует каждый порт
+      - lib
+        - **draft-storage.port.ts** порт, который реализует платформенный адаптер
+        - **orders-config.port.ts** конфигурационный порт, который реализует приложение
+  - core/ внедряет оба порта
+  - infrastructure-web/ реализует `DraftStoragePort`
+- apps/shop/src
+  - composition-root.ts реализует и привязывает `OrdersConfigPort`
+
+</FileTree>
+
+Пакет и проект называются `<prefix>/<context>-ports`, и у проекта три тега:
+
+```json
+{
+  "name": "@acme/orders-ports",
+  "tags": ["scope:domain", "domain:orders", "type:ports"]
+}
+```
+
+- **Без платформы.** У библиотеки нет тега `platform:*` и нет платформенного суффикса. Как `contracts` и `core`, она не импортирует платформенный SDK ([TD-0021](../td-0021-platform-boundaries-are-tag-rules/)). У контекста не больше одной библиотеки `ports`.
+- **Два вида портов.** Порты, которые реализует библиотека `infrastructure-<platform>` того же контекста (хранилище, устройство, драйвер), и конфигурационные порты, которые реализует приложение. И те и другие реализуются вне `core`, а используются внутри него.
+- **Только типы и токены `$`.** Правило [TD-0001](../td-0001-contracts-contain-types-only/) действует без изменений: интерфейсы и псевдонимы типов, по одному токену `$` на порт, строковый `enum` там, где сигнатуре нужен закрытый набор значений. Ни класса, ни функции, ни тела, ни `*.spec.ts`.
+- **Один порт на файл.** Каждый файл — `src/lib/<x>.port.ts`, в нём один порт и его токен. `src/index.ts` их реэкспортирует.
+
+### Кому можно её импортировать
+
+Это решает таблица границ из [TD-0006](../td-0006-boundaries-enforced-by-tags/). Сама строка `type:ports` может зависеть от `type:contracts` и `type:ports`.
+
+| Импортирующий проект | Перечисляет `type:ports` | Причина |
+| --- | --- | --- |
+| `type:core` | да | `core` использует порт |
+| `type:infrastructure` | да | библиотека инфраструктуры его реализует |
+| `type:testing` | да | библиотека тестирования подменяет его двойником |
+| `type:app` | да | приложение привязывает адаптер и реализует конфигурационные порты |
+| `type:features`, `type:ui` | нет | экран обращается к своему контексту через фасад |
+| `type:utils` | нет | вспомогательной функции незачем называть порт |
+| `type:contracts` | нет | `contracts`, импортирующий `ports`, опубликовал бы его заново |
+| `domain:<context>` | нет | именно это не пускает сюда другие контексты |
+
+Зависимость должно разрешить каждое ограничение, под которое подходит проект. `core` контекста `billing` подходит под две строки: `type:core`, где есть `type:ports`, и `domain:billing`, где перечислены `domain:billing`, `scope:shared` и `type:contracts`. У `@acme/orders-ports` нет ни одного из этих трёх тегов, поэтому импорт отклоняется. Так строка `type:core` открывает только `ports` своего контекста.
+
+Общая библиотека не может добраться до `ports` ни одного контекста. У приложения нет тега `domain:*`, и оно видит `ports` каждого контекста, как и нужно Composition Root.
+
+:::note[Сюда попадает не каждый порт]
+Контексту без платформенного адаптера и без конфигурационного порта библиотека `ports` не нужна. Порт, адаптер которого лежит в `core`, остаётся в `core`, а порт общего адаптера, не знающего о бизнесе, остаётся в `shared/contracts`: `libs/shared/ports` не существует. Полная таблица размещения — в [TD-0025](../td-0025-a-port-and-its-adapter-have-one-placement-table/).
+:::
+
+## В коде
+
+### Создание библиотеки
+
+Генератор `domain` создаёт библиотеку, когда среди `--layers` есть `ports` или когда запуск пишет библиотеку `infrastructure`, а у контекста её ещё нет. Генератор `port` добавляет порт и сначала создаёт библиотеку, если её нет.
+
+```bash
+npx nx g @tactical-ddd/nx:domain orders --directory=libs/orders --prefix=@acme \
+  --layers=ports
+
+npx nx g @tactical-ddd/nx:port draft-storage --domain=orders --placement=ports
+npx nx g @tactical-ddd/nx:port orders --domain=orders --placement=config
+```
+
+У новой библиотеки пустой barrel-файл, и её манифест не объявляет ни одного собственного пакета. `@tactical-ddd/core` объявляется вместе с первым портом — ради типа его токена.
+
+### Файл порта
+
+```ts title="libs/orders/ports/src/lib/draft-storage.port.ts"
+import type { ServiceToken } from '@tactical-ddd/core';
+
+export interface DraftStoragePort {
+  read(key: string): Promise<string | null>;
+  write(key: string, value: string): Promise<void>;
+}
+
+export const DraftStoragePort = {
+  $: Symbol.for('orders/DraftStoragePort') as ServiceToken<DraftStoragePort>,
+};
+```
+
+```ts title="libs/orders/ports/src/index.ts"
+export * from './lib/draft-storage.port';
+```
+
+Файл импортирует библиотеки `contracts` и тип `ServiceToken`, и больше ничего. Из `inversify` не берётся ничего: токен типизирует ядро ([TD-0017](../td-0017-inversify-is-the-container/)).
+
+Сигнатуры порта говорят на платформенно-нейтральных значениях: строки, числа, `Uint8Array`, DTO из `contracts`. В них нет ни доменного объекта, который библиотека не может импортировать, ни платформенного типа.
+
+```ts title="libs/orders/ports/src/lib/draft-storage.port.ts"
+// ✗ импорт значения из пакета
+import { ServiceToken } from '@tactical-ddd/core';
+
+// ✗ класс в библиотеке ports
+export class NoDraftStorage implements DraftStoragePort {
+  async read(): Promise<string | null> {
+    return null;
+  }
+
+  async write(): Promise<void> {}
+}
+
+// ✗ функция с телом
+export function draftKey(id: string): string {
+  return `drafts/${id}`;
+}
+```
+
+Класс и функция переезжают в библиотеку, которая реализует порт. Импорт становится `import type`.
+
+### Адаптер реализует порт, `core` его внедряет
+
+Адаптер импортирует свой порт из `@acme/orders-ports` и никогда — из `core`.
+
+```ts title="libs/orders/infrastructure-web/src/lib/local-storage-draft-storage.adapter.ts" del={3} ins={4}
+import { injectable } from 'inversify';
+
+import type { DraftStoragePort } from '@acme/orders-core';
+import type { DraftStoragePort } from '@acme/orders-ports';
+
+@injectable()
+export class LocalStorageDraftStorage implements DraftStoragePort {
+  async read(key: string): Promise<string | null> {
+    return window.localStorage.getItem(key);
+  }
+
+  async write(key: string, value: string): Promise<void> {
+    window.localStorage.setItem(key, value);
+  }
+}
+```
+
+Модуль библиотеки инфраструктуры привязывает адаптер к токену порта.
+
+```ts title="libs/orders/infrastructure-web/src/lib/orders-infrastructure-web.module.ts"
+import { ContainerModule } from 'inversify';
+
+import { DraftStoragePort } from '@acme/orders-ports';
+
+import { LocalStorageDraftStorage } from './local-storage-draft-storage.adapter';
+
+export const ordersWebInfrastructureModule = new ContainerModule((options) => {
+  options.bind(DraftStoragePort.$).to(LocalStorageDraftStorage).inSingletonScope();
+});
+```
+
+`core` внедряет тот же токен и никогда не называет адаптер.
+
+```ts title="libs/orders/core/src/lib/infrastructure/repositories/stored-draft.repository.ts"
+import { inject, injectable } from 'inversify';
+
+import { DraftStoragePort } from '@acme/orders-ports';
+
+@injectable()
+export class StoredDraftRepository implements DraftRepositoryPort {
+  constructor(
+    @inject(DraftStoragePort.$) private readonly storage: DraftStoragePort,
+  ) {}
+  // findById() и save() читают и пишут через this.storage
+}
+```
+
+`core`, библиотека инфраструктуры и приложение объявляют `@acme/orders-ports` в своём `package.json` с первого файла, который его импортирует, как любую соседнюю библиотеку: `workspace:*` или `*` под npm, где нет протокола workspace. `@nx/dependency-checks` сообщает и о недостающем объявлении, и о таком, которым не пользуется ни один файл, а `nx lint --fix` добавляет недостающее. Поэтому библиотека, только что написанная генератором, пакет `ports` ещё не объявляет.
+
+### Конфигурационный порт и приложение
+
+Конфигурационный порт объявляется так же, как любой другой порт библиотеки. Значений не знает ни одна библиотека, поэтому его реализует и привязывает приложение.
+
+```ts title="libs/orders/ports/src/lib/orders-config.port.ts"
+import type { ServiceToken } from '@tactical-ddd/core';
+
+export type OrdersConfig = Readonly<{ pageSize: number }>;
+
+export type OrdersConfigPort = Readonly<{
+  getOrdersConfig(): OrdersConfig;
+}>;
+
+export const OrdersConfigPort = {
+  $: Symbol.for('orders/OrdersConfigPort') as ServiceToken<OrdersConfigPort>,
+};
+```
+
+```ts title="apps/shop/src/composition-root.ts"
+import { Container } from 'inversify';
+
+import { ordersCoreModule, startOrders } from '@acme/orders-core';
+import { ordersWebInfrastructureModule } from '@acme/orders-infrastructure-web';
+import { OrdersConfigPort } from '@acme/orders-ports';
+
+export const initAppContainer = () => {
+  const container = new Container();
+
+  // приложение реализует конфигурационный порт и привязывает его
+  container.bind(OrdersConfigPort.$).toConstantValue({
+    getOrdersConfig: () => ({ pageSize: 20 }),
+  });
+
+  // модуль инфраструктуры привязывает DraftStoragePort.$ к своему адаптеру
+  container.load(ordersWebInfrastructureModule, ordersCoreModule);
+
+  return { container, dispose: startOrders(container) };
+};
+```
+
+### Порт уходит из `contracts`
+
+Ни одна библиотека `contracts` не объявляет ни платформенный, ни конфигурационный порт, и ни в одной нет `*.port.ts`. Порт, найденный там, переезжает в `libs/<context>/ports/src/lib/`.
+
+```ts title="libs/orders/contracts/src/index.ts" del={3-4}
+export * from './lib/interfaces/orders-facade.interface';
+export * from './lib/events/order-placed.event';
+export * from './lib/draft-storage.port';
+export * from './lib/orders-config.port';
+```
+
+Файлы, которые пользовались портом, после этого импортируют его из `@acme/orders-ports`. `.port.ts` в контексте означает «не опубликован»: файл лежит либо в `core/src/lib/application/ports/`, либо в библиотеке `ports` ([TD-0023](../td-0023-a-files-role-is-in-its-name/)).
+
+### Другой контекст обращается к фасаду
+
+Библиотеки `features`, `ui`, `utils` и `contracts`, Shared Kernel и любой другой контекст никогда не импортируют пакет `-ports`. Контекст, которому что-то нужно от `orders`, вызывает его фасад.
+
+```ts title="libs/billing/core/src/lib/application/use-cases/close-invoice.use-case.ts" del={1,7} ins={2,8}
+import { DraftStoragePort } from '@acme/orders-ports';
+import { OrdersFacade } from '@acme/orders-contracts';
+
+@injectable()
+export class CloseInvoiceUseCase {
+  constructor(
+    @inject(DraftStoragePort.$) private readonly drafts: DraftStoragePort,
+    @inject(OrdersFacade.$) private readonly orders: OrdersFacade,
+  ) {}
+}
+```
+
+Внутри контекста строка `type:features` отклоняет хук, который импортирует `@acme/orders-ports`. Хук вызывает фасад.
+
+## Признаки нарушения
+
+Нарушения бывают четырёх видов. Пакет `-ports` импортирует библиотека, у которой нет права на порт: другой контекст, экран, библиотека `contracts` или Shared Kernel. Порт лежит не в той библиотеке: он опубликован из `contracts`, или адаптер тянется за ним в `core`. В библиотеке `ports` есть что-то кроме типов портов: код, платформа, файл с другой ролью. Таблицу границ ослабили, чтобы импорт прошёл.
+
+<Signal
+  by="lint"
+  rule={{
+    id: '@nx/enforce-module-boundaries',
+    message:
+      'A project tagged with "domain:billing" can only depend on libs tagged with "domain:billing", "scope:shared", "type:contracts"',
+  }}
+>
+  `from '@acme/orders-ports'` в файле под `libs/billing/**`: контекст импортирует порты другого контекста.
+
+  Использовать фасад другого контекста из его `contracts` или подписаться на его события.
+</Signal>
+
+<Signal
+  by="lint"
+  rule={{
+    id: '@nx/enforce-module-boundaries',
+    message:
+      'A project tagged with "type:features" can only depend on libs tagged with "type:contracts", "type:utils", "type:ui", "type:testing", "type:features"',
+  }}
+>
+  Импорт, оканчивающийся на `-ports'`, в файле под `libs/*/features*/**`, `libs/*/ui*/**`, `libs/*/contracts/**` или `libs/shared/**`.
+
+  Экран вызывает фасад. Библиотека `contracts` или общая библиотека убирает импорт: ни той, ни другой незачем называть порт контекста.
+</Signal>
+
+<Signal
+  by="lint"
+  rule={{
+    id: '@tactical-ddd/ports-types-only',
+    message:
+      'TD-0024: a class in a ports library, which holds port types and their $ tokens only — move classes and functions to the core or infrastructure library that implements the port, and import packages with import type',
+  }}
+>
+  `class`, `function`, `@injectable` или импорт из пакета без `type` в файле под `libs/*/ports/src/**`.
+
+  Перенести класс или функцию в библиотеку, которая реализует порт. Импорт записать как `import type`.
+</Signal>
+
+<Signal
+  by="lint"
+  rule={{
+    id: '@nx/enforce-module-boundaries',
+    message:
+      'A project tagged with "domain:billing" can only depend on libs tagged with "domain:billing", "scope:shared", "type:contracts"',
+  }}
+>
+  `@inject(DraftStoragePort.$)` в `core` контекста `billing`, хотя порт принадлежит `orders`.
+
+  Внедрить фасад контекста-владельца. Линтер сообщает о строке с импортом его пакета `-ports`.
+</Signal>
+
+<Signal
+  by="lint"
+  rule={{
+    id: '@nx/enforce-module-boundaries',
+    message:
+      'A project tagged with "type:infrastructure" can only depend on libs tagged with "type:contracts", "type:utils", "type:ports", "type:infrastructure"',
+  }}
+>
+  Импорт `@acme/orders-core` в файле под `libs/orders/infrastructure-*/**` ради типа порта.
+
+  Перенести порт в `libs/orders/ports/src/lib/` и импортировать его из `@acme/orders-ports`.
+</Signal>
+
+<Signal by="check" rule="port-exported-from-contracts">
+  `ConfigPort` или `StoragePort` экспортируется из `libs/<context>/contracts/src/index.ts`.
+
+  Перенести порт в библиотеку `ports` контекста и убрать экспорт из barrel-файла `contracts`.
+</Signal>
+
+<Signal by="check" rule={['no-platform-tag-on-core-layers', 'library-path']}>
+  `"platform:` в тегах проекта с тегом `type:ports` или каталог `libs/*/ports-<platform>`.
+
+  Убрать тег и оставить одну `libs/<context>/ports`. От платформы зависит адаптер, а не порт.
+</Signal>
+
+<Signal by="check" rule="boundary-table-rows">
+  `type:ports` в `onlyDependOnLibsWithTags` ограничения `type:features`, `type:ui`, `type:utils` или `type:contracts` либо ограничения `domain:<name>`.
+
+  Убрать его из этого списка. `type:ports` называют только строки `type:ports`, `type:core`, `type:infrastructure`, `type:testing` и `type:app`.
+</Signal>
+
+<Signal by="review">
+  `*.port.ts` под `libs/*/contracts/**` или файл под `libs/*/ports/src/lib/`, имя которого не оканчивается на `.port.ts`.
+
+  Перенести файл порта в библиотеку `ports` или в `core/src/lib/application/ports/`, если его адаптер лежит в `core`. Файл с другой ролью уходит из `ports`: DTO — в `contracts`.
+</Signal>
+
+## Альтернативные подходы
+
+<details>
+<summary>Почему не оставить эти порты в `contracts`?</summary>
+
+Тогда любой контекст может импортировать порт хранилища другого контекста и внедрить его через единственный контейнер. Нет ни ошибки линтера, ни ошибки разрешения зависимостей, а у контекста появляется вторая публичная поверхность рядом с фасадом.
+
+</details>
+
+<details>
+<summary>Почему не опубликовать их отдельной точкой входа `contracts`?</summary>
+
+Точка входа вроде `@acme/orders-contracts/ports` принадлежит тому же проекту. У одного проекта один набор тегов, а `@nx/enforce-module-boundaries` оценивает проект, а не точку входа. Линтер не отличит импорт этой точки входа от импорта опубликованного языка. По той же причине [TD-0020](../td-0020-platform-specific-layers-are-separate-libraries/) отвергает отдельные точки входа для платформенных вариантов.
+
+</details>
+
+<details>
+<summary>Почему не разрешить `infrastructure-<platform>` импортировать свой `core` и не оставить порты там?</summary>
+
+Ломаются три вещи. В списке `type:infrastructure` пришлось бы назвать `type:core`, а это снова открывает то, что закрывает [TD-0018](../td-0018-only-the-composition-root-depends-on-core-and-infrastructure/). Barrel-файл `core` экспортировал бы порты рядом с модулем и хуком запуска, то есть расширился бы, хотя TD-0017 его сужает. И приложение всё равно импортировало бы `core` ради типа конфигурационного порта.
+
+</details>
+
+## Связанные записи
+
+<CardGrid>
+  <RecordCard
+    id="TD-0001"
+    title="Контракты содержат только типы"
+    description="Правило, которому следует библиотека ports: только типы, токены и строковые enum'ы."
+    href="../td-0001-contracts-contain-types-only/"
+  />
+  <RecordCard
+    id="TD-0002"
+    title="Фасад — единственная публичная поверхность"
+    description="Contracts публикует фасад и опубликованный язык, а не внутренние швы контекста."
+    href="../td-0002-facade-is-the-only-public-surface/"
+  />
+  <RecordCard
+    id="TD-0003"
+    title="Между доменами — через contracts"
+    description="Ограничение домена, которое выпускает из контекста только contracts."
+    href="../td-0003-cross-domain-through-contracts/"
+  />
+  <RecordCard
+    id="TD-0006"
+    title="Границы проверяет линтер по тегам"
+    description="Таблица ограничений со строками type:ports."
+    href="../td-0006-boundaries-enforced-by-tags/"
+  />
+  <RecordCard
+    id="TD-0017"
+    title="inversify — контейнер"
+    description="Контейнер, тип ServiceToken у токена и объявления соседних библиотек."
+    href="../td-0017-inversify-is-the-container/"
+  />
+  <RecordCard
+    id="TD-0018"
+    title="От core и инфраструктуры зависит только Composition Root"
+    description="Почему библиотека инфраструктуры не может импортировать core."
+    href="../td-0018-only-the-composition-root-depends-on-core-and-infrastructure/"
+  />
+  <RecordCard
+    id="TD-0020"
+    title="Платформенный слой — отдельная библиотека"
+    description="Платформенные библиотеки, чьи порты лежат здесь."
+    href="../td-0020-platform-specific-layers-are-separate-libraries/"
+  />
+  <RecordCard
+    id="TD-0021"
+    title="Границы платформ — правила тегов"
+    description="Почему у библиотеки ports нет платформенного тега."
+    href="../td-0021-platform-boundaries-are-tag-rules/"
+  />
+  <RecordCard
+    id="TD-0023"
+    title="Роль файла видна по имени"
+    description="Суффикс .port.ts означает, что порт не опубликован."
+    href="../td-0023-a-files-role-is-in-its-name/"
+  />
+  <RecordCard
+    id="TD-0025"
+    title="Одна таблица размещения порта и адаптера"
+    description="Таблица размещения; строки 2 и 4 — порты, объявленные здесь."
+    href="../td-0025-a-port-and-its-adapter-have-one-placement-table/"
+  />
+</CardGrid>

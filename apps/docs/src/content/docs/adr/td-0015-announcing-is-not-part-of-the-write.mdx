@@ -1,0 +1,418 @@
+---
+title: Announcing is not part of the write
+description: A use case saves the aggregate and then publishes its events as its last statement. Publishing cannot fail the write and is not guaranteed to survive the process. A fact that must survive is stored with the aggregate in an outbox.
+record: TD-0015-announcing-is-not-part-of-the-write.md
+sidebar:
+  label: Announcing is not part of the write
+  attrs:
+    data-record: TD-0015
+---
+
+import { CardGrid } from '@astrojs/starlight/components';
+import RecordCard from '../../../components/RecordCard.astro';
+import RecordMeta from '../../../components/RecordMeta.astro';
+import Signal from '../../../components/Signal.astro';
+
+<RecordMeta enforced={['lint', 'review']}>
+  Use cases in `<domain>/core/application`, repository adapters in `<domain>/core/infrastructure`, and every handler that reacts to an event
+</RecordMeta>
+
+:::tip[In short]
+A use case **saves first and publishes second**: one `save`, then one `publishAll` as its last statement. The repository only writes and does not know the bus exists. A subscriber cannot fail the command, and an event published in memory can be lost when the process dies. A fact that must not be lost is stored with the aggregate, in an **outbox**.
+:::
+
+## The problem
+
+An aggregate records what happened, and a use case stores the aggregate and then announces what was recorded ([TD-0013](../td-0013-aggregate-is-the-unit-of-change/)). The bus has its own guarantees once `publishAll` is called ([TD-0014](../td-0014-the-bus-carries-facts-only/)). Three questions sit between the two, and a codebase that has not written the answers down answers each of them differently in every command.
+
+- **Who calls `publishAll`.** It can be the use case or the repository. When it is the repository, the repository depends on the bus, a method named `save` has a hidden side effect, and every adapter for every store implements publication again, each a little differently.
+- **What happens in the gap.** `save` and `publishAll` are two steps, and nothing makes them atomic. This is the dual-write problem.
+- **What a failing subscriber means for the command.** Handlers run synchronously inside `publishAll`, which runs inside the use case, before the command resolves. A use case that rejects because a subscriber threw, or waits for a subscriber's asynchronous work, makes its success depend on code it does not know exists.
+
+The gap is easy to see in the right code:
+
+```ts
+await this.repository.save(beneficiary); // the write is committed
+// The tab closes here: the fact is in the store, and nobody was told.
+this.bus.publishAll(beneficiary.pullEvents());
+```
+
+An offline-first application sharpens all three questions. The default bus is in memory, so a reload loses everything in flight. Some facts must still outlive the process, because synchronisation depends on them.
+
+## The decision
+
+Publishing is a separate step. It follows the write, cannot fail it, and cannot be relied on to survive the process. Five rules:
+
+1. **The use case publishes, and only the use case.** It makes one `save` and one `publishAll`, and `publishAll` is its last statement. A repository does not know the bus exists. The facade does not publish either: it is thin by [TD-0002](../td-0002-facade-is-the-only-public-surface/).
+2. **The gap between `save` and `publishAll` is accepted for in-process reactions.** The bus is not a source of truth. A screen gets its state from a watch that re-reads the store ([TD-0008](../td-0008-value-and-freshness-are-one-state/), [TD-0009](../td-0009-notifications-go-to-the-bus/)), so a lost event loses a neighbour's reaction and never data. In-memory delivery is **at most once**.
+3. **A fact that must outlive the process is stored with the aggregate.** That is an outbox: the repository adapter writes the recorded events in the same transaction as the aggregate's snapshot, and a relay reads them back and delivers them.
+4. **A subscriber cannot fail or roll back the command.** When a handler runs, the write has already happened. The handler's error goes to the bus's `onError`.
+5. **Handlers are idempotent.** In memory a fact arrives at most once; through an outbox it arrives at least once. A handler treats a repeat as a no-op.
+
+## In code
+
+### The use case saves, then publishes
+
+```ts title="libs/beneficiaries/core/src/lib/application/use-cases/remove-beneficiary.use-case.ts"
+import type { UseCase } from '@tactical-ddd/core';
+import { EventBus } from '@acme/shared-contracts';
+import type { BeneficiariesEvent } from '@acme/beneficiaries-contracts';
+import { inject, injectable } from 'inversify';
+
+@injectable()
+export class RemoveBeneficiaryUseCase implements UseCase<
+  [id: string],
+  Promise<void>
+> {
+  constructor(
+    @inject(BeneficiaryRepositoryPort.$)
+    private readonly repository: BeneficiaryRepositoryPort,
+    @inject(EventBus.$) private readonly bus: EventBus<BeneficiariesEvent>,
+  ) {}
+
+  async execute(id: string): Promise<void> {
+    const beneficiary = await this.repository.findById(id);
+    if (beneficiary === null) {
+      throw new BeneficiaryNotFoundError(id);
+    }
+
+    beneficiary.remove();
+    await this.repository.save(beneficiary);
+    this.bus.publishAll(beneficiary.pullEvents()); // last statement
+  }
+}
+```
+
+The use case changes one aggregate, so there is one `save` and one `publishAll`. `pullEvents()` hands over the recorded events and empties the list, so it is called once, after `save` resolved.
+
+The tail of a use case goes wrong in three ways. All of them are removed here:
+
+```ts title="libs/beneficiaries/core/src/lib/application/use-cases/remove-beneficiary.use-case.ts" del={2,4-9} ins={10}
+beneficiary.remove();
+const events = beneficiary.pullEvents(); // taken before the write
+await this.repository.save(beneficiary);
+try {
+  this.bus.publishAll(events);
+} catch {
+  throw new AnnouncementFailedError(id); // the bus does not throw
+}
+await this.audit.record(id); // the command now waits for more work
+this.bus.publishAll(beneficiary.pullEvents());
+```
+
+### The repository writes, and nothing else
+
+The repository port extends the kernel's `Repository`, so `save` is `Promise<void>` and its only effect is the write. The adapter's constructor takes no bus.
+
+```ts title="libs/beneficiaries/core/src/lib/infrastructure/repositories/stored-beneficiary.repository.ts" del={6,13}
+@injectable()
+export class StoredBeneficiaryRepository implements BeneficiaryRepositoryPort {
+  constructor(
+    @inject(BeneficiaryStorePort.$)
+    private readonly store: BeneficiaryStorePort,
+    @inject(EventBus.$) private readonly bus: EventBus<BeneficiariesEvent>,
+  ) {}
+
+  async save(beneficiary: Beneficiary): Promise<void> {
+    await this.store.transaction(async (tx) => {
+      await tx.put(beneficiary.id, toStored(beneficiary));
+    });
+    this.bus.publishAll(beneficiary.pullEvents());
+  }
+
+  // findById, remove
+}
+```
+
+`BeneficiaryStorePort` is a port the workspace declares for the storage under the repository. [TD-0025](../td-0025-a-port-and-its-adapter-have-one-placement-table/) places it.
+
+### A subscriber cannot fail the command
+
+The command resolves after the synchronous part of every handler has run, and whatever a handler did. A spec states it: one handler throws, the command still resolves, and the write stands.
+
+```ts title="libs/beneficiaries/core/src/lib/application/use-cases/remove-beneficiary.use-case.spec.ts"
+it('resolves even though a subscriber throws', async () => {
+  const bus = new DomainEventBus<BeneficiariesEvent>({
+    onError: () => undefined,
+  });
+  bus.on('beneficiaries.BeneficiaryRemoved', () => {
+    throw new Error('subscriber broke');
+  });
+  // `repository` is the spec's in-memory adapter and holds beneficiary 42
+  const useCase = new RemoveBeneficiaryUseCase(repository, bus);
+
+  await expect(useCase.execute('42')).resolves.toBeUndefined();
+  expect(await repository.findById('42')).toBeNull(); // the write stands
+});
+```
+
+An asynchronous handler runs up to its first `await` inside `publishAll`. The rest runs later, and the use case does not wait for it. A promise the handler rejects goes to `onError` like a thrown error.
+
+### A fact that must outlive the process
+
+An in-memory event that was not delivered before a reload is gone. When a fact must not be lost, for example because synchronisation with a server depends on it, the repository adapter stores it with the aggregate:
+
+```ts title="libs/beneficiaries/core/src/lib/infrastructure/repositories/stored-beneficiary.repository.ts" ins={2,5}
+async save(beneficiary: Beneficiary): Promise<void> {
+  const events = beneficiary.pullEvents(); // taken once, written with the snapshot
+  await this.store.transaction(async (tx) => {
+    await tx.put(beneficiary.id, toStored(beneficiary));
+    await tx.appendToOutbox(events);
+  });
+}
+```
+
+The adapter still does not publish. A relay reads the stored facts back and delivers them. The relay is an `EventTransport` from `@tactical-ddd/core`, so subscribers cannot tell the difference:
+
+```ts
+import type { DomainEvent, EventTransport, Unsubscribe } from '@tactical-ddd/core';
+
+// Local publishes pass through. Stored facts are delivered from the outbox:
+// right after the write, and again after a restart.
+export class OutboxTransport implements EventTransport {
+  constructor(
+    private readonly local: EventTransport,
+    private readonly outbox: OutboxReaderPort, // declared by the workspace
+  ) {}
+
+  send(event: DomainEvent): void {
+    this.local.send(event);
+  }
+
+  receive(handler: (event: DomainEvent) => void): Unsubscribe {
+    const stopLocal = this.local.receive(handler);
+    const stopDrain = this.outbox.drain((event) => handler(event));
+    return () => {
+      stopLocal();
+      stopDrain();
+    };
+  }
+}
+```
+
+The composition root hands the relay to the one bus it creates ([TD-0022](../td-0022-one-event-bus-per-composition-root/)):
+
+```ts title="apps/web/src/composition-root.ts"
+// `outbox`: the application's adapter that reads the stored facts back.
+// `onError`: the reporter the root already passes to its bus.
+const transport = new OutboxTransport(new InMemoryEventTransport(), outbox);
+const bus = new DomainEventBus<AppEvent>({ transport, onError });
+container.bind(EventBus.$).toConstantValue(bus);
+```
+
+The use case is the same in both modes. It still ends with `publishAll`, which finds nothing to publish because the adapter has already taken the events. The use case cannot tell which mode it is in: durability is an infrastructure decision, not an application one.
+
+| | In-memory bus | Outbox |
+| --- | --- | --- |
+| Who takes the events with `pullEvents()` | The use case, after `save` | The repository adapter, inside its transaction |
+| Who delivers | The bus, inside `publishAll` | The relay, the first time and on every retry |
+| Delivery | At most once | At least once |
+| Survives a reload | No | Yes |
+
+:::caution[A rejected `save` is not retried on the same instance]
+A rejected transaction rejects `save`, so the command fails. The aggregate instance has already given its events away, and a second `save` of it would store the snapshot without the facts. Run the command again: it loads the aggregate with a fresh `findById` and records the events again.
+:::
+
+The kernel ships the extension point, not the outbox: `EventTransport` and the `transport` option of `DomainEventBus`. The workspace writes the outbox-writing adapter and the relay, and places them by their imports ([TD-0025](../td-0025-a-port-and-its-adapter-have-one-placement-table/)). Which events need durability is a product decision, recorded in that workspace's own ADR.
+
+### Handlers are idempotent
+
+A handler has to survive both modes: a fact that never arrives, and a fact that arrives twice. It decides by the identity in the event and the state its first run produced, not by a counter.
+
+```ts title="libs/payments/core/src/lib/application/event-handlers/cancel-drafts-on-beneficiary-removed.event-handler.ts"
+@injectable()
+export class CancelDraftsOnBeneficiaryRemovedEventHandler {
+  constructor(
+    @inject(EventBus.$) private readonly bus: EventBus<BeneficiariesEvent>,
+    @inject(CancelDraftsUseCase)
+    private readonly cancelDrafts: CancelDraftsUseCase,
+  ) {}
+
+  start(): Unsubscribe {
+    return this.bus.on('beneficiaries.BeneficiaryRemoved', ({ beneficiaryId }) =>
+      // cancelling already-cancelled drafts changes nothing: safe to repeat
+      this.cancelDrafts.execute(beneficiaryId),
+    );
+  }
+}
+```
+
+A handler that may receive a fact twice keeps its "already done" marker where it keeps its result: in the same store, in the same write. In this example the drafts for one beneficiary are one aggregate, and their own state is the marker:
+
+```ts title="libs/payments/core/src/lib/application/use-cases/cancel-drafts.use-case.ts"
+async execute(beneficiaryId: string): Promise<void> {
+  const drafts = await this.repository.findById(beneficiaryId);
+  if (drafts === null || !drafts.hasOpenDrafts) {
+    return; // already done: the state the first run saved says so
+  }
+
+  drafts.cancelAll();
+  await this.repository.save(drafts); // the result and the marker, one write
+  this.bus.publishAll(drafts.pullEvents());
+}
+```
+
+### An event carries identifiers
+
+The payload names what happened and to which object. A subscriber that needs more re-reads it.
+
+```ts title="libs/beneficiaries/contracts/src/lib/events/beneficiary-removed.event.ts"
+export type BeneficiaryRemoved = DomainEvent<
+  'beneficiaries.BeneficiaryRemoved',
+  { beneficiaryId: string }
+>;
+
+export type BeneficiariesEvent = BeneficiaryRemoved;
+```
+
+This is also what makes a lost event recoverable. The state is in the store, not in the event, so a neighbour that missed the fact can recompute from a watch.
+
+## Signals of a violation
+
+Violations come in three kinds. Publishing happens in the wrong place: in the repository, or with events taken before the write. The command depends on its subscribers: code runs after `publishAll`, an error is caught around it, or a test expects a handler to reject the command. The bus is trusted with what it does not guarantee: it carries data instead of identifiers, it is used for synchronisation, or a handler cannot take the same fact twice.
+
+<Signal
+  by="lint"
+  rule={{
+    id: '@tactical-ddd/no-bus-in-repository',
+    message:
+      'TD-0015: StoredBeneficiaryRepository injects EventBus, so save announces as well as writes — remove the bus from the repository and call bus.publishAll(root.pullEvents()) as the last statement of the use case',
+  }}
+>
+  `EventBus` in a repository's constructor, or `publish` inside `save`.
+
+  Remove the bus from the repository. The use case publishes after `save`, as its last statement.
+</Signal>
+
+<Signal by="review">
+  Code in a use case after `publishAll`, especially an `await`.
+
+  Make `publishAll` the last statement. Move the work before `save`, or into a handler that reacts to the fact.
+</Signal>
+
+<Signal by="review">
+  `try`/`catch` around `publishAll`.
+
+  Remove it. The bus does not throw: a handler's error goes to the bus's `onError`.
+</Signal>
+
+<Signal by="review">
+  A test expecting a command to reject because a handler failed.
+
+  Assert the opposite: the command resolves and the write stands.
+</Signal>
+
+<Signal by="review">
+  An event whose payload exists so that a subscriber need not re-read state: the bus as a data channel.
+
+  Keep identifiers in the payload. The subscriber re-reads what it needs.
+</Signal>
+
+<Signal by="review">
+  The in-memory bus used as the mechanism for syncing with a server or between devices.
+
+  Store those facts in an outbox and deliver them through a relay `EventTransport`.
+</Signal>
+
+<Signal by="review">
+  A handler that, given the same event twice, performs its action twice.
+
+  Make a repeat a no-op. Decide by the identity in the event and the state the first run produced.
+</Signal>
+
+<Signal by="review">
+  `pullEvents()` called before a write in a use case, or a `save` retried on the instance whose previous `save` rejected.
+
+  Call `pullEvents()` after `save` resolved. After a rejected `save`, run the command again from a fresh `findById`.
+</Signal>
+
+## Alternative approaches
+
+<details>
+<summary>Why not publish from the repository, inside the transaction?</summary>
+
+It looks atomic. It also couples the store to the bus, hides a side effect in `save`, and is repeated in every adapter. And it contradicts [TD-0012](../td-0012-what-a-repository-is/): a repository is access by identity, nothing more.
+
+</details>
+
+<details>
+<summary>Why not persist every event by default?</summary>
+
+That is an event store in miniature. Most events exist for an in-process reaction; storing them costs space, migrations and a relay for no benefit. Durability is opted into per fact.
+
+</details>
+
+<details>
+<summary>Why not publish before the save and compensate when the save fails?</summary>
+
+It announces a lie that then has to be taken back ([TD-0013](../td-0013-aggregate-is-the-unit-of-change/)). It is the first thing proposed when the gap is noticed.
+
+</details>
+
+<details>
+<summary>Why not await the handlers in the use case?</summary>
+
+The write's success starts to depend on subscribers the domain does not know. A slow subscriber delays the command, and a broken one fails it. That is what TD-0014 protects the bus from, moved one level up.
+
+</details>
+
+<details>
+<summary>Why not roll back the write when a subscriber fails?</summary>
+
+That is a distributed transaction inside one process, and the other subscribers have already acted.
+
+</details>
+
+<details>
+<summary>Why not retry `publishAll` from the use case?</summary>
+
+The bus does not throw ([TD-0014](../td-0014-the-bus-carries-facts-only/)), so there is nothing to retry. The retry that matters belongs to the outbox relay, and that is where it lives.
+
+</details>
+
+## Related records
+
+<CardGrid>
+  <RecordCard
+    id="TD-0013"
+    title="An aggregate is the unit of change"
+    description="The rule this record completes: store first, announce second."
+    href="../td-0013-aggregate-is-the-unit-of-change/"
+  />
+  <RecordCard
+    id="TD-0014"
+    title="The bus carries facts only"
+    description="What the bus guarantees once publishAll is called."
+    href="../td-0014-the-bus-carries-facts-only/"
+  />
+  <RecordCard
+    id="TD-0009"
+    title="Notifications go to the bus"
+    description="Why a lost event does not lose state."
+    href="../td-0009-notifications-go-to-the-bus/"
+  />
+  <RecordCard
+    id="TD-0012"
+    title="A repository is identity, not storage"
+    description="Why a repository does not publish."
+    href="../td-0012-what-a-repository-is/"
+  />
+  <RecordCard
+    id="TD-0017"
+    title="inversify is the container"
+    description="The @injectable() and @inject(Token.$) in the use case."
+    href="../td-0017-inversify-is-the-container/"
+  />
+  <RecordCard
+    id="TD-0022"
+    title="One event bus per composition root"
+    description="The EventBus.$ token, the fact names, and the bus the relay is handed to."
+    href="../td-0022-one-event-bus-per-composition-root/"
+  />
+  <RecordCard
+    id="TD-0025"
+    title="One placement table for a port and its adapter"
+    description="Where the repository, its store port and the relay are placed."
+    href="../td-0025-a-port-and-its-adapter-have-one-placement-table/"
+  />
+</CardGrid>

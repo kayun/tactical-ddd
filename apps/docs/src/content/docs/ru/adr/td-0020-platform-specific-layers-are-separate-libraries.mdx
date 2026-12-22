@@ -1,0 +1,463 @@
+---
+title: Платформенный слой — отдельная библиотека
+description: Слой ui, features или infrastructure, который импортирует SDK платформы, — отдельная библиотека с именем слоя и платформы и с тегом этой платформы. Contracts, ports и core от платформы не зависят.
+record: TD-0020-platform-specific-layers-are-separate-libraries.md
+sidebar:
+  label: Платформенный слой — отдельная библиотека
+  attrs:
+    data-record: TD-0020
+---
+
+import { CardGrid, FileTree } from '@astrojs/starlight/components';
+import RecordCard from '../../../../components/RecordCard.astro';
+import RecordMeta from '../../../../components/RecordMeta.astro';
+import Signal from '../../../../components/Signal.astro';
+
+<RecordMeta enforced={['lint', 'check', 'review']}>
+  Библиотеки `ui`, `features` и `infrastructure` контекста и Shared Kernel, которые импортируют SDK платформы: их имена, каталоги и теги, а также опции генераторов `domain` и `shared-kernel`, которые их пишут
+</RecordMeta>
+
+:::tip[Коротко]
+Платформ три: **`node`**, **`web`** и **`native`**. Слой, который импортирует SDK платформы, — отдельная библиотека `libs/<context>/<layer>-<platform>` с обычными тегами своего слоя и одним тегом `platform:<platform>`. У `contracts`, `ports` и `core` никогда нет ни суффикса, ни тега платформы. Эти библиотеки пишут генераторы `domain` и `shared-kernel`.
+:::
+
+## Проблема
+
+Генератор `domain` пишет библиотеки `ui` и `features` контекста под один фреймворк, который выбирает `--preset`. Контексту, который работает на двух платформах, нужно место для второй: мобильный и веб-экран над одним фасадом или адаптер устройства рядом с серверным.
+
+Платформенный адаптер хочется положить в `core`:
+
+```ts title="libs/orders/core/src/lib/infrastructure/adapters/keychain-draft-storage.adapter.ts"
+// ✗ каждое приложение, которое загружает core, теперь тянет нативный модуль
+import * as Keychain from 'react-native-keychain';
+```
+
+`core` загружает каждое приложение контекста. Тогда браузерный бандл тянет нативный модуль keychain, мобильный — `node:fs`, а каждый сборщик по-своему падает или подставляет полифил. У Shared Kernel та же проблема: `shared/infrastructure` загружает каждое приложение, поэтому адаптер только для Node оттуда попадает в бандл React Native.
+
+Одно рабочее пространство с приложением на React Native, веб-приложением на Lit и двумя сервисами на Node год решало этот вопрос вручную, библиотеками с именами `<layer>-<platform>`. Два решения не выдержали.
+
+- **Платформа была записана только в имени библиотеки.** Правило «никакого кода Node в мобильном или браузерном бандле» было шаблоном имени, скопированным в каждого потребителя не на Node. Оно покрывало одну платформу, и копии разошлись.
+- **Библиотеки создавали и размечали тегами вручную**, а именно это предотвращает [TD-0007](../td-0007-generators-own-scaffolding/).
+
+## Решение
+
+Библиотека, которая импортирует SDK платформы, относится ровно к одной из трёх платформ.
+
+| Платформа | Где работает | Что считается её SDK |
+| --- | --- | --- |
+| `node` | Процесс Node.js | Встроенные модули, `node:*`, пакеты, которые работают только в Node |
+| `web` | Браузер или хост веб-компонентов | DOM, `react-dom`, DOM-рантайм Vue, Lit |
+| `native` | React Native | `react-native` и его нативные модули |
+
+Такой слой — отдельная библиотека. Она лежит в `libs/<context>/<layer>-<platform>`, а её пакет и проект называются `<prefix>/<context>-<layer>-<platform>`.
+
+<FileTree>
+
+- libs/
+  - orders/
+    - contracts/ без тега платформы
+    - ports/ без тега платформы
+    - core/ без тега платформы
+    - ui/ пресет `react-native`, `platform:native`
+    - features/ пресет `react-native`, `platform:native`
+    - ui-web/ `platform:web`
+    - features-web/ `platform:web`
+    - infrastructure-node/ `platform:node`
+  - shared/
+    - contracts/
+    - utils/
+    - infrastructure/ без тега платформы
+    - infrastructure-node/ `platform:node`
+    - infrastructure-native/ `platform:native`
+    - ui-native/ `platform:native`
+
+</FileTree>
+
+Правила, по которым построено это дерево:
+
+- **Платформа — отдельный тег.** Платформенная библиотека несёт теги своего слоя и один тег платформы. У тега типа нет суффикса, поэтому все ограничения по типам из [TD-0006](../td-0006-boundaries-enforced-by-tags/) действуют без изменений. Библиотека без тега `platform:*` не зависит от платформы и не импортирует SDK платформы.
+- **`contracts`, `ports` и `core` не зависят от платформы по определению.** У них никогда нет ни суффикса, ни тега платформы.
+- **Не больше одной библиотеки** на контекст, слой и платформу.
+- **`ui` или `features` без суффикса остаются допустимыми**, пока у контекста одна платформа для этого слоя. Такая библиотека несёт тег платформы своего пресета: `platform:web` для `react`, `vue` и `lit`, `platform:native` для `react-native` и никакого для `none`, который не пишет кода фреймворка. Вторая платформа того же слоя всегда получает суффикс, а существующая библиотека сохраняет имя.
+- **У контекста нет библиотеки `infrastructure` без суффикса.** Адаптеры, не зависящие от платформы, остаются в `core/src/lib/infrastructure/`, а адаптер, который импортирует SDK платформы, уходит в `infrastructure-<platform>`. Полная таблица размещения — в [TD-0025](../td-0025-a-port-and-its-adapter-have-one-placement-table/).
+- **Shared Kernel получает варианты только для `infrastructure` и `ui`.** В `libs/shared/infrastructure-<platform>` лежат не знающие о бизнесе адаптеры над SDK платформы. В `libs/shared/ui-<platform>` (`web` или `native`) лежит дизайн-система без языка бизнеса.
+
+Эта запись определяет имена и теги. Какая платформа какую может импортировать и что делать со встроенными модулями `node:*`, решает [TD-0021](../td-0021-platform-boundaries-are-tag-rules/).
+
+## В коде
+
+### Библиотеки пишут генераторы
+
+`domain` принимает `infrastructure` среди `--layers` и опцию `--platform`: `preset`, `node`, `web` или `native`. Вторую платформу добавляют повторным запуском `domain` на существующем контексте. `shared-kernel` принимает `--platforms` — список из `node`, `web` и `native`, по умолчанию пустой.
+
+```bash
+# первая платформа: ui и features без суффикса, platform:native от пресета
+npx nx g @tactical-ddd/nx:domain orders --directory=libs/orders --prefix=@acme \
+  --layers=contracts,core,ui,features --preset=react-native
+
+# вторая платформа: ui-web и features-web
+npx nx g @tactical-ddd/nx:domain orders --directory=libs/orders --prefix=@acme \
+  --layers=ui,features --preset=react --platform=web
+
+# infrastructure-node и ports, если у контекста их ещё нет
+npx nx g @tactical-ddd/nx:domain orders --directory=libs/orders --prefix=@acme \
+  --layers=infrastructure --platform=node
+
+# общие infrastructure-node, infrastructure-native и ui-native
+npx nx g @tactical-ddd/nx:shared-kernel --directory=libs/shared --prefix=@acme \
+  --platforms=node,native
+```
+
+- Действующая платформа — это `--platform`, если опция называет платформу, иначе платформа пресета. `preset` значит то же, что и отсутствие опции.
+- `ui` и `features` получают суффикс, когда `--platform` называет платформу, и остаются без суффикса в остальных случаях.
+- `infrastructure` — всегда `infrastructure-<platform>`. Без действующей платформы запуск отклоняется с ошибкой, которая называет эту запись.
+- `--platform`, противоречащий пресету (`--preset=lit --platform=native`, любой UI-пресет с `node`), отклоняется только в запуске, который пишет `ui` или `features`. `--layers=infrastructure --platform=node` в рабочем пространстве на `react-native` допустим.
+- Запуск только добавляет недостающее. Существующую библиотеку он не трогает, а вторую библиотеку для того же контекста, слоя и платформы пропускает с предупреждением.
+- `shared-kernel` пишет `infrastructure-<platform>` для каждой указанной платформы и `ui-<platform>` для `web` и `native`.
+
+Библиотека, созданная вручную, получает те же теги, что и сгенерированная:
+
+```json title="libs/orders/infrastructure-node/project.json"
+{
+  "name": "@acme/orders-infrastructure-node",
+  "tags": ["scope:domain", "domain:orders", "type:infrastructure", "platform:node"]
+}
+```
+
+:::note[Пресет `none` и DOM]
+Библиотека пресета `none` компилируется с библиотекой типов DOM только при `--platform=web`. Браузерная глобальная переменная в библиотеке `node`, `native` или в библиотеке без платформы — ошибка компиляции.
+:::
+
+### Порт в терминах, не зависящих от платформы
+
+Платформенный адаптер реализует порт из библиотеки `ports` своего контекста ([TD-0024](../td-0024-a-contexts-ports-live-in-its-ports-library/)). С этим портом компилируются `core` и адаптер каждой платформы, поэтому порт говорит на языке, который есть у любого хранилища или устройства: строки, числа, `Uint8Array` и DTO из `contracts`. `Buffer`, `File` или тип драйвера привязали бы порт к одной платформе ([TD-0012](../td-0012-what-a-repository-is/)).
+
+```ts title="libs/orders/ports/src/lib/draft-storage.port.ts" del={5} ins={6}
+import type { ServiceToken } from '@tactical-ddd/core';
+
+export interface DraftStoragePort {
+  read(key: string): Promise<string | null>;
+  write(key: string, value: Buffer): Promise<void>;
+  write(key: string, value: string): Promise<void>;
+}
+
+export const DraftStoragePort = {
+  $: Symbol.for('orders/DraftStoragePort') as ServiceToken<DraftStoragePort>,
+};
+```
+
+### Платформенный адаптер и его модуль
+
+Адаптер импортирует SDK платформы и порт. `core` он не импортирует никогда.
+
+```ts title="libs/orders/infrastructure-node/src/lib/file-draft-storage.adapter.ts"
+import { existsSync } from 'node:fs';
+import { readFile, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+
+import { injectable } from 'inversify';
+
+import type { DraftStoragePort } from '@acme/orders-ports';
+
+@injectable()
+export class FileDraftStorage implements DraftStoragePort {
+  private readonly root = join(process.cwd(), 'drafts');
+
+  async read(key: string): Promise<string | null> {
+    const file = join(this.root, key);
+    return existsSync(file) ? readFile(file, 'utf8') : null;
+  }
+
+  write(key: string, value: string): Promise<void> {
+    return writeFile(join(this.root, key), value, 'utf8');
+  }
+}
+```
+
+Библиотека экспортирует один `ContainerModule` — `<name><Platform>InfrastructureModule`, который привязывает её адаптеры к токенам из `ports` контекста. Barrel-файл экспортирует этот модуль и больше ничего.
+
+```ts title="libs/orders/infrastructure-node/src/lib/orders-infrastructure-node.module.ts"
+export const ordersNodeInfrastructureModule = new ContainerModule((options) => {
+  options.bind(DraftStoragePort.$).to(FileDraftStorage).inSingletonScope();
+});
+```
+
+```ts title="libs/orders/infrastructure-node/src/index.ts"
+export * from './lib/orders-infrastructure-node.module';
+```
+
+Половина, не зависящая от платформы, остаётся в `core`. Репозиторий, который превращает сохранённую строку в сущность `Draft`, лежит в `core/src/lib/infrastructure/` и внедряет `DraftStoragePort.$`: ему нужны сущности `core`, а библиотеке инфраструктуры импортировать их нельзя.
+
+### Модуль загружает только приложение этой платформы
+
+Composition Root сервиса на Node загружает модули для Node. Мобильное или браузерное приложение их никогда не называет ([TD-0017](../td-0017-inversify-is-the-container/)).
+
+```ts title="apps/orders-api/src/composition-root.ts"
+import { Container } from 'inversify';
+
+import { ordersCoreModule } from '@acme/orders-core';
+import { ordersNodeInfrastructureModule } from '@acme/orders-infrastructure-node';
+import { sharedNodeInfrastructureModule } from '@acme/shared-infrastructure-node';
+
+const container = new Container();
+
+container.load(
+  sharedNodeInfrastructureModule,
+  ordersNodeInfrastructureModule,
+  ordersCoreModule,
+);
+```
+
+### Платформенные варианты Shared Kernel
+
+В `libs/shared/infrastructure-<platform>` лежат такие адаптеры, как атомарная запись файла на `node` или защищённое хранилище на `native`. Их порты и токены лежат в `shared/contracts` ([TD-0005](../td-0005-shared-kernel-stays-business-agnostic/)). Каждый вариант экспортирует один модуль, `shared<Platform>InfrastructureModule`, из `src/lib/shared-infrastructure-<platform>.module.ts`.
+
+Генератор пишет модуль и barrel-файл, который его экспортирует. Конфигурационный порт, добавленный позже рядом с адаптером, попадает в этот barrel-файл, потому что его реализует приложение. Больше в него не попадает ничего.
+
+```ts title="libs/shared/infrastructure-node/src/index.ts"
+export * from './lib/shared-infrastructure-node.module';
+// конфигурационный порт адаптера, рядом с которым он лежит (TD-0025, строка 6)
+export * from './lib/atomic-file-writer-config.port';
+```
+
+Не зависящая от платформы `shared/infrastructure` никогда не реэкспортирует вариант. Всё, что её загружает, должно загружаться на каждой платформе рабочего пространства.
+
+```ts title="libs/shared/infrastructure/src/index.ts" del={3}
+export * from './lib/fetch-http-transport.adapter';
+export * from './lib/fetch-http-transport-config.port';
+export * from '@acme/shared-infrastructure-node';
+```
+
+### Платформу не выбирают во время выполнения
+
+Одна библиотека `ui` или `features`, которая выбирает платформу во время выполнения, несёт зависимости всех платформ в каждый бандл.
+
+```tsx title="libs/orders/features/src/lib/checkout-screen.tsx"
+// ✗ одна библиотека, платформа выбирается во время выполнения
+import { Platform } from 'react-native';
+
+export const CheckoutScreen =
+  Platform.OS === 'web'
+    ? require('./checkout-screen.web').CheckoutScreen
+    : require('./checkout-screen.native').CheckoutScreen;
+```
+
+Каждая платформа получает свою библиотеку над одним и тем же `OrdersFacade.$`. Веб-приложение импортирует `@acme/orders-features-web`, а мобильное — нативную `@acme/orders-features`.
+
+## Признаки нарушения
+
+Нарушения бывают четырёх видов. Имя, путь и теги библиотеки расходятся: суффикс без своего тега платформы, тег платформы там, где его быть не должно, тег типа с суффиксом, вторая библиотека для одного слоя и платформы. Платформенный код лежит там, откуда его загружает каждая платформа: в `core`, `contracts` или `ports`, в сигнатуре порта, за переключателем времени выполнения или в barrel-файле общей библиотеки, не зависящей от платформы. Платформенный адаптер обходит свой порт: импортирует `core` или берёт порт из `contracts`. Общая платформенная библиотека говорит на языке бизнеса.
+
+<Signal
+  by="lint"
+  rule={{
+    id: '@nx/enforce-module-boundaries',
+    message:
+      'A project tagged with "type:infrastructure" can only depend on libs tagged with "type:contracts", "type:utils", "type:ports", "type:infrastructure"',
+  }}
+>
+  `from '@acme/orders-core'` в файле под `libs/orders/infrastructure-node/src/`.
+
+  Импортировать порт из `@acme/orders-ports`. Код, которому нужна сущность, — это репозиторий, и он остаётся в `core/src/lib/infrastructure/`.
+</Signal>
+
+<Signal
+  by="lint"
+  rule={{
+    id: '@tactical-ddd/platform-free-layers',
+    message:
+      'TD-0020: core imports react-native-keychain, a platform SDK — move the code to an infrastructure-native adapter behind a port of the ports library',
+  }}
+>
+  Импорт `react-native`, `react-dom`, `lit`, `vue`, `node:` или `@acme/*-infrastructure-*` в файле под `libs/*/core/src/`, `libs/*/contracts/src/` или `libs/*/ports/src/`.
+
+  Перенести код, которому нужен SDK, в адаптер в `infrastructure-<platform>` и обращаться к нему через порт.
+</Signal>
+
+<Signal
+  by="lint"
+  rule={{
+    id: '@tactical-ddd/no-runtime-platform-switch',
+    message:
+      'TD-0020: Platform.OS chooses an import in a features library — give each platform its own features-web or features-native library',
+  }}
+>
+  `Platform.OS`, `typeof window` или `typeof process` выбирает импорт в библиотеке `ui` или `features`.
+
+  Дать каждой платформе свою библиотеку `<layer>-<platform>`, а каждому приложению — импортировать библиотеку своей платформы.
+</Signal>
+
+<Signal
+  by="lint"
+  rule={{
+    id: '@tactical-ddd/platform-free-layers',
+    message:
+      'TD-0020: DraftStoragePort names Buffer, a type of one platform — declare the port in strings, numbers, Uint8Array and DTOs from contracts',
+  }}
+>
+  `Buffer`, `File` или тип драйвера в порте под `libs/*/ports/src/` или `libs/shared/contracts/src/`.
+
+  Объявить порт в строках, числах, `Uint8Array` и DTO из `contracts`. Преобразовывать в тип платформы внутри адаптера.
+</Signal>
+
+<Signal
+  by={['lint', 'check']}
+  rule={[
+    {
+      id: '@tactical-ddd/no-platform-reexport',
+      message:
+        'TD-0020: the shared infrastructure barrel re-exports @acme/shared-infrastructure-node — import that package in the composition root of a node application',
+    },
+    'no-platform-entry-point',
+  ]}
+>
+  `export … from '@acme/shared-infrastructure-node'` в `libs/shared/infrastructure/src/index.ts` или точка входа вида `./node` в `exports` файла `package.json` общей библиотеки.
+
+  Убрать реэкспорт или точку входа. Приложение импортирует платформенную библиотеку по её собственному имени пакета.
+</Signal>
+
+<Signal by="check" rule="platform-tag-matches-suffix">
+  В `project.json` (или в `nx.tags` файла `package.json`) под `libs/*/*-node`, `libs/*/*-web` или `libs/*/*-native` нет тега `platform:`, или он отличается от суффикса.
+
+  Поставить тег платформы из суффикса. У библиотеки, которую пишет генератор, он есть с самого начала.
+</Signal>
+
+<Signal by="check" rule={['no-platform-tag-on-core-layers', 'library-path']}>
+  Тег `platform:` у библиотеки `contracts`, `ports` или `core` либо каталог вида `libs/*/core-*`, `libs/*/contracts-*` или `libs/*/ports-*`.
+
+  Убрать тег или суффикс и перенести платформенный код в адаптер в `infrastructure-<platform>`. Бизнес-правила, которые различаются по устройствам, — это два контекста.
+</Signal>
+
+<Signal by="check" rule="type-tag-without-suffix">
+  Тег типа с суффиксом: `type:features-native`, `type:ui-web`, `type:infrastructure-node`.
+
+  Разделить его на два тега: `type:features` и `platform:native`.
+</Signal>
+
+<Signal by="check" rule={['library-path', 'one-library-per-layer-and-platform']}>
+  Каталог `libs/<context>/infrastructure` без суффикса платформы или две библиотеки одного контекста с одинаковыми тегами `type:*` и `platform:*`.
+
+  Перенести адаптеры, не зависящие от платформы, в `core/src/lib/infrastructure/`, а остальные — в `infrastructure-<platform>`. Две библиотеки одного слоя и платформы слить в одну.
+</Signal>
+
+<Signal by="review">
+  Термин домена в имени файла или в экспорте под `libs/shared/infrastructure-*` или `libs/shared/ui-*`.
+
+  Перенести код в контекст, которому принадлежит термин, или назвать его по технической задаче, которую он решает.
+</Signal>
+
+<Signal by="review">
+  Адаптер из `infrastructure-<platform>` импортирует свой порт из `@acme/orders-contracts`.
+
+  Объявить порт в `libs/orders/ports/src/lib/<x>.port.ts` и импортировать его из `@acme/orders-ports`.
+</Signal>
+
+## Альтернативные подходы
+
+<details>
+<summary>Почему не оставить одну библиотеку `ui` или `features` и не выбирать платформу условными импортами?</summary>
+
+С `Platform.OS`, `typeof window` или файлами `.native.tsx` каждый бандл несёт зависимости остальных платформ. Metro, Vite и webpack разрешают такие варианты по-разному, и никакой тег не отличит одну платформу от другой.
+
+</details>
+
+<details>
+<summary>Почему не положить платформенные адаптеры в `core/src/lib/infrastructure/`?</summary>
+
+`core` загружает каждое приложение контекста, поэтому браузерный бандл тянет нативный модуль, а бандл устройства — `node:fs`. Именно эту проблему решает запись.
+
+</details>
+
+<details>
+<summary>Почему не использовать sub-path-экспорты вроде `@acme/shared-infrastructure/node`?</summary>
+
+Это один проект с одним набором тегов. Линтер не отличит один sub-path от другого, пакет объявляет зависимости всех платформ, а граф проектов Nx видит один узел.
+
+</details>
+
+<details>
+<summary>Почему не записать платформу только в имени библиотеки или в теге типа с суффиксом?</summary>
+
+Только имя уже пробовали на практике: правило стало шаблоном имени, скопированным в каждого потребителя не на Node, покрывало одну платформу и разошлось. TD-0006 сопоставляет именно теги. Тегу типа с суффиксом, такому как `type:features-native`, понадобилась бы копия каждого ограничения по типам для каждой платформы.
+
+</details>
+
+<details>
+<summary>Почему не дать `contracts`, `ports` или `core` суффикс платформы?</summary>
+
+Это та часть, которая общая для всех платформ. `core-native` означает, что бизнес-правила различаются по устройствам. Тогда это либо два контекста, либо платформенный адаптер не на своём месте.
+
+</details>
+
+<details>
+<summary>Почему не завести библиотеку `infrastructure` без суффикса для адаптеров контекста, не зависящих от платформы?</summary>
+
+Адаптер репозитория превращает снимки в объекты домена, и ему нужны сущности `core`. Библиотеке `type:infrastructure` импортировать `core` нельзя.
+
+</details>
+
+<details>
+<summary>Почему не написать отдельный генератор для платформенных слоёв?</summary>
+
+Он повторял бы то, что `domain` делает для контекста (каталог, префикс, теги, ограничение домена), и со временем разошёлся бы с ним. `domain` на существующем контексте добавляет только недостающее.
+
+</details>
+
+## Связанные записи
+
+<CardGrid>
+  <RecordCard
+    id="TD-0019"
+    title="Библиотеки организованы по ограниченным контекстам"
+    description="Раскладка по ограниченным контекстам, в которой лежат эти библиотеки."
+    href="../td-0019-libraries-are-organised-by-bounded-context/"
+  />
+  <RecordCard
+    id="TD-0021"
+    title="Границы платформ — правила тегов"
+    description="Как проверяются теги платформ и импорты node:*."
+    href="../td-0021-platform-boundaries-are-tag-rules/"
+  />
+  <RecordCard
+    id="TD-0025"
+    title="Одна таблица размещения порта и адаптера"
+    description="Какой адаптер уходит в платформенную библиотеку, какой порт он реализует и кто его привязывает."
+    href="../td-0025-a-port-and-its-adapter-have-one-placement-table/"
+  />
+  <RecordCard
+    id="TD-0024"
+    title="Порты контекста лежат в его библиотеке ports"
+    description="Библиотека ports, из которой платформенный адаптер берёт свой порт."
+    href="../td-0024-a-contexts-ports-live-in-its-ports-library/"
+  />
+  <RecordCard
+    id="TD-0005"
+    title="Shared Kernel не знает о бизнесе"
+    description="Shared Kernel, которому принадлежат платформенные варианты."
+    href="../td-0005-shared-kernel-stays-business-agnostic/"
+  />
+  <RecordCard
+    id="TD-0006"
+    title="Границы проверяет линтер по тегам"
+    description="Словарь тегов, в который тег платформы входит, не меняя тегов типа."
+    href="../td-0006-boundaries-enforced-by-tags/"
+  />
+  <RecordCard
+    id="TD-0007"
+    title="Каркас пишут генераторы"
+    description="Почему платформенные слои пишут генераторы, а не руки."
+    href="../td-0007-generators-own-scaffolding/"
+  />
+  <RecordCard
+    id="TD-0012"
+    title="Репозиторий — идентичность, а не хранилище"
+    description="Почему в порте нет типов платформы."
+    href="../td-0012-what-a-repository-is/"
+  />
+  <RecordCard
+    id="TD-0017"
+    title="inversify — контейнер"
+    description="Модуль, который экспортирует платформенная библиотека, и Composition Root, который его загружает."
+    href="../td-0017-inversify-is-the-container/"
+  />
+</CardGrid>

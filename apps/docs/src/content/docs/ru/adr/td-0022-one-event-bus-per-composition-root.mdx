@@ -1,0 +1,505 @@
+---
+title: Одна шина событий на Composition Root
+description: Каждое приложение создаёт один DomainEventBus в своём Composition Root и привязывает его к общему токену EventBus.$. Факт объявляют в contracts публикующего домена вместе с первым подписчиком.
+record: TD-0022-one-event-bus-per-composition-root.md
+sidebar:
+  label: Одна шина событий на Composition Root
+  attrs:
+    data-record: TD-0022
+---
+
+import { CardGrid, FileTree } from '@astrojs/starlight/components';
+import RecordCard from '../../../../components/RecordCard.astro';
+import RecordMeta from '../../../../components/RecordMeta.astro';
+import Signal from '../../../../components/Signal.astro';
+
+<RecordMeta enforced={['lint', 'check', 'review']}>
+  Токен шины в `libs/shared/contracts`, единственный `DomainEventBus` каждого `composition-root.ts` и объединение, которым он типизирован, факты в `contracts` публикующего домена и подписки в `core` подписчика
+</RecordMeta>
+
+:::tip[Коротко]
+У приложения **одна шина событий**. Её создаёт Composition Root вызовом `new DomainEventBus` и один раз привязывает к токену `EventBus.$` из `shared/contracts`. Каждый класс, который публикует или подписывается, внедряет этот токен и никогда не создаёт шину сам. Факт объявляют в `contracts` публикующего домена в том же изменении, что и первого подписчика, а долгоживущую подписку запускает хук запуска и завершает его функция остановки.
+:::
+
+## Проблема
+
+Зачем нужна шина, говорят другие записи. [TD-0009](../td-0009-notifications-go-to-the-bus/) отправляет факты в шину, [TD-0014](../td-0014-the-bus-carries-facts-only/) перечисляет гарантии `DomainEventBus`, а [TD-0015](../td-0015-announcing-is-not-part-of-the-write/) делает use case единственным, кто публикует.
+
+Ни одна из них не говорит, откуда шина берётся: какой токен внедрять, в какой библиотеке он лежит, кто вызывает `new DomainEventBus`, сколько экземпляров существует и как экземпляр типизирован. Пока ответа нет, каждый домен отвечает сам:
+
+```ts title="libs/orders/core/src/lib/orders-core.module.ts"
+// ✗ своя шина: billing слушает другой экземпляр и ничего не слышит
+const bus = new DomainEventBus<OrdersEvent>();
+options.bind(OrdersEventBus.$).toConstantValue(bus);
+```
+
+Запись опирается на одно рабочее пространство, созданное этой библиотекой. В нём ошиблись ещё тремя способами.
+
+- **Шины нет совсем.** Месяцами Composition Root не привязывал ни одной.
+- **Факты, которыми никто не пользуется.** У единственных объявленных фактов не было ни публикующей стороны, ни подписчика.
+- **Координация в виде фактов.** Первыми в шину хотели отправить факты «runtime запущен» и «runtime остановлен», чтобы вторая подсистема запускалась сама. Это порядок, и у него есть путь отказа, а у шины нет ни того, ни другого.
+
+## Решение
+
+Запись отвечает шестью правилами.
+
+1. **Токен — `EventBus.$` в `shared/contracts`**, его пишет генератор `shared-kernel`. Файл токена не называет ни одного события и ни одного домена.
+2. **Каждый Composition Root создаёт ровно один `DomainEventBus`** и один раз привязывает его через `toConstantValue` — до загрузки модулей доменов.
+3. **Composition Root типизирует шину объединением `AppEvent`** — это все факты, которые переносит приложение. Домен этого объединения не видит: он внедряет шину, типизированную теми фактами, с которыми работает.
+4. **Факт объявляют в `contracts` публикующего домена, в том же изменении, что и первого подписчика.** Его `type` имеет вид `<context>.<PastTenseFact>`, а полезная нагрузка содержит только примитивы.
+5. **Долгоживущую подписку создаёт обработчик события, который запускает хук запуска**, а завершает её функция остановки этого хука.
+6. **Команды, запросы и координация в шину не попадают никогда.**
+
+<FileTree>
+
+- libs
+  - shared/contracts/src/lib/interfaces
+    - **event-bus.interface.ts** псевдоним `EventBus` и токен `EventBus.$`
+  - orders
+    - contracts/src/lib/events
+      - order-placed.event.ts факт и объединение `OrdersEvent`
+    - core/src/lib/application/use-cases
+      - place-order.use-case.ts публикует
+  - billing/core/src/lib
+    - application/event-handlers
+      - issue-invoice-on-order-placed.event-handler.ts подписывается
+    - billing-core.module.ts `startBilling` запускает обработчик
+- apps/shop/src
+  - **composition-root.ts** `AppEvent`, единственный `new DomainEventBus`, привязка
+
+</FileTree>
+
+Сама шина описана на [странице о шине событий](../../concepts/event-bus/).
+
+## В коде
+
+### Токен в Shared Kernel
+
+`npx nx g @tactical-ddd/nx:shared-kernel` пишет файл и экспортирует его из barrel-файла `shared/contracts`:
+
+```ts title="libs/shared/contracts/src/lib/interfaces/event-bus.interface.ts"
+import type {
+  DomainEvent,
+  EventBus as KernelEventBus,
+  ServiceToken,
+} from '@tactical-ddd/core';
+
+export type { EventHandler } from '@tactical-ddd/core';
+
+export type EventBus<TEvent extends DomainEvent = DomainEvent> =
+  KernelEventBus<TEvent>;
+
+export const EventBus = {
+  $: Symbol.for('shared/EventBus') as ServiceToken<EventBus>,
+};
+```
+
+В файле лежат псевдоним, реэкспорт `EventHandler` и токен — и больше ничего. `EventBus` — псевдоним, а не реэкспорт, потому что реэкспортированное имя не может слиться с локальной `const`: TypeScript сообщает TS2323. Оба импорта — только типы. При этом `shared/contracts` объявляет `@tactical-ddd/core` в своём `package.json`, потому что `@nx/dependency-checks` учитывает и импорты типов.
+
+### Единственная шина в Composition Root
+
+`npx nx g @tactical-ddd/nx:composition-root --project=shop --preset=react` пишет в создаваемый файл три вещи: тип `AppEvent`, экземпляр и привязку.
+
+```ts title="apps/shop/src/composition-root.ts"
+import { Container } from 'inversify';
+import { DomainEventBus, type DomainEvent } from '@tactical-ddd/core';
+import { EventBus } from '@acme/shared-contracts';
+
+/** Все факты, которые переносит шина этого приложения. */
+export type AppEvent = never;
+
+export const initAppContainer = (): AppContainer => {
+  const container = new Container();
+
+  const bus = new DomainEventBus<AppEvent>({
+    onError: (error: unknown, event: DomainEvent) => {
+      // Заменить на логгер приложения, когда он появится.
+      console.error({ eventType: event.type, error });
+    },
+  });
+  container.bind(EventBus.$).toConstantValue(bus);
+
+  container.load(ordersCoreModule, billingCoreModule);
+  // дальше идут хуки запуска и возвращаемый `dispose` (TD-0017)
+};
+```
+
+- **Привязана до `container.load(…)`**, поэтому любой модуль может внедрить `EventBus.$`.
+- **Привязана без приведения типа.** `DomainEventBus<AppEvent>` присваивается простому `EventBus`, который несёт токен, каким бы ни было объединение.
+- **Привязана ещё до первого факта.** Непривязанный токен падает при первом разрешении, во время выполнения. Простаивающая шина стоит одного объекта.
+- **`onError` сообщает тип события и ошибку.** Он получает ошибку упавшего обработчика, а остальные обработчики продолжают работать. Если бросает сам `onError`, шина перебрасывает эту ошибку в микрозадаче и продолжает доставку. Его `event` имеет тип `DomainEvent`, поэтому функция компилируется, пока объединение равно `never`.
+
+:::note[Что делает генератор в остальных случаях]
+Без `libs/shared/contracts` токена ещё нет: генератор пишет строки шины закомментированными и предупреждает, что их нужно раскомментировать после запуска `shared-kernel`. Когда шина настоящая, он объявляет `@tactical-ddd/core` и библиотеку общих contracts в `package.json` приложения. Существующий Composition Root не переписывается никогда: если в нём нет `EventBus.$`, предупреждение называет строки, которые нужно добавить вручную.
+:::
+
+### Второй шины нет
+
+Библиотека никогда не создаёт и не привязывает шину. Её классы внедряют токен.
+
+```ts title="libs/orders/core/src/lib/orders-core.module.ts" del={2-3}
+export const ordersCoreModule = new ContainerModule((options) => {
+  const bus = new DomainEventBus<OrdersEvent>();
+  options.bind(EventBus.$).toConstantValue(bus);
+  options.bind(PlaceOrderUseCase).toSelf().inSingletonScope();
+  options.bind(OrdersFacade.$).to(CoreOrdersFacade).inSingletonScope();
+});
+```
+
+Подменять класс ядра или общий токен тоже нечем:
+
+```ts
+// ✗ класс рабочего пространства вокруг шины ядра
+export class LoggingEventBus extends DomainEventBus<AppEvent> {}
+
+// ✗ копия общего токена под другим именем
+export const AppEventBus = {
+  $: Symbol.for('shared/EventBus') as ServiceToken<EventBus>,
+};
+
+// ✗ эмиттер фреймворка, который переносит факт домена
+export const ordersEmitter = mitt<{ orderPlaced: OrderPlaced }>();
+```
+
+То, что приложение вправе менять, передают в единственный конструктор. Он принимает `EventBusOptions` из `@tactical-ddd/core`: `onError` и `transport`. Без `transport` шина работает поверх `InMemoryEventTransport` из ядра. Приложение, которому нужно дотянуться до другой вкладки, воркера или сокета, передаёт туда свой адаптер `EventTransport` и больше ничего не меняет.
+
+Микрофронтенд, чей Composition Root получает шину от хоста, привязывает этот экземпляр и своей шины не создаёт. Composition Root на другом контейнере привязывает тот же токен к тому же единственному экземпляру средствами этого контейнера.
+
+:::caution[Где может встречаться `new DomainEventBus`]
+В Composition Root, в спеках и в библиотеке `type:testing` — это Composition Root времени тестов ([TD-0018](../td-0018-only-the-composition-root-depends-on-core-and-infrastructure/)). Больше нигде. `*.module.spec.ts` привязывает `EventBus.$` к настоящей шине через `toConstantValue`, потому что его модуль этот токен не привязывает.
+:::
+
+### Факт появляется вместе с первым подписчиком
+
+Факт, на который никто не подписан, не объявляют, и генератор `domain` не создаёт каталог `events`. Генератор `event` пишет факт и его первый обработчик за один запуск:
+
+```sh
+npx nx g @tactical-ddd/nx:event order-placed \
+  --domain=orders --subscriber=billing --handler=issue-invoice
+```
+
+Файл экспортирует каждый факт и объединение домена, а barrel-файл `contracts` реэкспортирует его. Сгенерированная полезная нагрузка — заглушка, её заменяют:
+
+```ts title="libs/orders/contracts/src/lib/events/order-placed.event.ts"
+import type { DomainEvent } from '@tactical-ddd/core';
+
+export type OrderPlaced = DomainEvent<
+  'orders.OrderPlaced',
+  { orderId: string; lineCount: number }
+>;
+
+export type OrdersEvent = OrderPlaced;
+```
+
+- **Литерал `type` имеет вид `<context>.<PastTenseFact>`.** Одна шина переносит факты всех доменов, и если бы два домена оба говорили `Created`, метод `on` сужал бы событие до объединения обоих.
+- **В полезной нагрузке только примитивы**: `string`, `number`, `boolean`, `null` и их массивы только для чтения. Это верно для каждого факта, поэтому замена транспорта никогда не меняет полезную нагрузку.
+
+```ts
+// ✗ нет префикса контекста, и полезная нагрузка не примитивна
+export type OrderPlaced = DomainEvent<
+  'OrderPlaced',
+  { order: Order; placedAt: Date }
+>;
+```
+
+То же изменение добавляет объединение публикующего домена в `AppEvent`. Генератор выводит эту строку в лог, а Composition Root оставляет вам:
+
+```ts title="apps/shop/src/composition-root.ts" del={3} ins={1,4}
+import type { OrdersEvent } from '@acme/orders-contracts';
+
+export type AppEvent = never;
+export type AppEvent = OrdersEvent;
+```
+
+### Публикация и подписка
+
+Обе стороны внедряют один и тот же токен. Параметр типа — объединение публикующего домена и никогда не `AppEvent`.
+
+```ts title="libs/orders/core/src/lib/application/use-cases/place-order.use-case.ts"
+@injectable()
+export class PlaceOrderUseCase implements UseCase<[PlaceOrderDto], Promise<void>> {
+  constructor(
+    @inject(OrderRepositoryPort.$) private readonly orders: OrderRepositoryPort,
+    @inject(EventBus.$) private readonly bus: EventBus<OrdersEvent>,
+  ) {}
+
+  async execute(input: PlaceOrderDto): Promise<void> {
+    const order = Order.place(input);
+    await this.orders.save(order);
+    this.bus.publishAll(order.pullEvents()); // после сохранения (TD-0015)
+  }
+}
+```
+
+Подписчик — это `*EventHandler` в собственном `core`. Его `start()` подписывается и возвращает `Unsubscribe`, тип из `@tactical-ddd/core`:
+
+```ts title="libs/billing/core/src/lib/application/event-handlers/issue-invoice-on-order-placed.event-handler.ts"
+@injectable()
+export class IssueInvoiceOnOrderPlacedEventHandler {
+  constructor(
+    @inject(EventBus.$) private readonly bus: EventBus<OrdersEvent>,
+    @inject(IssueInvoiceUseCase) private readonly issue: IssueInvoiceUseCase,
+  ) {}
+
+  start(): Unsubscribe {
+    return this.bus.on('orders.OrderPlaced', ({ orderId }) =>
+      this.issue.execute(orderId),
+    );
+  }
+}
+```
+
+Обработчик запускает хук запуска подписывающегося домена, а подписку завершает его функция остановки — функция, которую хук возвращает. Генератор `event` привязывает обработчик в `billingCoreModule` и добавляет в хук вызов `start()`.
+
+```ts title="libs/billing/core/src/lib/billing-core.module.ts"
+export const startBilling = (container: Container): (() => void) => {
+  const stop = container.get(IssueInvoiceOnOrderPlacedEventHandler).start();
+  return () => stop();
+};
+```
+
+Подписку, которой нечего внедрять, создают в `initAppContainer` на локальной переменной `bus`. Её `Unsubscribe` попадает в список функций остановки Composition Root, поэтому `dispose` завершает её вместе с хуками запуска, в обратном порядке:
+
+```ts title="apps/shop/src/composition-root.ts"
+const disposers: Array<() => void> = [
+  startOrders(container),
+  startBilling(container),
+  bus.on('orders.OrderPlaced', ({ orderId }) => trackPurchase(orderId)),
+];
+```
+
+Вызов `bus.on(…)` в Composition Root проверяется по `AppEvent`: строка типа, которой нет в объединении, не компилируется, и поэтому объединение остаётся актуальным.
+
+В конструкторе, в определении модуля и при импорте подписку не создают: её `Unsubscribe` некому было бы хранить.
+
+### Порядок записывают, а не объявляют фактом
+
+Какая подсистема запускается первой и какая останавливается при отказе другой — это порядок. Порядок живёт там, где его можно прочитать в одном месте: в `initAppContainer` или в управляющем акторе, который запускает хук запуска.
+
+```ts
+// ✗ факт жизненного цикла, подписчик которого запускает другую подсистему
+this.bus.on('sync.RuntimeStarted', () => this.scheduler.start());
+```
+
+```ts title="apps/shop/src/composition-root.ts"
+// ✓ порядок — один список в Composition Root
+const disposers: Array<() => void> = [
+  startSync(container),
+  startScheduler(container),
+];
+```
+
+Просьба что-то сделать — тоже не факт. Кому нужно, чтобы что-то было сделано, вызывает фасад ([TD-0010](../td-0010-commands-return-no-data/)). Кому нужно состояние, читает поток ([TD-0009](../td-0009-notifications-go-to-the-bus/)).
+
+## Признаки нарушения
+
+Нарушения бывают четырёх видов. У приложения появляется вторая шина: её создают или привязывают в библиотеке, заводят под вторым токеном, наследуют от класса ядра или заменяют эмиттером фреймворка. В шину попадает то, что не является фактом с подписчиком: факт без обработчика, тип без своего контекста, объект в полезной нагрузке, просьба, факт жизненного цикла, который управляет подсистемой. Подписку некому завершить. Об упавшем обработчике сообщают без типа его события.
+
+<Signal
+  by="lint"
+  rule={{
+    id: '@tactical-ddd/one-event-bus',
+    message:
+      'TD-0022: new DomainEventBus in a library creates a second bus — inject EventBus.$; composition-root.ts creates the one instance',
+  }}
+>
+  `new DomainEventBus(` в файле `libs/**`, который не является `*.spec.ts` и не лежит в библиотеке `type:testing`, либо дважды в одном `composition-root.ts`.
+
+  Внедрить в класс `EventBus.$`. Оставить один экземпляр, который создаёт Composition Root.
+</Signal>
+
+<Signal
+  by="lint"
+  rule={{
+    id: '@tactical-ddd/one-event-bus',
+    message:
+      'TD-0022: ordersCoreModule binds EventBus.$, which only a composition root binds — remove the binding; composition-root.ts binds the one instance',
+  }}
+>
+  `bind(EventBus.$)` в `ContainerModule` или где угодно, кроме `composition-root.ts`. Исключение — подмена через `toConstantValue` в `*.module.spec.ts`.
+
+  Убрать привязку. Модуль внедряет токен, а привязывает его Composition Root.
+</Signal>
+
+<Signal
+  by="lint"
+  rule={{
+    id: '@tactical-ddd/no-bus-subclass',
+    message:
+      'TD-0022: LoggingEventBus extends DomainEventBus and becomes a second bus class — use DomainEventBus as it is; a decorator of the EventBus port wraps the one instance',
+  }}
+>
+  `extends DomainEventBus` либо класс, который реализует `EventBus` с методом, которого нет у порта ядра.
+
+  Использовать класс ядра как есть. Поведение для каждого события выносят в декоратор, который реализует ровно порт и оборачивает единственный экземпляр в Composition Root.
+</Signal>
+
+<Signal
+  by="lint"
+  rule={{
+    id: '@tactical-ddd/no-foreign-event-emitter',
+    message:
+      'TD-0022: mitt in a core library carries events without the typing, error isolation and ordering of the kernel bus — inject EventBus.$ and declare the fact in contracts',
+  }}
+>
+  Импорт `EventEmitter2`, `from 'events'` или `mitt` в библиотеке `core` или `contracts`.
+
+  Внедрить `EventBus.$` и объявить факт в `contracts` публикующего домена.
+</Signal>
+
+<Signal
+  by={['lint', 'check', 'review']}
+  rule={[
+    {
+      id: '@tactical-ddd/event-type-prefixed',
+      message:
+        "TD-0022: the event type 'OrderPlaced' has no context prefix and collides with the same name in another context — name it 'orders.OrderPlaced'",
+    },
+    'event-has-handler',
+  ]}
+>
+  `*.event.ts`, литерал `type` которого не встречается ни в одном вызове `.on('` в рабочем пространстве; литерал `type` без префикса `<context>.`; поле полезной нагрузки с типом `Date`, классом, объектом-значением или сущностью.
+
+  Факт без обработчика находит правило Workspace: удалить его или добавить подписчика. Отсутствующий префикс находит правило ESLint: назвать литерал `<context>.<PastTenseFact>`. Полезную нагрузку читает ревью: заменить поле идентификатором или другим примитивом.
+</Signal>
+
+<Signal
+  by={['lint', 'review']}
+  rule={{
+    id: '@tactical-ddd/one-event-bus',
+    message:
+      "TD-0022: Symbol.for('shared/EventBus') outside event-bus.interface.ts is a second bus token — import EventBus from the shared contracts library",
+  }}
+>
+  `Symbol.for('shared/EventBus')` вне `libs/shared/contracts/src/lib/interfaces/event-bus.interface.ts` либо второй токен шины (`AppEventBus`, `<Name>EventBus.$`) в приложении или в домене.
+
+  Скопированный ключ находит правило ESLint, токен шины под другим ключом — ревью. Импортировать `EventBus` из общих contracts и удалить второй токен.
+</Signal>
+
+<Signal
+  by={['lint', 'review']}
+  rule={{
+    id: '@tactical-ddd/event-bus-reports-errors',
+    message:
+      'TD-0022: new DomainEventBus has no onError, so a failed handler is reported without its event type — pass an onError that reports event.type and the error',
+  }}
+>
+  `new DomainEventBus(` без `onError` либо `onError`, который теряет `event.type`.
+
+  Отсутствующую опцию находит правило ESLint, а что делает функция, читает ревью. Сообщать тип события и ошибку — через логгер приложения, когда он появится.
+</Signal>
+
+<Signal by="review">
+  `.on(` в конструкторе, в функции `ContainerModule` либо в хуке запуска, чья функция остановки не вызывает то, что вернул `.on(`.
+
+  Перенести подписку в `*EventHandler` с методом `start()`, а `Unsubscribe` вызывать в функции остановки хука запуска.
+</Signal>
+
+<Signal by="review">
+  Факт с именем `*Request`, `*Command` или `*Query`; либо факт `*Started` или `*Stopped`, обработчик которого вызывает `start`, `stop` или `init` у другой подсистемы.
+
+  Просьбу превратить в вызов фасада. Порядок подсистем записать в `initAppContainer` или в управляющем акторе.
+</Signal>
+
+## Альтернативные подходы
+
+<details>
+<summary>Почему не дать каждому приложению свой токен шины?</summary>
+
+Каждой библиотеке, которая публикует или подписывается, понадобился бы токен каждого приложения, где она работает, и токены разошлись бы между Composition Root. Токен не знает о бизнесе, поэтому его место — в Shared Kernel. Там его нельзя типизировать объединением одного приложения: `shared/contracts` не называет ни одного факта.
+
+</details>
+
+<details>
+<summary>Почему не обернуть `DomainEventBus` классом рабочего пространства?</summary>
+
+`AppEventBus`, который наследует класс ядра, не добавляет ничего сверх гарантий ядра и становится вторым тестовым двойником, способным разойтись с рабочим классом. Декоратор, который реализует ровно порт ядра и оборачивает единственный экземпляр в Composition Root, — не вторая шина ([TD-0014](../td-0014-the-bus-carries-facts-only/)).
+
+</details>
+
+<details>
+<summary>Почему не взять эмиттер фреймворка в качестве шины домена?</summary>
+
+`EventEmitter2`, `EventEmitter` из Node, `mitt` и DOM-событие `CustomEvent` не типизированы по событиям, не дают изоляции ошибок и порядка доставки, как шина ядра, и привязывают не зависящий от фреймворков `core` к среде выполнения. Эмиттер может переносить локальный сигнал внутри одного приложения, но не факт, объявленный в `contracts`.
+
+</details>
+
+<details>
+<summary>Почему не объявлять факты заранее, до подписчика?</summary>
+
+Факт без потребителя — мёртвый опубликованный язык, совместимость с которым приходится сохранять в каждом следующем изменении. Подписчик, который только пишет факт в лог, не считается. В рабочем пространстве, на которое опирается запись, ровно такой файл удалили.
+
+</details>
+
+<details>
+<summary>Почему не привязывать шину только тогда, когда появится первый публикующий код?</summary>
+
+Генератор не может знать, когда это случится. К тому же отказ переезжает из компиляции в первое разрешение `EventBus.$` во время выполнения.
+
+</details>
+
+<details>
+<summary>Почему не объявлять факты жизненного цикла, которые запускают и останавливают подсистемы?</summary>
+
+Так выглядел первый вариант в том же рабочем пространстве. Факт `*Started`, подписчик которого запускает другую подсистему, — это порядок запуска, рассыпанный по подписчикам, которые не видят друг друга.
+
+</details>
+
+## Связанные записи
+
+<CardGrid>
+  <RecordCard
+    id="TD-0014"
+    title="Шина переносит только факты"
+    description="Порт и гарантии экземпляра, которому эта запись находит место."
+    href="../td-0014-the-bus-carries-facts-only/"
+  />
+  <RecordCard
+    id="TD-0009"
+    title="Уведомления идут в шину событий"
+    description="Что такое факт, как называют обработчик, кому принадлежит подписка."
+    href="../td-0009-notifications-go-to-the-bus/"
+  />
+  <RecordCard
+    id="TD-0015"
+    title="Оповещение не входит в запись"
+    description="Публикует use case — после сохранения."
+    href="../td-0015-announcing-is-not-part-of-the-write/"
+  />
+  <RecordCard
+    id="TD-0017"
+    title="inversify — контейнер"
+    description="Composition Root, хук запуска и его функция остановки, форма токена."
+    href="../td-0017-inversify-is-the-container/"
+  />
+  <RecordCard
+    id="TD-0001"
+    title="Контракты содержат только типы"
+    description="Токен и импорты только типов в общем файле."
+    href="../td-0001-contracts-contain-types-only/"
+  />
+  <RecordCard
+    id="TD-0005"
+    title="Shared Kernel не знает о бизнесе"
+    description="Почему токен может жить в общих contracts, а факт — нет."
+    href="../td-0005-shared-kernel-stays-business-agnostic/"
+  />
+  <RecordCard
+    id="TD-0010"
+    title="Команды не возвращают данных"
+    description="Почему просьба — это вызов фасада, а не сообщение."
+    href="../td-0010-commands-return-no-data/"
+  />
+  <RecordCard
+    id="TD-0016"
+    title="Один резолвер на эндпоинт"
+    description="Порт HttpTransport, рядом с которым лежит файл токена."
+    href="../td-0016-one-resolver-per-endpoint/"
+  />
+  <RecordCard
+    id="TD-0018"
+    title="От core и инфраструктуры зависит только Composition Root"
+    description="Библиотека testing как Composition Root времени тестов."
+    href="../td-0018-only-the-composition-root-depends-on-core-and-infrastructure/"
+  />
+</CardGrid>

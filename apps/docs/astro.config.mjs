@@ -95,8 +95,10 @@ export default defineConfig({
           ],
         }),
       ],
+      routeMiddleware: './src/route-data.ts',
       components: {
         SocialIcons: './src/components/SocialIcons.astro',
+        PageTitle: './src/components/PageTitle.astro',
       },
       defaultLocale: 'root',
       locales: {
@@ -193,11 +195,95 @@ export default defineConfig({
         {
           label: 'Architecture Decisions',
           translations: { ru: 'Архитектурные решения (ADR)' },
+          collapsed: true,
+          // The catalog, then one page per record of packages/nx/adr, by theme.
+          // A record's label is its page's `sidebar.label`.
           items: [
+            { label: 'Overview', translations: { ru: 'Обзор' }, slug: 'adr' },
             {
-              label: 'ADR Reference (TD-0001..TD-0027)',
-              translations: { ru: 'Справочник ADR (TD-0001..TD-0027)' },
-              slug: 'adr',
+              label: 'Boundaries and layout',
+              translations: { ru: 'Границы и раскладка' },
+              collapsed: true,
+              items: [
+                'adr/td-0001-contracts-contain-types-only',
+                'adr/td-0003-cross-domain-through-contracts',
+                'adr/td-0005-shared-kernel-stays-business-agnostic',
+                'adr/td-0006-boundaries-enforced-by-tags',
+                'adr/td-0019-libraries-are-organised-by-bounded-context',
+                'adr/td-0023-a-files-role-is-in-its-name',
+              ],
+            },
+            {
+              label: 'The facade',
+              translations: { ru: 'Фасад' },
+              collapsed: true,
+              items: [
+                'adr/td-0002-facade-is-the-only-public-surface',
+                'adr/td-0008-value-and-freshness-are-one-state',
+                'adr/td-0010-commands-return-no-data',
+              ],
+            },
+            {
+              label: 'Inside core',
+              translations: { ru: 'Внутри core' },
+              collapsed: true,
+              items: [
+                'adr/td-0004-inward-dependencies-inside-core',
+                'adr/td-0011-one-primitive-per-concept',
+                'adr/td-0012-what-a-repository-is',
+                'adr/td-0013-aggregate-is-the-unit-of-change',
+              ],
+            },
+            {
+              label: 'Events',
+              translations: { ru: 'События' },
+              collapsed: true,
+              items: [
+                'adr/td-0009-notifications-go-to-the-bus',
+                'adr/td-0014-the-bus-carries-facts-only',
+                'adr/td-0015-announcing-is-not-part-of-the-write',
+                'adr/td-0022-one-event-bus-per-composition-root',
+              ],
+            },
+            {
+              label: 'Ports and platforms',
+              translations: { ru: 'Порты и платформы' },
+              collapsed: true,
+              items: [
+                'adr/td-0020-platform-specific-layers-are-separate-libraries',
+                'adr/td-0021-platform-boundaries-are-tag-rules',
+                'adr/td-0024-a-contexts-ports-live-in-its-ports-library',
+                'adr/td-0025-a-port-and-its-adapter-have-one-placement-table',
+              ],
+            },
+            {
+              label: 'HTTP',
+              translations: { ru: 'HTTP' },
+              collapsed: true,
+              items: [
+                'adr/td-0016-one-resolver-per-endpoint',
+                'adr/td-0026-the-shared-kernel-scaffolds-a-fetch-http-transport',
+                'adr/td-0027-the-http-boundary-interceptors-by-multi-binding-and-one-http-error',
+              ],
+            },
+            {
+              label: 'Container and composition',
+              translations: { ru: 'Контейнер и сборка' },
+              collapsed: true,
+              items: [
+                'adr/td-0017-inversify-is-the-container',
+                'adr/td-0018-only-the-composition-root-depends-on-core-and-infrastructure',
+              ],
+            },
+            {
+              label: 'Generators and checks',
+              translations: { ru: 'Генераторы и проверки' },
+              collapsed: true,
+              items: [
+                'adr/td-0007-generators-own-scaffolding',
+                'adr/td-0028-a-signal-one-file-decides-is-a-lint-rule',
+                'adr/td-0029-the-workspace-check-reports-what-one-file-cannot-decide',
+              ],
             },
           ],
         },

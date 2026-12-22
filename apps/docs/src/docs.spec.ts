@@ -218,6 +218,41 @@ describe('@tactical-ddd/docs workspace boundaries and structure', () => {
     expect(dockerfile).toContain('COPY --from=build /tmp/nginx.conf');
   });
 
+  it('lists every record file a component reads with ?raw among the build inputs (ADR-0028)', () => {
+    // The build cache does not see a file outside the project root unless
+    // the target names it.
+    const sources = (dir: string): string[] =>
+      readdirSync(dir, { withFileTypes: true }).flatMap((entry) =>
+        entry.isDirectory()
+          ? sources(path.join(dir, entry.name))
+          : /\.(astro|ts|mdx)$/.test(entry.name) &&
+              !entry.name.endsWith('.spec.ts')
+            ? [path.join(dir, entry.name)]
+            : [],
+      );
+    const imported = sources(path.join(docsRoot, 'src'))
+      .flatMap((file) => [
+        ...readFileSync(file, 'utf-8').matchAll(
+          /packages\/nx\/adr\/(TD-[^'"?]+\.md)\?raw/g,
+        ),
+      ])
+      .map((match) => match[1])
+      .sort();
+    expect(imported.length).toBeGreaterThan(0);
+
+    const manifest = JSON.parse(
+      readFileSync(path.join(docsRoot, 'package.json'), 'utf-8'),
+    ) as { nx?: { targets?: { build?: { inputs?: unknown[] } } } };
+    const inputs = (manifest.nx?.targets?.build?.inputs ?? [])
+      .filter((input): input is string => typeof input === 'string')
+      .flatMap(
+        (input) =>
+          /^\{workspaceRoot\}\/packages\/nx\/adr\/(.+)$/.exec(input)?.[1] ?? [],
+      )
+      .sort();
+    expect(inputs).toEqual([...new Set(imported)]);
+  });
+
   it('serves the same favicon as the landing page', () => {
     expect(
       readFileSync(path.join(docsRoot, 'public/favicon.svg'), 'utf-8'),

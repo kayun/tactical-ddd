@@ -1,0 +1,421 @@
+---
+title: Одна таблица размещения порта и адаптера
+description: Каждый порт и его адаптер размещаются по одной таблице. Строка называет библиотеку и файл, где объявлен порт, кто его реализует и где, и какая привязка соединяет порт с реализацией.
+record: TD-0025-a-port-and-its-adapter-have-one-placement-table.md
+sidebar:
+  label: Одна таблица размещения порта и адаптера
+  attrs:
+    data-record: TD-0025
+---
+
+import { CardGrid } from '@astrojs/starlight/components';
+import RecordCard from '../../../../components/RecordCard.astro';
+import RecordMeta from '../../../../components/RecordMeta.astro';
+import Signal from '../../../../components/Signal.astro';
+
+<RecordMeta enforced={['lint', 'check', 'review']}>
+  Каждый порт рабочего пространства и его адаптер: библиотеки `core`, `ports` и `infrastructure-<platform>` контекста, библиотеки `contracts` и `infrastructure` в Shared Kernel и приложение
+</RecordMeta>
+
+:::tip[Коротко]
+Каждый порт и его адаптер размещаются по **одной таблице**. Строка говорит, какая библиотека объявляет порт, в каком файле, кто его реализует, где, и кто привязывает одно к другому. Два теста не смешиваются: класс **является адаптером**, если хранит деталь внешнего мира, а библиотеку, в которой он компилируется, определяют его **импорты**.
+:::
+
+## Проблема
+
+Один новый порт ставит сразу пять вопросов: какая библиотека его объявляет, в каком файле, кто его реализует, где компилируется реализация и какой модуль или файл привязывает одно к другому.
+
+Ответы зависят от того, кто потребляет порт, кто его реализует и что импортирует реализация: собственный адаптер контекста, SDK платформы, конфигурация приложения, транспорт, который обращается к домену. Если отвечать на каждый случай отдельно, каждая команда выводит свою таблицу, и два человека, добавляющие порт хранилища на одной неделе, кладут его в разные библиотеки.
+
+В вопросе «куда положить этот адаптер» спрятаны два вопроса.
+
+- **Является ли класс адаптером?** Это зависит от того, что он знает: url, схему хранения. На этот вопрос отвечает [TD-0004](../td-0004-inward-dependencies-inside-core/).
+- **В какой библиотеке он компилируется?** Это зависит от того, что он импортирует. Резолвер и репозиторий не импортируют ничего платформенного и остаются в `core`. Хранилище на keychain импортирует нативный модуль и остаться не может.
+
+Если смешать эти два вопроса, резолвер без единой платформенной зависимости уезжает из `core`, или нативный импорт остаётся внутри него:
+
+```ts title="libs/orders/core/src/lib/infrastructure/repositories/stored-draft.repository.ts"
+// ✗ «репозиторий — адаптер, значит, остаётся»: нативный импорт внутри core
+import * as Keychain from 'react-native-keychain';
+```
+
+## Решение
+
+**Каждый порт и его адаптер размещаются по этой таблице.** `<name>` — имя контекста в идентификаторе модуля, как в `ordersCoreModule`. Путь, который начинается с `core/`, `ports/` или `infrastructure-<platform>/`, лежит в `libs/<context>/`. Путь, который начинается с `shared/`, лежит в `libs/`.
+
+| Случай | Где объявлен порт | Кто реализует | Кто привязывает |
+| --- | --- | --- | --- |
+| 1. Порт, который нужен `core` и чей адаптер не импортирует SDK платформы | `core`: `core/src/lib/application/ports/<x>.port.ts` | Адаптер того же `core`: `core/src/lib/infrastructure/adapters/<x>.adapter.ts` | `<name>CoreModule` |
+| 2. Порт, чей адаптер импортирует SDK платформы | Библиотека `ports` контекста: `ports/src/lib/<x>.port.ts` | Платформенный адаптер того же контекста: `infrastructure-<platform>/src/lib/<x>.adapter.ts` | `<name><Platform>InfrastructureModule` |
+| 3. Репозиторий поверх платформенного хранилища | `core`, для репозитория: `core/src/lib/application/ports/<x>.port.ts`. Порт хранилища под ним — строка 2 | Адаптер репозитория, который внедряет порт хранилища: `core/src/lib/infrastructure/repositories/<x>.repository.ts` | `<name>CoreModule` |
+| 4. Конфигурационный порт контекста | Библиотека `ports` контекста: `ports/src/lib/<x>-config.port.ts` | Сервис конфигурации приложения, в `apps/<app>/src/` | Composition Root приложения |
+| 5. Общий порт, не знающий о бизнесе | `shared/contracts`: `shared/contracts/src/lib/interfaces/<x>.interface.ts` | Общий адаптер: `shared/infrastructure/src/lib/<x>.adapter.ts` или `shared/infrastructure-<platform>/src/lib/<x>.adapter.ts`, если он импортирует SDK платформы | Composition Root — для `shared/infrastructure`; `shared<Platform>InfrastructureModule` — для платформенного варианта |
+| 6. Конфигурационный порт общего адаптера | Библиотека адаптера, который он настраивает: `<x>-config.port.ts` рядом с адаптером, экспортируется из `src/index.ts` этой библиотеки | Сервис конфигурации приложения, в `apps/<app>/src/` | Composition Root приложения |
+| 7. Управляющий порт, который объявляет транспорт | Транспорт, в `shared/contracts`: `shared/contracts/src/lib/interfaces/<x>.interface.ts` | Контекст, который отвечает на вызов: `core/src/lib/application/`, рядом с фасадом | `<name>CoreModule`, на токен транспорта |
+| 8. Удалённый вызов | `core`, как `type XPort = Resolver<In, Out>`: `core/src/lib/application/ports/<x>.port.ts` | По одному резолверу на эндпоинт, `extends HttpResolver`: `core/src/lib/infrastructure/resolvers/<x>.resolver.ts` | `<name>CoreModule` |
+
+### Какая библиотека объявляет порт
+
+В каждой строке порт объявляет самая узкая библиотека, которую могут импортировать обе стороны.
+
+- Порт, который потребляют и реализуют внутри `core`, остаётся в `core` (строки 1, 3 и 8).
+- Порт, который реализует библиотека, не способная импортировать `core`, то есть библиотека `infrastructure-<platform>` или приложение, уходит в `ports` контекста. Её видят только этот контекст и приложение (строки 2 и 4; [TD-0024](../td-0024-a-contexts-ports-live-in-its-ports-library/)).
+- Порт, который может потреблять любой контекст, уходит в `shared/contracts` (строки 5 и 7; [TD-0005](../td-0005-shared-kernel-stays-business-agnostic/)).
+- Конфигурационный порт общего адаптера остаётся рядом с этим адаптером (строка 6). Его единственный потребитель — сам адаптер, а единственный реализующий — приложение, которому можно импортировать библиотеку инфраструктуры ([TD-0018](../td-0018-only-the-composition-root-depends-on-core-and-infrastructure/)).
+
+### Кто привязывает
+
+- **Класс, который привязывает `<name>CoreModule`, никогда не экспортируется из barrel-файла `core`.** Composition Root не смог бы его привязать, и ему это не нужно ([TD-0017](../td-0017-inversify-is-the-container/)). Поэтому реализацию управляющего порта привязывает контекст, которому она принадлежит, на токен, объявленный транспортом.
+- **Библиотека, которая экспортирует модуль, привязывает свои адаптеры в нём.** Это верно для `<name>CoreModule`, `<name><Platform>InfrastructureModule` и `shared<Platform>InfrastructureModule`. Приложение только загружает модуль.
+- **Конфигурационный порт не привязывает никто, кроме приложения.** Значений не знает ни одна библиотека.
+
+### Два теста для адаптера
+
+**Является ли класс адаптером, решает тест из TD-0004**: класс хранит деталь внешнего мира. **В какой библиотеке он компилируется, решают его импорты.**
+
+| Адаптер импортирует | Он служит одному контексту | Он не знает о бизнесе |
+| --- | --- | --- |
+| SDK платформы: `node:*` или пакет только для Node, `react-native` или нативный модуль, пакет только для DOM | `libs/<context>/infrastructure-<platform>` | `libs/shared/infrastructure-<platform>` |
+| Только порты, ядро и пакеты на чистом JavaScript | `libs/<context>/core/src/lib/infrastructure/` | `libs/shared/infrastructure` |
+
+Адаптер без платформенных зависимостей остаётся адаптером, а импорт SDK никогда не превращает в адаптер точку входа.
+
+## В коде
+
+### Порт и его адаптер внутри `core`
+
+Строки 1 и 8 — самый частый случай, и обе пишут генераторы:
+
+```sh
+# строка 1: порт в core, затем его адаптер
+npx nx g @tactical-ddd/nx:port receipt-serializer --domain=orders
+npx nx g @tactical-ddd/nx:adapter json-receipt-serializer \
+  --domain=orders --port=receipt-serializer
+
+# строка 8: порт и резолвер одного эндпоинта
+npx nx g @tactical-ddd/nx:resolver find-order --domain=orders
+```
+
+Порт удалённого вызова — это тип `Resolver`, а его адаптер — по одному резолверу на эндпоинт ([TD-0016](../td-0016-one-resolver-per-endpoint/)).
+
+```ts title="libs/orders/core/src/lib/application/ports/find-order.port.ts"
+import type { Resolver, ServiceToken } from '@tactical-ddd/core';
+
+export type FindOrderPort = Resolver<string, Order>;
+export const FindOrderPort = {
+  $: Symbol.for('orders/FindOrderPort') as ServiceToken<FindOrderPort>,
+};
+```
+
+`ordersCoreModule` привязывает каждый порт `core` к его адаптеру:
+
+```ts title="libs/orders/core/src/lib/orders-core.module.ts"
+export const ordersCoreModule = new ContainerModule((options) => {
+  options
+    .bind(ReceiptSerializerPort.$)
+    .to(JsonReceiptSerializerAdapter)
+    .inSingletonScope();
+  options.bind(FindOrderPort.$).to(FindOrderResolver).inSingletonScope();
+});
+```
+
+Порт удалённого вызова никогда не переезжает в `ports` или `contracts`, потому что его не реализует ни одна библиотека, кроме `core`.
+
+```ts title="libs/orders/ports/src/lib/find-order.port.ts"
+// ✗ порт удалённого вызова объявлен вне core
+export type FindOrderPort = Resolver<string, OrderDto>;
+```
+
+### Платформенный адаптер и репозиторий над ним
+
+Строки 2 и 3 встречаются в одной фиче: черновики заказа хранятся в keychain телефона. Хранилище импортирует модуль keychain, поэтому оно — адаптер в платформенной библиотеке, за портом из `ports`:
+
+```ts title="libs/orders/ports/src/lib/draft-storage.port.ts"
+import type { ServiceToken } from '@tactical-ddd/core';
+
+export interface DraftStoragePort {
+  read(key: string): Promise<string | null>;
+  write(key: string, value: string): Promise<void>;
+}
+export const DraftStoragePort = {
+  $: Symbol.for('orders/DraftStoragePort') as ServiceToken<DraftStoragePort>,
+};
+```
+
+`KeychainDraftStorage` реализует порт в `libs/orders/infrastructure-native/src/lib/keychain-draft-storage.adapter.ts`. Он вызывает модуль keychain и никогда не импортирует `@acme/orders-core` (такой адаптер целиком показан в [TD-0020](../td-0020-platform-specific-layers-are-separate-libraries/)). Порт пишет генератор `port` с `--placement=ports`, а адаптер — генератор `adapter` с `--platform=native`.
+
+Репозиторий тоже хранит деталь внешнего мира: раскладку ключей и хранимую форму черновика. Он не импортирует SDK, поэтому он — адаптер в `core`. Его порт, `DraftRepositoryPort`, — это `.port.ts` в `core/src/lib/application/ports/`. Его адаптер — это `.repository.ts` в `core/src/lib/infrastructure/repositories/` и нигде больше. Он внедряет порт хранилища и никогда не импортирует SDK.
+
+```ts title="libs/orders/core/src/lib/infrastructure/repositories/stored-draft.repository.ts"
+@injectable()
+export class StoredDraftRepository implements DraftRepositoryPort {
+  constructor(
+    @inject(DraftStoragePort.$) private readonly storage: DraftStoragePort,
+  ) {}
+
+  async findById(id: string): Promise<Draft | null> {
+    const stored = await this.storage.read(`drafts/${id}`);
+    return stored === null ? null : draftFromStored(stored);
+  }
+
+  async save(draft: Draft): Promise<void> {
+    await this.storage.write(`drafts/${draft.id}`, draftToStored(draft));
+  }
+}
+```
+
+`ordersCoreModule` привязывает `DraftRepositoryPort.$` к `StoredDraftRepository`, `ordersNativeInfrastructureModule` привязывает `DraftStoragePort.$` к `KeychainDraftStorage`, а приложение этой платформы загружает оба модуля. Порт репозитория говорит на языке `Draft` и поэтому не может покинуть `core`. Порт хранилища говорит строками и поэтому может ([TD-0012](../td-0012-what-a-repository-is/)).
+
+Общее правило: файл в `libs/*/core/**` или `libs/shared/infrastructure/**` не импортирует SDK платформы. Файл, которому он нужен, лежит в библиотеке `infrastructure-<platform>`.
+
+### Конфигурационный порт
+
+Конфигурационный порт контекста объявлен в его библиотеке `ports` (строка 4). Файл пишет генератор `port`:
+
+```sh
+npx nx g @tactical-ddd/nx:port orders --domain=orders --placement=config
+```
+
+```ts title="libs/orders/ports/src/lib/orders-config.port.ts"
+import type { ServiceToken } from '@tactical-ddd/core';
+
+export type OrdersConfig = Readonly<{ pageSize: number }>;
+
+export type OrdersConfigPort = Readonly<{
+  getOrdersConfig(): OrdersConfig;
+}>;
+export const OrdersConfigPort = {
+  $: Symbol.for('orders/OrdersConfigPort') as ServiceToken<OrdersConfigPort>,
+};
+```
+
+Конфигурационный порт общего адаптера — это `<x>-config.port.ts` в одной папке с адаптером (строка 6): `fetch-http-transport-config.port.ts` рядом с `fetch-http-transport.adapter.ts`. `libs/shared/infrastructure/src/index.ts` реэкспортирует его, потому что приложение импортирует порт, чтобы его реализовать.
+
+Приложение реализует оба порта и привязывает их в своём Composition Root:
+
+```ts title="apps/shop/src/composition-root.ts"
+// Один сервис конфигурации может реализовать несколько конфигурационных портов.
+const config: FetchHttpTransportConfigPort & OrdersConfigPort = {
+  getFetchHttpTransportConfig: () => ({ baseUrl: 'https://api.acme.test/' }),
+  getOrdersConfig: () => ({ pageSize: 20 }),
+};
+
+// Внутри initAppContainer(), до container.load(…):
+container.bind(FetchHttpTransportConfigPort.$).toConstantValue(config);
+container.bind(OrdersConfigPort.$).toConstantValue(config);
+```
+
+Библиотека никогда не привязывает конфигурационный порт, даже к значению по умолчанию: `options.bind(OrdersConfigPort.$)` в `orders-core.module.ts` — нарушение.
+
+### Порт, не знающий о бизнесе
+
+Порт, который может потреблять любой контекст, — это `.interface.ts` в `shared/contracts` (строка 5). Его адаптер лежит в `libs/shared/infrastructure/src/lib/` или в `libs/shared/infrastructure-<platform>/src/lib/`, если он импортирует SDK платформы.
+
+Обычный пример — `HttpTransport`. Он один раз объявлен в `shared/contracts`, один раз реализован в `shared/infrastructure` ([TD-0026](../td-0026-the-shared-kernel-scaffolds-a-fetch-http-transport/)), и его внедряет каждый резолвер строки 8. `EventBus` — порт строки 5, у которого в рабочем пространстве нет файла адаптера: его токен лежит в `shared/contracts`, а реализация — `DomainEventBus` из ядра ([TD-0022](../td-0022-one-event-bus-per-composition-root/)).
+
+```ts title="apps/shop/src/composition-root.ts"
+// Адаптер из shared/infrastructure привязывает сам Composition Root.
+container.bind(HttpTransport.$).to(FetchHttpTransport).inSingletonScope();
+
+// EventBus: Composition Root создаёт единственный экземпляр.
+const bus = new DomainEventBus<AppEvent>({ onError });
+container.bind(EventBus.$).toConstantValue(bus);
+
+// Платформенный вариант привязывает свои адаптеры сам: его модуль загружают.
+container.load(sharedWebInfrastructureModule, ordersCoreModule);
+```
+
+### Управляющий порт, который объявляет транспорт
+
+Общему WebSocket-адаптеру при подключении нужно отправить текущий токен доступа. Импортировать контекст `auth` он не может, поэтому объявляет `AccessTokenProviderPort` и его токен в `libs/shared/contracts/src/lib/interfaces/access-token-provider.interface.ts` (строка 7).
+
+На вызов отвечает контекст `auth`. Реализация — это вход в домен, поэтому она лежит в `core/src/lib/application/`, рядом с фасадом. Она вызывает use case'ы и не хранит ни url, ни ключа, ни формата передачи данных, ни вызова SDK.
+
+```ts title="libs/auth/core/src/lib/application/"
+@injectable()
+export class CoreAccessTokenProvider implements AccessTokenProviderPort {
+  constructor(
+    @inject(GetAccessTokenUseCase)
+    private readonly getAccessToken: GetAccessTokenUseCase,
+  ) {}
+
+  accessToken(): Promise<string | null> {
+    return this.getAccessToken.execute();
+  }
+}
+```
+
+Класс не экспортируется из barrel-файла `core`, поэтому его привязывает `authCoreModule`, на токен транспорта:
+
+```ts title="libs/auth/core/src/lib/auth-core.module.ts"
+options.bind(AccessTokenProviderPort.$).to(CoreAccessTokenProvider).inSingletonScope();
+```
+
+## Признаки нарушения
+
+Нарушения бывают трёх видов. Файл лежит в библиотеке, которую таблица ему не отводит: резолвер или репозиторий вне `core`, порт в `contracts`, порт удалённого вызова вне `core`, порт в `ports`, который реализует только `core`. Код, который не должен зависеть от платформы, импортирует SDK платформы. Конфигурационный порт подключён не там: его привязывает библиотека, или библиотека, где он объявлен, его не экспортирует.
+
+<Signal
+  by="lint"
+  rule={{
+    id: '@tactical-ddd/no-resolver-port-outside-core',
+    message:
+      'TD-0025: Resolver<…> in a ports library declares the port of a remote call outside core — declare type XPort = Resolver<In, Out> in libs/<context>/core/src/lib/application/ports/<x>.port.ts, which nx g @tactical-ddd/nx:resolver writes with its resolver',
+  }}
+>
+  `Resolver<` в файле под `libs/*/ports/**` или `libs/*/contracts/**`: порт удалённого вызова объявлен вне `core`.
+
+  Перенести порт в `core/src/lib/application/ports/<x>.port.ts`, в тот `core`, где лежит его резолвер.
+</Signal>
+
+<Signal
+  by="lint"
+  rule={{
+    id: '@tactical-ddd/platform-free-layers',
+    message:
+      'TD-0025: core imports react-native-keychain, a platform SDK — move the adapter to an infrastructure-native library, behind a port of the ports library',
+  }}
+>
+  Импорт `node:`, `react-native`, `react-dom` или пакета драйвера в файле под `libs/*/core/**` или `libs/shared/infrastructure/**`.
+
+  Перенести код, которому нужен SDK, в адаптер в библиотеке `infrastructure-<platform>` и внедрить его порт там, где был импорт. Порт лежит в `ports` контекста или, для общего адаптера, в `shared/contracts`.
+</Signal>
+
+<Signal
+  by="lint"
+  rule={{
+    id: '@tactical-ddd/config-port-bound-by-root',
+    message:
+      'TD-0025: ordersCoreModule binds OrdersConfigPort.$, a config port whose values no library knows — bind it in the composition root of the application',
+  }}
+>
+  `ConfigPort.$` в вызове `bind(` в файле `*.module.ts` под `libs/**`: конфигурационный порт привязывает библиотека, а не Composition Root.
+
+  Убрать привязку из модуля. Порт реализует приложение и привязывает его в своём Composition Root.
+</Signal>
+
+<Signal by="check" rule="port-implemented-outside-core">
+  Порт под `libs/<context>/ports/src/lib/`, чей единственный `implements` находится в `libs/<context>/core/**`.
+
+  Перенести порт в `core/src/lib/application/ports/`. Библиотека `ports` — для того, что реализует библиотека `infrastructure-<platform>` или приложение.
+</Signal>
+
+<Signal by="check" rule="config-port-exported">
+  Файл `*-config.port.ts` под `libs/shared/infrastructure*/src/lib/`, который `src/index.ts` той же библиотеки не экспортирует.
+
+  Экспортировать файл из barrel-файла: приложение импортирует порт, чтобы его реализовать.
+</Signal>
+
+<Signal by="review">
+  Файл `*.resolver.ts` или `*.repository.ts` вне `libs/*/core/src/lib/infrastructure/`: под `libs/*/infrastructure-*/**` или `libs/shared/**`.
+
+  Перенести файл в `resolvers/` или `repositories/` под `core/src/lib/infrastructure/`. Та его часть, которой нужна платформа, становится портом хранилища или транспорта, и класс этот порт внедряет.
+</Signal>
+
+<Signal by="review">
+  Файл `*.port.ts` или `*-config.port.ts` под `libs/*/contracts/**`.
+
+  Перенести порт в библиотеку `ports` контекста, если его реализует платформенный адаптер или приложение, и в `core/src/lib/application/ports/`, если его реализует только `core`.
+</Signal>
+
+## Альтернативные подходы
+
+<details>
+<summary>Почему не оставить правила размещения в тех записях, которым они нужны?</summary>
+
+Каждая запись права в своём случае. Тому, кто добавляет один порт, приходится совмещать несколько записей, и он не может понять, какое предложение главнее, когда они расходятся.
+
+</details>
+
+<details>
+<summary>Почему не считать тестом для адаптера «платформу»?</summary>
+
+Это смешивает два вопроса. Резолвер и сериализатор не содержат ничего платформенного, поэтому попали бы в `application/`, рядом с use case'ами, которые не должны знать url. А простой перенаправляющий класс, который случайно импортирует тип из SDK, считался бы адаптером.
+
+</details>
+
+<details>
+<summary>Почему не объявлять каждый порт в библиотеке `ports`?</summary>
+
+Искать пришлось бы в одном месте, но `ports` могут импортировать приложение и каждая библиотека `infrastructure-<platform>` контекста. Порту, который реализует только `core`, такая видимость не нужна, а порт репозитория говорит на языке доменных объектов, которые `ports` импортировать не может. Правило «объявлен там, где нужен» перестало бы выполняться в самом частом случае.
+
+</details>
+
+<details>
+<summary>Почему не положить репозиторий или резолвер в библиотеку `infrastructure`?</summary>
+
+Оба преобразуют формат передачи или хранимую форму в доменные объекты. Доменные объекты живут в `core`, а `type:infrastructure` не перечисляет `type:core` ([TD-0018](../td-0018-only-the-composition-root-depends-on-core-and-infrastructure/)). Та их часть, которой нужна платформа, — это порт хранилища или транспорта, то есть строки 2 и 5.
+
+</details>
+
+<details>
+<summary>Почему не объявлять конфигурационные порты в библиотеке `contracts`?</summary>
+
+Форма принадлежит тому, что настраивают, а библиотеку `contracts` может импортировать любой контекст ([TD-0005](../td-0005-shared-kernel-stays-business-agnostic/), [TD-0024](../td-0024-a-contexts-ports-live-in-its-ports-library/)).
+
+</details>
+
+## Связанные записи
+
+<CardGrid>
+  <RecordCard
+    id="TD-0004"
+    title="Зависимости внутри core направлены внутрь"
+    description="Тест, по которому класс считается адаптером, и папки внутри core."
+    href="../td-0004-inward-dependencies-inside-core/"
+  />
+  <RecordCard
+    id="TD-0005"
+    title="Shared Kernel не знает о бизнесе"
+    description="Shared Kernel и принцип конфигурационного порта."
+    href="../td-0005-shared-kernel-stays-business-agnostic/"
+  />
+  <RecordCard
+    id="TD-0012"
+    title="Репозиторий — идентичность, а не хранилище"
+    description="Почему порт репозитория говорит на языке доменных объектов и остаётся в core."
+    href="../td-0012-what-a-repository-is/"
+  />
+  <RecordCard
+    id="TD-0016"
+    title="Один резолвер на эндпоинт"
+    description="Резолвер из строки 8."
+    href="../td-0016-one-resolver-per-endpoint/"
+  />
+  <RecordCard
+    id="TD-0017"
+    title="inversify — контейнер"
+    description="Модули, barrel-файл и то, что Composition Root привязывает сам."
+    href="../td-0017-inversify-is-the-container/"
+  />
+  <RecordCard
+    id="TD-0018"
+    title="От core и инфраструктуры зависит только Composition Root"
+    description="Почему библиотеку инфраструктуры импортирует только приложение."
+    href="../td-0018-only-the-composition-root-depends-on-core-and-infrastructure/"
+  />
+  <RecordCard
+    id="TD-0020"
+    title="Платформенный слой — отдельная библиотека"
+    description="Платформенные библиотеки, в которые адаптер отправляет импорт SDK."
+    href="../td-0020-platform-specific-layers-are-separate-libraries/"
+  />
+  <RecordCard
+    id="TD-0022"
+    title="Одна шина событий на Composition Root"
+    description="EventBus.$ — порт строки 5, который Composition Root привязывает сам."
+    href="../td-0022-one-event-bus-per-composition-root/"
+  />
+  <RecordCard
+    id="TD-0024"
+    title="Порты контекста лежат в его библиотеке ports"
+    description="Библиотека ports из строк 2 и 4."
+    href="../td-0024-a-contexts-ports-live-in-its-ports-library/"
+  />
+  <RecordCard
+    id="TD-0026"
+    title="Shared Kernel генерирует HTTP-транспорт на fetch"
+    description="Адаптер HttpTransport из строки 5."
+    href="../td-0026-the-shared-kernel-scaffolds-a-fetch-http-transport/"
+  />
+</CardGrid>

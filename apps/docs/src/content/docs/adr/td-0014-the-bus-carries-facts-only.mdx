@@ -1,0 +1,421 @@
+---
+title: The bus carries facts only
+description: The event bus carries facts and has no request, reply or timeout. Its delivery guarantees are part of the contract — a failing subscriber affects nobody else, delivery is synchronous, and tests use the production class.
+record: TD-0014-the-bus-carries-facts-only.md
+sidebar:
+  label: The bus carries facts only
+  attrs:
+    data-record: TD-0014
+---
+
+import { CardGrid } from '@astrojs/starlight/components';
+import RecordCard from '../../../components/RecordCard.astro';
+import RecordMeta from '../../../components/RecordMeta.astro';
+import Signal from '../../../components/Signal.astro';
+
+<RecordMeta enforced={['review']}>
+  The event bus in `@tactical-ddd/core`, and every publisher and subscriber in a workspace
+</RecordMeta>
+
+:::tip[In short]
+The bus carries **facts**: something that already happened, sent to whoever listens, with no reply. A caller that needs an answer calls a facade. The delivery guarantees are written into the contract: a failing subscriber affects nobody else, delivery is synchronous and ordered, every subscription can be ended, and tests run the same class as production.
+:::
+
+## The problem
+
+[TD-0009](../td-0009-notifications-go-to-the-bus/) says what belongs on a bus, and [TD-0013](../td-0013-aggregate-is-the-unit-of-change/) makes aggregates record the facts. Neither says how the bus itself behaves, and those unstated details are where message infrastructure goes wrong.
+
+A review of a production broker, built on RxJS for micro-frontends, found six defects. None is exotic. Each follows from a contract nobody wrote down.
+
+- **A reply was lost to a race.** The request was emitted before the caller subscribed to the reply channel. A scheduler in the transport hid the race in production. The synchronous test double had different timing and lost every reply.
+- **`switchMap` on the handler pipeline.** The next message cancelled the processing of the previous one. After two quick commands the first caller waited forever.
+- **No `catchError`.** The first error a handler threw completed its stream. The handler was dead for the rest of the session, silently.
+- **No unsubscribe.** Handlers were never removed. In a micro-frontend that unloads and reloads, they pile up.
+- **Request/response inside the event bus.** It brought correlation ids, reply channels and timeouts into what should have been fire-and-forget.
+- **No tests**, through twenty-four releases.
+
+The first and the fifth defect come from code like this, written against that broker:
+
+```ts
+// ✗ a question asked over a bus: sent before anyone listens for the reply
+broker.emit({ type: 'GetOrderTotal', orderId, correlationId });
+
+const total = await firstValueFrom(
+  broker.replies$.pipe(
+    filter((reply) => reply.correlationId === correlationId),
+    timeout(5_000),
+  ),
+);
+```
+
+A bus without a written contract behaves the way its scheduler behaves today. The decision writes the contract down.
+
+## The decision
+
+`@tactical-ddd/core` ships an `EventBus` port and one in-memory implementation, `DomainEventBus`. The guarantees are part of the contract.
+
+```ts
+export interface EventBus<TEvent extends DomainEvent = DomainEvent> {
+  publish(event: TEvent): void;
+  publishAll(events: readonly TEvent[]): void;
+  on<TType extends string>(
+    type: TType & TEvent['type'],
+    handler: EventHandler<Extract<TEvent, { type: TType }>>,
+  ): Unsubscribe;
+}
+```
+
+The contract has seven points.
+
+1. **Facts only.** The bus has no `send`, no reply, no correlation id and no timeout. A caller that needs an answer is asking a question, and questions go to a facade ([TD-0010](../td-0010-commands-return-no-data/)). Request/response needs delivery guarantees, retries and error transport, which fire-and-forget does not have.
+2. **A failing subscriber cannot affect anyone else.** An error a handler throws, or a promise it rejects, goes to the `onError` callback. The remaining handlers still run, `publish` does not throw, and **the failed subscription stays subscribed**. Without an `onError`, the error is rethrown in a microtask, so the environment reports it as an unhandled error. An `onError` that throws is rethrown the same way: it never leaves `publish`, skips a handler or strands a queued event.
+3. **Delivery is synchronous, and re-entrant publishing is queued.** Handlers run inside `publish`, in subscription order. An event a handler publishes is appended to a queue and delivered after the current one. The sequence stays the order in which things happened, and a chain of events cannot grow the stack: the kernel's tests run 10 000 nested publishes.
+4. **Subscribing returns `Unsubscribe`.** Calling it twice is safe. Unsubscribing during delivery takes effect immediately. Subscribing during delivery does not join the round in progress.
+5. **The test double is the production class.** Tests use `DomainEventBus` over the in-memory transport. Nothing about timing differs, so "works in production, not in tests" cannot happen.
+6. **Reach is a transport, not another bus.** `EventTransport` has two methods, `send` and `receive`. The bus talks to subscribers only through it, its own publishes included. Growing past one JavaScript context means supplying another adapter, and no subscriber changes.
+7. **Handlers are registered by an explicit call.** No decorators, no `reflect-metadata`, no metadata written onto prototypes. They need a polyfill in React Native, break tree-shaking, hide registration from the reader and tie a class to one channel.
+
+`on` is typed so that an unknown event type is rejected and the handler receives the narrowed event. An `EventBus<AppEvent>` is still assignable to the plain `EventBus`, so a bus over a union is bound on the shared token without a cast. Where the token lives and who creates the one instance is [TD-0022](../td-0022-one-event-bus-per-composition-root/). The [event bus guide](../../concepts/event-bus/) walks through the whole flow.
+
+## In code
+
+### Publish the facts your domain owns
+
+A fact is a `DomainEvent` declared in the publisher's `contracts`, together with the union of everything that domain publishes.
+
+```ts title="libs/orders/contracts/src/lib/events/order-placed.event.ts"
+import type { DomainEvent } from '@tactical-ddd/core';
+
+export type OrderPlaced = DomainEvent<
+  'orders.OrderPlaced',
+  { orderId: string; lineCount: number }
+>;
+
+export type OrdersEvent = OrderPlaced;
+```
+
+The use case injects the bus typed by that union. The aggregate records the fact ([TD-0013](../td-0013-aggregate-is-the-unit-of-change/)), and the use case publishes after the write ([TD-0015](../td-0015-announcing-is-not-part-of-the-write/)).
+
+```ts title="libs/orders/core/src/lib/application/use-cases/place-order.use-case.ts"
+@injectable()
+export class PlaceOrderUseCase implements UseCase<[PlaceOrderDto], Promise<void>> {
+  constructor(
+    @inject(OrderRepositoryPort.$) private readonly orders: OrderRepositoryPort,
+    @inject(EventBus.$) private readonly bus: EventBus<OrdersEvent>,
+  ) {}
+
+  async execute(input: PlaceOrderDto): Promise<void> {
+    const order = Order.place(input); // the aggregate records OrderPlaced
+    await this.orders.save(order);
+    this.bus.publishAll(order.pullEvents()); // after the write
+  }
+}
+```
+
+The union in the type parameter makes a foreign event type a compile error, on both sides:
+
+```ts
+// @ts-expect-error — 'orders.OrderShipped' is not in OrdersEvent
+this.bus.publish({ type: 'orders.OrderShipped', orderId: order.id });
+// @ts-expect-error — and nobody can subscribe to it either
+this.bus.on('orders.OrderShipped', () => undefined);
+```
+
+### Every subscription has an owner
+
+Whoever calls `on` stores the `Unsubscribe` it returns and calls it on teardown. A long-lived subscriber is an `*EventHandler` whose `start()` subscribes with an explicit call and returns the `Unsubscribe`.
+
+```ts title="libs/payments/core/src/lib/application/event-handlers/issue-invoice-on-order-placed.event-handler.ts"
+@injectable()
+export class IssueInvoiceOnOrderPlacedEventHandler {
+  constructor(
+    @inject(EventBus.$) private readonly bus: EventBus<OrdersEvent>,
+    @inject(IssueInvoiceUseCase) private readonly issue: IssueInvoiceUseCase,
+  ) {}
+
+  start(): Unsubscribe {
+    // the handler is narrowed to OrderPlaced: `orderId` needs no cast
+    return this.bus.on('orders.OrderPlaced', ({ orderId }) =>
+      this.issue.execute(orderId),
+    );
+  }
+}
+```
+
+The start hook of the subscribing domain starts the handler, and the function the hook returns ends the subscription ([TD-0022](../td-0022-one-event-bus-per-composition-root/)).
+
+```ts title="libs/payments/core/src/lib/payments-core.module.ts"
+export const startPayments = (container: Container): (() => void) => {
+  const stop = container.get(IssueInvoiceOnOrderPlacedEventHandler).start();
+  return () => stop();
+};
+```
+
+The opposite has no owner, and the subscription lives as long as the bus:
+
+```ts
+// ✗ the Unsubscribe is discarded: nobody can end this subscription
+@injectable()
+export class IssueInvoiceOnOrderPlacedEventHandler {
+  constructor(
+    @inject(EventBus.$) bus: EventBus<OrdersEvent>,
+    @inject(IssueInvoiceUseCase) issue: IssueInvoiceUseCase,
+  ) {
+    bus.on('orders.OrderPlaced', ({ orderId }) => issue.execute(orderId));
+  }
+}
+```
+
+### A failing handler affects nobody else
+
+`onError` is wired once, where the bus is created. The `composition-root` generator writes it with `console.error`; an application with a logger routes the same two fields through it. Leaving the default sends a handler's error to the platform's reporter of unhandled errors instead.
+
+```ts title="apps/shop/src/composition-root.ts"
+const bus = new DomainEventBus<AppEvent>({
+  onError: (error: unknown, event: DomainEvent) => {
+    // Switch to the application's logger once it has one.
+    console.error({ eventType: event.type, error });
+  },
+});
+container.bind(EventBus.$).toConstantValue(bus);
+```
+
+The other handlers run, and the failed handler receives the next event as well:
+
+```ts
+const placed = (orderId: string): OrderPlaced => ({
+  type: 'orders.OrderPlaced',
+  orderId,
+  lineCount: 1,
+});
+
+it('keeps delivering when a handler throws', () => {
+  const errors: unknown[] = [];
+  const seen: string[] = [];
+  const bus = new DomainEventBus<OrdersEvent>({
+    onError: (error) => errors.push(error),
+  });
+
+  bus.on('orders.OrderPlaced', () => {
+    throw new Error('subscriber broke');
+  });
+  bus.on('orders.OrderPlaced', ({ orderId }) => void seen.push(orderId));
+
+  bus.publish(placed('o-1')); // does not throw
+  bus.publish(placed('o-2'));
+
+  expect(seen).toEqual(['o-1', 'o-2']); // the second handler ran both times
+  expect(errors).toHaveLength(2); // the first one is still subscribed
+});
+```
+
+Since `publish` does not throw, a `try`/`catch` around it guards nothing. The same holds for asynchronous work. `IssueInvoiceOnOrderPlacedEventHandler` returns the promise of its use case. The bus does not await it: `publish` returns while the invoice is still being issued. When the promise rejects, the error goes to `onError` and is not lost. A handler that does slow work schedules it itself.
+
+### Tests need no scheduler
+
+Delivery is over when `publish` returns, and the test uses the production class. An event published by a handler waits in the queue until the current event has reached every handler.
+
+```ts
+it('delivers in the order things happened', () => {
+  const seen: string[] = [];
+  const bus = new DomainEventBus<OrdersEvent>();
+
+  bus.on('orders.OrderPlaced', ({ orderId }) => {
+    seen.push(`first:${orderId}`);
+
+    if (orderId === 'o-1') {
+      bus.publish(placed('o-2'));
+      seen.push('after publish'); // runs before o-2 is delivered
+    }
+  });
+  bus.on('orders.OrderPlaced', ({ orderId }) => void seen.push(`second:${orderId}`));
+
+  bus.publish(placed('o-1'));
+
+  // no tick, no flush, no fake timers
+  expect(seen).toEqual([
+    'first:o-1',
+    'after publish',
+    'second:o-1',
+    'first:o-2',
+    'second:o-2',
+  ]);
+});
+```
+
+### Reaching another JavaScript context
+
+Delivery to a worker, another tab, a micro-frontend in a frame or a socket is an `EventTransport` adapter. The bus, the publishers and the subscribers stay as they are. `InMemoryEventTransport` remains the default.
+
+```ts
+import {
+  InMemoryEventTransport,
+  type DomainEvent,
+  type EventTransport,
+  type Unsubscribe,
+} from '@tactical-ddd/core';
+
+export class BroadcastChannelEventTransport implements EventTransport {
+  private readonly local = new InMemoryEventTransport();
+  private readonly channel: BroadcastChannel;
+
+  constructor(name: string) {
+    this.channel = new BroadcastChannel(name);
+    // events from other tabs take the same path as local ones
+    this.channel.onmessage = (message: MessageEvent<DomainEvent>) =>
+      this.local.send(message.data);
+  }
+
+  send(event: DomainEvent): void {
+    this.local.send(event); // loop back: the channel skips its sender
+    this.channel.postMessage(event); // serialised: plain data only
+  }
+
+  receive(handler: (event: DomainEvent) => void): Unsubscribe {
+    return this.local.receive(handler);
+  }
+}
+```
+
+The composition root passes the adapter to the one bus: `new DomainEventBus<AppEvent>({ transport, onError })`.
+
+:::caution[A transport must loop back]
+The bus reaches its own subscribers only through the transport. An adapter that forwards an event and does not deliver it locally makes every local subscriber deaf to local publishes.
+:::
+
+Two more consequences follow from a boundary.
+
+- **Micro-frontends in one `window` share an instance of the bus**, handed down by the host. A second transport answers a second JavaScript context, not a second bundle.
+- **An event that may cross a boundary holds plain data and evolves additively.** It is serialised on the way, and a bundle already in a user's browser cannot be recompiled. A new field is added beside the existing ones; an existing field keeps its name and meaning.
+
+## Signals of a violation
+
+Violations come in three kinds. The bus is used as a call: something on it returns a reply, a publisher depends on a handler having run, or a `try`/`catch` expects `publish` to throw. A subscription has no visible owner: its `Unsubscribe` is thrown away, or the registration is hidden behind a decorator or a scan. The written contract is bypassed: an event type is spelled separately on each side, or a test needs a scheduler to see a delivery.
+
+<Signal by="review">
+  A `send`, a `request` or anything else on the bus that returns a reply.
+
+  Make it a query or a command of the facade of the domain that owns the answer ([TD-0010](../td-0010-commands-return-no-data/)).
+</Signal>
+
+<Signal by="review">
+  `bus.on(...)` whose returned `Unsubscribe` is discarded.
+
+  Store the `Unsubscribe` and call it on teardown. For a long-lived subscription, return it from the handler's `start()` and call it in the function the start hook returns.
+</Signal>
+
+<Signal by="review">
+  A `try`/`catch` around `publish` or `publishAll`.
+
+  Remove it: nothing `publish` does throws. A handler's error goes to `onError`, wired where the bus is created.
+</Signal>
+
+<Signal by="review">
+  An event type that one side knows as a string literal and the other as a constant, and the two have drifted apart.
+
+  Declare the fact once, as a `DomainEvent` in the publisher's `contracts`, and inject the bus typed by the publisher's union on both sides. The compiler then rejects a type that is not in the union.
+</Signal>
+
+<Signal by="review">
+  A handler that must run before `publish` returns for the publisher to be correct.
+
+  That is a call, not a fact. Call the use case or the facade method directly, and keep the bus for reactions the publisher does not depend on.
+</Signal>
+
+<Signal by="review">
+  A test that needs a `tick`, a `flush` or a fake scheduler to observe a delivery.
+
+  Use `DomainEventBus` itself in the test and assert right after `publish`: delivery is over when it returns.
+</Signal>
+
+<Signal by="review">
+  A handler registered through a decorator, an annotation or a scan of the module graph.
+
+  Register it with an explicit `bus.on(...)` in the handler's `start()`, called from the start hook.
+</Signal>
+
+## Alternative approaches
+
+<details>
+<summary>Why not make an RxJS `Subject` the contract?</summary>
+
+It ties every consumer to one version of one library. It also brings operator semantics, such as `switchMap` cancelling work in flight, into a place where they read as bugs. The kernel's `Subscribable` covers the streaming case without the dependency.
+
+</details>
+
+<details>
+<summary>Why not register handlers with a decorator such as `@EventPattern`?</summary>
+
+It is concise at the definition and opaque everywhere else. In the reviewed broker it also pinned a handler class to a single channel through metadata on the prototype.
+
+</details>
+
+<details>
+<summary>Why not deliver asynchronously, in a microtask or through a scheduler?</summary>
+
+It removes the worry about re-entrancy, but every test becomes asynchronous and the order hides behind a scheduler. That is the gap that made the reviewed broker behave differently under test.
+
+</details>
+
+<details>
+<summary>Why not drop a handler that throws, as an RxJS stream does?</summary>
+
+It is silent and cannot be undone: the subscriber is gone for the rest of the session.
+
+</details>
+
+<details>
+<summary>Why not add channels or namespaces to the port?</summary>
+
+They help to isolate micro-frontends, but the type of the event already scopes it. A channel string invites the "everything is a topic" design the bus is meant to avoid. An adapter may add channels; the port stays narrow.
+
+</details>
+
+<details>
+<summary>Why not write a second bus for each reach: a window, frames, a socket?</summary>
+
+Each implementation would restate the delivery guarantees, and they would drift apart. Reach is separated instead: one bus, with an `EventTransport` behind it.
+
+</details>
+
+<details>
+<summary>Why not allow a wildcard subscription, `on('*')`?</summary>
+
+It is handy for logging and impossible to type well. Wrap the bus in a decorator instead: a class with the same interface that logs and passes the call on.
+
+</details>
+
+## Related records
+
+<CardGrid>
+  <RecordCard
+    id="TD-0009"
+    title="Notifications go to the bus"
+    description="What belongs on the bus rather than in a watch."
+    href="../td-0009-notifications-go-to-the-bus/"
+  />
+  <RecordCard
+    id="TD-0013"
+    title="An aggregate is the unit of change"
+    description="Who records the facts and when they are published."
+    href="../td-0013-aggregate-is-the-unit-of-change/"
+  />
+  <RecordCard
+    id="TD-0010"
+    title="Commands return no data"
+    description="Why a request is a facade call, not a message."
+    href="../td-0010-commands-return-no-data/"
+  />
+  <RecordCard
+    id="TD-0015"
+    title="Announcing is not part of the write"
+    description="What these guarantees mean for the command that called publishAll."
+    href="../td-0015-announcing-is-not-part-of-the-write/"
+  />
+  <RecordCard
+    id="TD-0022"
+    title="One event bus per composition root"
+    description="The token, the one instance, and who owns a long-lived subscription."
+    href="../td-0022-one-event-bus-per-composition-root/"
+  />
+</CardGrid>

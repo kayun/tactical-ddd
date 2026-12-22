@@ -1,0 +1,382 @@
+---
+title: Generators own scaffolding
+description: Libraries, domains and the composition root are created by the generators of @tactical-ddd/nx, never by hand. The generator package stays a devDependency and application code never imports it.
+record: TD-0007-generators-own-scaffolding.md
+sidebar:
+  label: Generators own scaffolding
+  attrs:
+    data-record: TD-0007
+---
+
+import { CardGrid } from '@astrojs/starlight/components';
+import RecordCard from '../../../components/RecordCard.astro';
+import RecordMeta from '../../../components/RecordMeta.astro';
+import Signal from '../../../components/Signal.astro';
+
+<RecordMeta enforced={['lint', 'check', 'review']}>
+  `@tactical-ddd/nx` (dev-time) on one side, `@tactical-ddd/core` and the framework bindings (run-time) on the other
+</RecordMeta>
+
+:::tip[In short]
+The structure of a workspace is created by **generators only**: the shared kernel, every domain library and the composition root. A file inside a generated layer may be written by an element generator or by hand. `@tactical-ddd/nx` is a **devDependency**, and no application or library code imports it. The classes that run in the application come from `@tactical-ddd/core` and the framework bindings.
+:::
+
+## The problem
+
+A library in this architecture is more than a folder. To take part in the boundary checks it needs all of the following:
+
+- the tags `scope:*`, `type:*` and, in a domain, `domain:<name>`;
+- a tsconfig the workspace references;
+- a row for its domain in the `@nx/enforce-module-boundaries` rule;
+- a barrel file;
+- for a domain, the facade pair: the interface in `contracts` and the class in `core`.
+
+A library created by hand will miss one of them. Nothing fails on that day. The omission shows up weeks later as an import that should have failed lint and did not.
+
+The usual shortcut is to copy a library that works:
+
+```bash
+# ✗ a library made by copying another one
+cp -r libs/orders/core libs/payments/core
+```
+
+```json title="libs/payments/core/project.json"
+{
+  "tags": ["scope:domain", "domain:orders", "type:core"]
+}
+```
+
+The copy keeps `domain:orders`. The boundary rule now treats the payments code as part of orders, and allows every import it exists to forbid. Lint stays green.
+
+There is a second, separate problem. The tooling that creates all this uses `@nx/devkit`, the TypeScript AST API and Node's `fs`. None of them may reach a browser or a mobile bundle.
+
+## The decision
+
+**Structure is created by generators only.**
+
+```bash
+npx nx g @tactical-ddd/nx:shared-kernel
+npx nx g @tactical-ddd/nx:domain orders --directory=libs/orders
+npx nx g @tactical-ddd/nx:composition-root --project=web-app
+```
+
+Where each library goes is the subject of [TD-0019](../td-0019-libraries-are-organised-by-bounded-context/).
+
+**Dev-time and run-time are different packages.**
+
+| Package | When it runs | Where it is declared | Who imports it |
+| --- | --- | --- | --- |
+| `@tactical-ddd/nx` | Dev-time: when a developer or CI runs `nx g` | `devDependencies` | Nobody. It is run, not imported |
+| `@tactical-ddd/core` | Run-time: `Entity`, `ValueObject`, `UseCase`, `DomainError` and the other kernel primitives | `dependencies` | Library and application code |
+| `@tactical-ddd/react`, `@tactical-ddd/vue`, `@tactical-ddd/lit` | Run-time: framework bindings | `dependencies` | `features` libraries and the application |
+
+**A file inside a generated layer has two valid authors.** An element generator (`use-case`, `port`, `adapter`, `resolver`, `interceptor`, `event`) adds files to a library and never rewrites a file the workspace owns. Writing the same file by hand stays valid. Either way the file follows the layering of [TD-0004](../td-0004-inward-dependencies-inside-core/).
+
+## In code
+
+### Creating a context
+
+One run writes the libraries and everything that connects them to the workspace.
+
+```bash
+npx nx g @tactical-ddd/nx:domain payments \
+  --directory=libs/payments \
+  --layers=contracts,core
+```
+
+```json title="libs/payments/core/project.json"
+{
+  "tags": ["scope:domain", "domain:payments", "type:core"]
+}
+```
+
+The same run adds the row of the new context to the boundary rule in the root ESLint config:
+
+```js title="eslint.config.mjs" ins={10-17}
+export default [
+  {
+    files: ['**/*.ts', '**/*.tsx'],
+    rules: {
+      '@nx/enforce-module-boundaries': [
+        'error',
+        {
+          depConstraints: [
+            // the rows already there stay as they are
+            {
+              sourceTag: 'domain:payments',
+              onlyDependOnLibsWithTags: [
+                'domain:payments',
+                'scope:shared',
+                'type:contracts',
+              ],
+            },
+          ],
+        },
+      ],
+    },
+  },
+];
+```
+
+It also writes the facade pair, `PaymentsFacade` in `contracts` and `CorePaymentsFacade` in `core`, the container module that binds one to the other, and both barrel files.
+
+A generator uses the Nx `Tree` for every file operation and calls `formatFiles` last. Nothing reaches the disk until the run ends, so a run is one diff to review, and `--dry-run` lists what the run would write without writing it.
+
+### A generator writes what its output imports
+
+A run never leaves a library that cannot compile because its neighbour is missing.
+
+```bash
+# core imports PaymentsFacade, so contracts is created too
+npx nx g @tactical-ddd/nx:domain payments --directory=libs/payments --layers=core
+
+# an adapter implements a port, so the context's ports library is created too
+npx nx g @tactical-ddd/nx:domain payments \
+  --directory=libs/payments \
+  --layers=infrastructure \
+  --platform=web
+```
+
+| The run writes | It also creates, when missing | Because |
+| --- | --- | --- |
+| `core` | `contracts` | `core` imports `<Name>Facade` from it |
+| `features` under a framework preset | `contracts` | `features` imports `<Name>Facade` from it |
+| `infrastructure-<platform>` | `ports` | Adapters implement the ports declared there ([TD-0024](../td-0024-a-contexts-ports-live-in-its-ports-library/)) |
+
+### Adding a file inside a layer
+
+An element generator adds the new file and the lines that wire it. It changes no existing line of a file the team owns.
+
+```bash
+npx nx g @tactical-ddd/nx:use-case place-order --domain=orders
+```
+
+The run writes `place-order.use-case.ts` and its spec in `libs/orders/core/src/lib/application/use-cases/`, and adds two lines to the module. The module's spec gets a line that resolves the new binding.
+
+```ts title="libs/orders/core/src/lib/orders-core.module.ts" ins={3,8}
+import { OrdersFacade } from '@acme/orders-contracts';
+import { CoreOrdersFacade } from './application/orders.facade';
+import { PlaceOrderUseCase } from './application/use-cases/place-order.use-case';
+
+export const ordersCoreModule = new ContainerModule(
+  (options: ContainerModuleLoadOptions) => {
+    options.bind(OrdersFacade.$).to(CoreOrdersFacade).inSingletonScope();
+    options.bind(PlaceOrderUseCase).toSelf().inSingletonScope();
+  },
+);
+```
+
+When the generator cannot add safely, for example because the module was rewritten into a shape it does not recognise, it writes nothing into that file and logs the lines to add by hand.
+
+"Adds only" has one exception. The `event` generator may append a member to a publisher's fact union ([TD-0022](../td-0022-one-event-bus-per-composition-root/)). Here `OrdersEvent` already exists, so the run appends to it:
+
+```bash
+npx nx g @tactical-ddd/nx:event order-shipped --domain=orders --subscriber=payments
+```
+
+```ts title="libs/orders/contracts/src/lib/events/order-placed.event.ts" del={9} ins={2,10}
+import type { DomainEvent } from '@tactical-ddd/core';
+import type { OrderShipped } from './order-shipped.event';
+
+export type OrderPlaced = DomainEvent<
+  'orders.OrderPlaced',
+  { id: string; occurredAt: string }
+>;
+
+export type OrdersEvent = OrderPlaced;
+export type OrdersEvent = OrderPlaced | OrderShipped;
+```
+
+The edit goes through the TypeScript AST and keeps every member already in the union. Without it the fact would stay outside its union, and the handler that subscribes to it would not compile.
+
+### Fixing a wrong generated file
+
+A defect in generated output is fixed **in the generator**, and the output is generated again. It is not patched project by project.
+
+A patch in each project has two costs. The projects diverge, because each one is patched a little differently. The next generated library brings the defect back, because the generator still writes it.
+
+When the defect is in `@tactical-ddd/nx`, report it or fix it there, and take the release that carries the fix:
+
+```bash
+npx nx migrate @tactical-ddd/nx@latest
+npx nx migrate --run-migrations
+```
+
+When the defect is in a generator the team wrote, fix that generator.
+
+### What is generated for agents stays in sync
+
+The generators also write instructions for coding agents: the architecture guide and copies of the decision records. A wrong instruction that cannot be corrected in existing projects is worse than none. Everything generated for agents therefore carries the version it came from and has a path to refresh it.
+
+```bash
+# write or refresh the record copies and the guide's generated section
+npx nx g @tactical-ddd/nx:agents-context-sync
+
+# in CI: fail when a copy or the section is stale
+npx nx g @tactical-ddd/nx:agents-context-sync --check
+```
+
+```md title="AGENTS.md" wrap
+# Our team's rules
+
+Text outside the markers is the team's. It is never rewritten.
+
+<!-- tactical-ddd:guide:start v0.6.0 sha256:3f9c1a7b2e4d prefix=@acme — generated by @tactical-ddd/nx; edit outside this block, refresh: nx g @tactical-ddd/nx:agents-context-sync -->
+
+The generated section. The next sync replaces everything between the markers.
+
+<!-- tactical-ddd:guide:end -->
+```
+
+| Generated for agents | What marks it as the generator's | On the next sync |
+| --- | --- | --- |
+| The guide's generated section in `AGENTS.md`, or in `CLAUDE.md` when that is the guide in use | The `tactical-ddd:guide` markers, with the plugin version and a digest | The section is rewritten; text outside the markers is kept |
+| Record copies in `docs/adr/td/` | A stamp with the plugin version and a digest | Each copy is rewritten |
+| A library guide: the file at a library's root named like the workspace's guide | The same `tactical-ddd:guide` markers | The section is rewritten; text outside the markers is kept |
+| Skills: the folders named `tactical-ddd-*` in the directory given as `--skillsDirectory` | A stamp | Each folder is re-synced; one the release no longer ships is removed. Any other folder there is never touched |
+
+`nx migrate` to a new release runs the same sync.
+
+:::note[A guide from an earlier release]
+A guide written before the markers existed is brought under them once. An unedited guide is replaced. When the team only appended sections after it, the generated part is replaced and those sections are kept verbatim. A guide edited inside the generated text is left as it is, with a hint.
+:::
+
+### Keeping dev-time out of the bundle
+
+```json title="package.json"
+{
+  "dependencies": {
+    "@tactical-ddd/core": "^0.6.0",
+    "@tactical-ddd/react": "^0.6.0"
+  },
+  "devDependencies": {
+    "@tactical-ddd/nx": "^0.6.0"
+  }
+}
+```
+
+`@tactical-ddd/nx` depends on `@nx/devkit`. An import of it from library or application code puts the Nx tooling on the dependency graph of the bundle. A re-export and a dynamic `import()` count as well, and so does a subpath of the package.
+
+```ts title="apps/web-app/src/app/debug/layer-tag.type.ts" del={1-3} ins={4}
+import { LibraryType } from '@tactical-ddd/nx';
+
+export type LayerTag = `${LibraryType}`;
+export type LayerTag = 'type:contracts' | 'type:core' | 'type:features';
+```
+
+The application declares the few values it shows in its own code. What a class needs at run time, such as `Entity` or `DomainError`, comes from `@tactical-ddd/core`.
+
+## Signals of a violation
+
+Violations come in four kinds. Run-time code imports the dev-time package. A library was made by hand or by copying, so it lacks something a generator would have written: tags, a tsconfig reference, one half of the facade pair. A generated artifact is corrected in the wrong place: patched in each project, or edited where the next sync overwrites it. A generator changes a line it does not own.
+
+<Signal
+  by="lint"
+  rule={{
+    id: '@tactical-ddd/no-dev-time-import',
+    message:
+      'TD-0007: library or application code imports @tactical-ddd/nx, the dev-time generator package installed as a devDependency — keep only what its generators write (nx g @tactical-ddd/nx:…) and import run-time primitives from @tactical-ddd/core',
+  }}
+>
+  Application or library code imports `@tactical-ddd/nx`.
+
+  Remove the import. Take run-time primitives from `@tactical-ddd/core`, and declare any other type or helper in the workspace's own code.
+</Signal>
+
+<Signal by="check" rule={['scope-and-type-tags', 'tsconfig-referenced']}>
+  A library whose `project.json` has no tags, or whose tsconfig is not referenced by the workspace.
+
+  The library was created by hand or by copying. Create it with the generator and move the source files into it.
+</Signal>
+
+<Signal by="check" rule="facade-interface-in-contracts">
+  A domain has a facade implementation in `core` and no interface in its `contracts`, or the interface and no implementation.
+
+  Run the `domain` generator for the missing library: a rerun adds only the libraries that are missing. When both libraries exist, write the missing half by hand.
+</Signal>
+
+<Signal by="check" rule="agents-context-drift">
+  A team rule written between the `tactical-ddd:guide` markers of `AGENTS.md`, or an edit to a stamped copy under `docs/adr/td/`.
+
+  Move the team rule outside the markers, and write a team decision as a record of its own outside `docs/adr/td/`. The next sync replaces both the section and the copies.
+</Signal>
+
+<Signal by="check" rule="agents-context-drift">
+  An edit between the `tactical-ddd:guide` markers of a library's guide, or a hand edit inside a stamped `tactical-ddd-*` skill folder.
+
+  Write the library's own notes outside the markers, and keep a team skill in a folder with another name. The next sync replaces both.
+</Signal>
+
+<Signal by="review">
+  The same manual fix appears in the generated files of several projects.
+
+  Fix the generator and generate again. Report the defect upstream when the generator is `@tactical-ddd/nx`.
+</Signal>
+
+<Signal by="review">
+  A generator run whose diff changes or removes an existing line of a file inside a layer, other than a member appended to a publisher's fact union.
+
+  Treat it as a defect of the generator. A generator that adds a file inside a layer adds lines only, or writes nothing there and logs what to add.
+</Signal>
+
+:::caution[A sync does not merge]
+The sync rewrites a generated section, a stamped record copy and a stamped skill folder as a whole. It does not keep the team's edits inside them. Whatever the team wants to keep belongs outside the markers or in a file the generator does not own.
+:::
+
+## Alternative approaches
+
+<details>
+<summary>Why not copy an existing library and rename it?</summary>
+
+A copy carries whatever was stale in the source, including tags that now name the wrong domain. That mistake fails open: the boundary rule keeps running and guards the wrong thing.
+
+</details>
+
+<details>
+<summary>Why not ship the generators and the runtime classes in one package?</summary>
+
+One package is convenient to publish. It also puts `@nx/devkit` on the run-time dependency graph of every application that imports `Entity`.
+
+</details>
+
+<details>
+<summary>Why not document the folder layout and have no generators?</summary>
+
+Each developer would reproduce a dozen details by hand. A forgotten tag or a missing boundary row raises no error, so the mistake is silent. [TD-0006](../td-0006-boundaries-enforced-by-tags/) explains why.
+
+</details>
+
+## Related records
+
+<CardGrid>
+  <RecordCard
+    id="TD-0001"
+    title="Contracts contain types only"
+    description="The shape the generators scaffold."
+    href="../td-0001-contracts-contain-types-only/"
+  />
+  <RecordCard
+    id="TD-0004"
+    title="Inward dependencies inside core"
+    description="How files inside a generated layer are arranged."
+    href="../td-0004-inward-dependencies-inside-core/"
+  />
+  <RecordCard
+    id="TD-0006"
+    title="Boundaries are enforced by tags"
+    description="What the generator wires up."
+    href="../td-0006-boundaries-enforced-by-tags/"
+  />
+  <RecordCard
+    id="TD-0019"
+    title="Libraries are organised by bounded context"
+    description="Where the generated libraries go."
+    href="../td-0019-libraries-are-organised-by-bounded-context/"
+  />
+  <RecordCard
+    id="TD-0024"
+    title="A context's ports live in its ports library"
+    description="The ports library an infrastructure run brings along."
+    href="../td-0024-a-contexts-ports-live-in-its-ports-library/"
+  />
+</CardGrid>

@@ -1,0 +1,497 @@
+---
+title: One kernel primitive per concept
+description: Every concept in a domain is modelled as exactly one kernel primitive, an Entity, an AggregateRoot, a ValueObject, a DomainError or a UseCase. What the concept is decides which one, not what is convenient at the call site.
+record: TD-0011-one-primitive-per-concept.md
+sidebar:
+  label: One kernel primitive per concept
+  attrs:
+    data-record: TD-0011
+---
+
+import { CardGrid, FileTree } from '@astrojs/starlight/components';
+import RecordCard from '../../../components/RecordCard.astro';
+import RecordMeta from '../../../components/RecordMeta.astro';
+import Signal from '../../../components/Signal.astro';
+
+<RecordMeta enforced={['lint', 'review']}>
+  The `domain` and `application` layers of `<domain>/core`
+</RecordMeta>
+
+:::tip[In short]
+Every concept in a domain is modelled as **exactly one** primitive of `@tactical-ddd/core`: `Entity`, `AggregateRoot`, `ValueObject`, `DomainError` or `UseCase`. The choice follows what the concept **is**, not what is convenient at the call site. Four questions decide it, and each rule then lives in the one primitive that owns it.
+:::
+
+## The problem
+
+A domain layer written without a vocabulary drifts into one shape: interfaces of plain fields, plus functions that work on them.
+
+```ts
+// ✗ fields without rules: any caller can build a credential the domain forbids
+export interface PinCredential {
+  accountId: string;
+  pin: string;
+  failedAttempts: number;
+}
+
+// a screen in libs/auth/features: the only place that knows the minimum length
+if (pinInput.length < 4) {
+  showError('A PIN is at least four digits');
+}
+```
+
+Rules then live wherever they were first needed: a validity check in a use case, a comparison inlined in a screen, a default filled in by a repository. The next person who needs the rule writes a second, slightly different copy. The type system permits all of it, so nothing objects until a bug reaches a user.
+
+The example is a real case. The minimum length of a PIN existed only in the UI, so every other caller could create a credential the domain considered impossible.
+
+`@tactical-ddd/core` ships the primitives for this: `Entity`, `ValueObject`, `DomainError` and `UseCase`, plus `AggregateRoot`, which is an entity. Their API says what each one does, not when to reach for it. Two of them overlap where modelling is hardest: whether a concept is defined by _who it is_ or by _what it holds_.
+
+## The decision
+
+Every concept in a domain is modelled as exactly one primitive.
+
+| Primitive | Model a concept as this when… | Lives in | Compared by |
+| --- | --- | --- | --- |
+| `Entity` | it stays itself while its attributes change, and something must find it again | `domain` | identity |
+| `AggregateRoot` | it is an entity that also owns invariants across the objects inside its boundary | `domain` | identity |
+| `ValueObject` | it is fully described by its attributes, and equal attributes are interchangeable | `domain` | all attributes |
+| `DomainError` | a rule was broken and the caller must not proceed | `domain` | — |
+| `UseCase` | it is one thing the application does, entered from outside the layer | `application` | — |
+
+Four questions decide it:
+
+1. **Does it stay itself when every field changes?** Yes: an `Entity`. A PIN credential whose failed-attempt counter moved is still that account's credential.
+2. **Are two instances with equal fields interchangeable?** Yes: a `ValueObject`. Any `Pin.create('1234')` can replace any other. Money, a date range and a policy behave the same way.
+3. **Is this "not allowed" rather than "did not work"?** A `DomainError`, thrown where the invariant lives: in `create`, or in the transition that would break it. An infrastructure failure stays an ordinary error, and an expected result is an `Outcome`, not an error.
+4. **Is it a step the outside world asks for?** A `UseCase` with one `execute`, which orchestrates entities, value objects and ports.
+
+Two boundaries keep the set honest:
+
+- **A DTO is not a value object.** A shape carried across a boundary belongs in `contracts` and has no behaviour ([TD-0001](../td-0001-contracts-contain-types-only/)). A value object lives in `domain`, validates itself and answers questions about itself. The same data may exist as both, with a mapping between them.
+- **Not every string needs a wrapper.** Introduce a value object when there is a rule to enforce, behaviour to attach, or a real risk of confusing two values of the same primitive type: two ids, an amount and a count. Otherwise a type alias is the honest answer.
+
+The file name states the role ([TD-0023](../td-0023-a-files-role-is-in-its-name/)), so a reader does not have to open a file to learn which primitive it holds.
+
+<FileTree>
+
+- libs/auth/core/src/lib
+  - domain
+    - entities
+      - pin-credential.entity.ts one `Entity`
+    - aggregates/ one `AggregateRoot` per `*.aggregate.ts`
+    - value-objects
+      - pin.value-object.ts one `ValueObject`
+    - errors
+      - invalid-pin.error.ts one `DomainError`
+  - application
+    - use-cases
+      - verify-pin.use-case.ts one `UseCase`
+
+</FileTree>
+
+The events an aggregate root records are [TD-0013](../td-0013-aggregate-is-the-unit-of-change/), the bus that carries them is [TD-0014](../td-0014-the-bus-carries-facts-only/), and the repository roles are [TD-0012](../td-0012-what-a-repository-is/).
+
+## In code
+
+### A value object validates itself
+
+A value object is immutable and is built through a static `create`. The constructor is private, so no instance exists that `create` did not check.
+
+```ts title="libs/auth/core/src/lib/domain/value-objects/pin.value-object.ts"
+import { ValueObject } from '@tactical-ddd/core';
+
+import { InvalidPinError } from '../errors/invalid-pin.error';
+
+export class Pin extends ValueObject {
+  private constructor(readonly value: string) {
+    super();
+  }
+
+  static create(raw: string): Pin {
+    if (!/^\d{4,}$/.test(raw)) {
+      throw new InvalidPinError();
+    }
+
+    return new Pin(raw);
+  }
+
+  // A derived answer about the value itself.
+  get isRepeatedDigit(): boolean {
+    return new Set(this.value).size === 1;
+  }
+}
+```
+
+`equals` comes from the base class and compares all attributes: `Pin.create('1234').equals(Pin.create('1234'))` is `true`. The getter is computed from the attribute, so it takes no part in the comparison.
+
+The minimum length now holds for every caller: `Pin.create('12')` throws. A use case that receives a `Pin` has nothing left to validate.
+
+### A domain error names itself
+
+```ts title="libs/auth/core/src/lib/domain/errors/invalid-pin.error.ts"
+import { DomainError } from '@tactical-ddd/core';
+
+export class InvalidPinError extends DomainError {
+  constructor() {
+    super('InvalidPinError', 'A PIN is at least four digits');
+  }
+}
+```
+
+The name is passed as a string. Minifiers rewrite class names, so a name read from the class would be noise in a production log.
+
+The `domain` layer throws no bare `Error`:
+
+```ts title="libs/auth/core/src/lib/domain/value-objects/pin.value-object.ts" del={3} ins={4}
+static create(raw: string): Pin {
+  if (!/^\d{4,}$/.test(raw)) {
+    throw new Error('PIN is too short');
+    throw new InvalidPinError();
+  }
+
+  return new Pin(raw);
+}
+```
+
+A `DomainError` always means "this is not allowed". A caller tells it from an infrastructure failure with one `instanceof DomainError` check. A result the caller is expected to branch on, such as a wrong PIN, is not thrown at all: the use case returns an `Outcome` ([TD-0010](../td-0010-commands-return-no-data/)).
+
+### An entity keeps its identity and owns its rules
+
+An entity takes its identity in the constructor and exposes behaviour, not setters. `equals` comes from the base class and compares the identity.
+
+```ts title="libs/auth/core/src/lib/domain/entities/pin-credential.entity.ts"
+import { Entity } from '@tactical-ddd/core';
+
+const MAX_FAILED_ATTEMPTS = 3;
+
+export class PinCredential extends Entity {
+  constructor(
+    accountId: string,
+    readonly pin: Pin,
+    readonly failedAttempts = 0,
+  ) {
+    super(accountId); // the identity
+  }
+
+  get isLocked(): boolean {
+    return this.failedAttempts >= MAX_FAILED_ATTEMPTS;
+  }
+
+  get attemptsRemaining(): number {
+    return MAX_FAILED_ATTEMPTS - this.failedAttempts;
+  }
+
+  matches(candidate: Pin): boolean {
+    return this.pin.equals(candidate);
+  }
+
+  registerFailure(): PinCredential {
+    return this.next(this.failedAttempts + 1);
+  }
+
+  registerSuccess(): PinCredential {
+    return this.next(0);
+  }
+
+  private next(failedAttempts: number): PinCredential {
+    if (this.isLocked) {
+      throw new CredentialLockedError(); // the transition would break the rule
+    }
+
+    return new PinCredential(this.id, this.pin, failedAttempts);
+  }
+}
+```
+
+```ts
+const credential = new PinCredential('account-7', Pin.create('1234'));
+const afterFailure = credential.registerFailure();
+
+afterFailure.equals(credential); // true: the same credential in a new state
+```
+
+Here a change returns a new instance. An entity that mutates its own fields is as valid. The base class does not decide it, because the `id` carries the identity, not the state.
+
+### An aggregate root guards a whole boundary
+
+An `AggregateRoot` is an entity that also owns the rules across the objects inside its boundary. A limit on the number of lines belongs to no single line, so the order holds it.
+
+```ts title="libs/orders/core/src/lib/domain/aggregates/order.aggregate.ts"
+export class Order extends AggregateRoot<string, OrderLineAddedEvent> {
+  private readonly lines: OrderLine[] = [];
+
+  constructor(id: string) {
+    super(id);
+  }
+
+  addLine(line: OrderLine): void {
+    if (this.lines.length >= MAX_LINES) {
+      throw new TooManyLinesError();
+    }
+
+    this.lines.push(line);
+    this.recordEvent({ type: 'orders.OrderLineAdded', orderId: this.id });
+  }
+}
+```
+
+The root records the event and publishes nothing. What happens to the recorded events is [TD-0013](../td-0013-aggregate-is-the-unit-of-change/).
+
+### A use case is one step
+
+A use case implements `UseCase<TArgs, TResult>` and has one `execute`. It receives ports by injection and composes **other use cases**. It never injects the facade of its own domain: the facade is the outward surface only ([TD-0002](../td-0002-facade-is-the-only-public-surface/)).
+
+```ts title="libs/auth/core/src/lib/application/use-cases/verify-pin.use-case.ts"
+@injectable()
+export class VerifyPinUseCase implements UseCase<
+  [accountId: string, pin: string],
+  Promise<VerifyPinOutcome>
+> {
+  constructor(
+    @inject(PinCredentialRepositoryPort.$)
+    private readonly credentials: PinCredentialRepositoryPort,
+    @inject(LockAccountUseCase)
+    private readonly lockAccount: LockAccountUseCase,
+  ) {}
+
+  async execute(accountId: string, pin: string): Promise<VerifyPinOutcome> {
+    const credential = await this.credentials.findById(accountId);
+    if (!credential) {
+      throw new PinNotSetError(); // not allowed: a DomainError
+    }
+
+    const matched = credential.matches(Pin.create(pin));
+    const next = matched
+      ? credential.registerSuccess()
+      : credential.registerFailure();
+    await this.credentials.save(next);
+
+    if (matched) {
+      return outcome(VerifyStatus.Verified); // expected: an Outcome
+    }
+    if (next.isLocked) {
+      await this.lockAccount.execute(accountId); // another use case
+    }
+
+    return outcome(VerifyStatus.Rejected, {
+      attemptsRemaining: next.attemptsRemaining,
+    });
+  }
+}
+```
+
+The use case holds no rule of its own. The format of a PIN is in `Pin.create`, the lock is in `PinCredential`, and the use case orders the steps.
+
+### DTOs and stored shapes are mapped at the edges
+
+A repository deals in entities and value objects. The mapping between the stored snapshot and the object belongs to the adapter, so the shape of the storage never dictates the shape of the domain.
+
+```ts title="libs/auth/core/src/lib/infrastructure/repositories/stored-pin-credential.repository.ts"
+// The stored shape. It does not leave this file.
+type PinCredentialSnapshot = Readonly<{
+  account_id: string;
+  pin: string;
+  failed_attempts: number;
+}>;
+
+const toSnapshot = (credential: PinCredential): PinCredentialSnapshot => ({
+  account_id: credential.id,
+  pin: credential.pin.value,
+  failed_attempts: credential.failedAttempts,
+});
+
+const toCredential = (snapshot: PinCredentialSnapshot): PinCredential =>
+  new PinCredential(
+    snapshot.account_id,
+    Pin.create(snapshot.pin),
+    snapshot.failed_attempts,
+  );
+```
+
+`findById` and `save` of the repository adapter call these two functions. The use case sees a `PinCredential` and never the snapshot.
+
+The same holds on the `contracts` side. A value object does not move to `contracts` because another context needs its data. The DTO is declared there, and the value object stays in `domain`:
+
+```ts title="libs/orders/contracts/src/lib/dto/money.dto.ts" del={1-3} ins={4-7}
+export class Money extends ValueObject {
+  // cents, currency, create, add
+}
+export interface MoneyDto {
+  readonly cents: number;
+  readonly currency: string;
+}
+```
+
+A use case maps between the two: it calls `Money.create(dto.cents, dto.currency)` on the way in and fills a `MoneyDto` from the fields of the value object on the way out.
+
+## Not yet in the kernel
+
+The set of primitives is deliberately small. It grows when a need is proven. A primitive earns its place in the kernel in one of three ways:
+
+- It **describes the whole** of what it names.
+- **Code is written against it**: a decorator, a shared test double, generated wiring.
+- It **makes a wrong use impossible**. This is the strongest of the three: a bound that refuses to compile teaches faster than any document. `Repository<TokenSetDto>` does not compile, because a DTO is not an entity.
+
+A type that covers only a part of a surface is a vocabulary, not a structure. A vocabulary costs an import and a rename and prevents no mistake.
+
+One primitive is planned. It is named here so that the gap is visible and is not filled ad hoc:
+
+- **Specification**: a named, composable predicate. The need appears when the same filter is duplicated between a repository and a use case.
+
+The kernel exports no such type today. When one lands, the record gains its criteria. The question the record answers stays the same: which primitive fits a concept.
+
+## Signals of a violation
+
+The violations fall into three kinds. A rule lives outside the primitive that owns it: an entity that only stores fields, a check in a use case, a comparison written by hand. The wrong primitive was chosen: a value object with an identity, a bare `Error` for a broken rule, a `DomainError` for a failed network call. A primitive is in the wrong place: a value object in `contracts`, a DTO with behaviour, a `*Service` class where use cases belong.
+
+<Signal
+  by={['lint', 'review']}
+  rule={{
+    id: '@tactical-ddd/domain-throws-domain-error',
+    message:
+      'TD-0011: a bare Error thrown in the domain layer, where a broken rule is a DomainError — throw a DomainError subclass declared in core/src/lib/domain/errors/',
+  }}
+>
+  `throw new Error` inside `domain`, or a `DomainError` thrown for an infrastructure failure.
+
+  Lint reports the bare `Error`; a `DomainError` that wraps a network or storage failure is left to review. Throw a named `DomainError` subclass for a broken rule, and let an infrastructure failure stay an ordinary error.
+</Signal>
+
+<Signal
+  by={['lint', 'review']}
+  rule={{
+    id: '@tactical-ddd/contracts-types-only',
+    message:
+      'TD-0011: a value object exported from a contracts library — move it to core/src/lib/domain/ and export a type or interface of its shape from contracts',
+  }}
+>
+  A DTO that grew methods, or a value object exported from `contracts`.
+
+  Lint reports the exported class that extends `ValueObject`; a DTO with methods is left to review. Keep the behaviour in a value object in `core/src/lib/domain/`, keep a plain shape in `contracts`, and map between the two.
+</Signal>
+
+<Signal by="review">
+  An entity with nothing but getters and setters, while the rules that belong to it live in a use case.
+
+  Move each rule into a method of the entity and remove the setters.
+</Signal>
+
+<Signal by="review">
+  Validation performed in a use case that a `create` could have made impossible.
+
+  Move the check into the `create` of the value object or the entity. The use case then receives an object that is already valid.
+</Signal>
+
+<Signal by="review">
+  A hand-written `equals`, or two value objects compared field by field at the call site.
+
+  Delete the comparison and call the `equals` of the base class.
+</Signal>
+
+<Signal by="review">
+  A value object with an `id`, or an entity whose identity is a field the caller is expected to compare.
+
+  Ask the first two questions again. A concept with an identity is an `Entity`: pass the identity to `super(id)` and compare with `equals`. A concept without one is a `ValueObject` and has no `id`.
+</Signal>
+
+<Signal by="review">
+  A class named `*Service` or `*Manager` that holds several unrelated public methods.
+
+  Split it into use cases, one `execute` each. The facade delegates to them.
+</Signal>
+
+## Alternative approaches
+
+<details>
+<summary>Why not keep plain types and put the logic into functions and services?</summary>
+
+This is the state the record exists to prevent. Invariants cannot be enforced, because nothing stops code from constructing a value the domain considers impossible.
+
+</details>
+
+<details>
+<summary>Why not make everything an entity?</summary>
+
+It gives an identity to concepts that have none and makes equality meaningless. Two amounts of `100 EUR` are the same amount, but as entities they would differ by id.
+
+</details>
+
+<details>
+<summary>Why not make everything a value object?</summary>
+
+It loses what repositories, sessions and audit trails need: a stable identity across change. Every state transition becomes "a different object".
+
+</details>
+
+<details>
+<summary>Why not extend the base classes of the ORM or the framework?</summary>
+
+It ties the domain to infrastructure that the layer is not allowed to import ([TD-0004](../td-0004-inward-dependencies-inside-core/)).
+
+</details>
+
+<details>
+<summary>Why not write one `Service` class per domain area instead of use cases?</summary>
+
+A service class has no entry-point contract. Its granularity drifts, and the facade ends up delegating to methods whose scope nobody agreed on.
+
+</details>
+
+<details>
+<summary>Why not throw an exception for every refusal?</summary>
+
+It turns routine branching into `try`/`catch` and blurs the line that the `DomainError` check exists to draw. An expected result is an `Outcome` ([TD-0010](../td-0010-commands-return-no-data/)).
+
+</details>
+
+## Related records
+
+<CardGrid>
+  <RecordCard
+    id="TD-0001"
+    title="Contracts contain types only"
+    description="Why DTOs and value objects live in different layers."
+    href="../td-0001-contracts-contain-types-only/"
+  />
+  <RecordCard
+    id="TD-0004"
+    title="Inward dependencies inside core"
+    description="Where each primitive sits inside core."
+    href="../td-0004-inward-dependencies-inside-core/"
+  />
+  <RecordCard
+    id="TD-0002"
+    title="The facade is the only public surface"
+    description="How use cases reach the outside world."
+    href="../td-0002-facade-is-the-only-public-surface/"
+  />
+  <RecordCard
+    id="TD-0010"
+    title="Commands return no data"
+    description="Expected outcomes versus thrown domain errors."
+    href="../td-0010-commands-return-no-data/"
+  />
+  <RecordCard
+    id="TD-0012"
+    title="A repository is identity, not storage"
+    description="The repository roles the kernel declares."
+    href="../td-0012-what-a-repository-is/"
+  />
+  <RecordCard
+    id="TD-0013"
+    title="An aggregate is the unit of change"
+    description="AggregateRoot and the events it records."
+    href="../td-0013-aggregate-is-the-unit-of-change/"
+  />
+  <RecordCard
+    id="TD-0014"
+    title="The bus carries facts only"
+    description="The bus that carries those events."
+    href="../td-0014-the-bus-carries-facts-only/"
+  />
+  <RecordCard
+    id="TD-0023"
+    title="A file's role is in its name"
+    description="The file-name suffix of each primitive."
+    href="../td-0023-a-files-role-is-in-its-name/"
+  />
+</CardGrid>

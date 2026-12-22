@@ -1,0 +1,365 @@
+---
+title: Между доменами — через contracts
+description: У каждого элемента данных один домен-владелец. Остальные домены вызывают фасад владельца или реагируют на его события, объявленные в его contracts, а бизнес-код никогда не переезжает в Shared Kernel.
+record: TD-0003-cross-domain-through-contracts.md
+sidebar:
+  label: Между доменами — через contracts
+  attrs:
+    data-record: TD-0003
+---
+
+import { CardGrid, FileTree } from '@astrojs/starlight/components';
+import RecordCard from '../../../../components/RecordCard.astro';
+import RecordMeta from '../../../../components/RecordMeta.astro';
+import Signal from '../../../../components/Signal.astro';
+
+<RecordMeta enforced={['check', 'review']}>
+  Все библиотеки `scope:domain`. Это правило, которое не пускает бизнес-код в Shared Kernel
+</RecordMeta>
+
+:::tip[Коротко]
+У каждого элемента данных **один домен-владелец**. Домен, которому нужны эти данные, вызывает фасад владельца. Домен, который должен отреагировать на изменение, подписывается на событие владельца. Фасад и события объявлены в `contracts` владельца. Данные, у которых нет владельца, — это недостающий ограниченный контекст, а не повод класть бизнес-код в `shared/*`.
+:::
+
+## Проблема
+
+Рано или поздно двум доменам нужны одни и те же данные. `orders` показывает заказ, а `payments` нужна сумма этого заказа, чтобы списать деньги с карты. Самый дешёвый на вид ход — поднять запрос к серверу, DTO или весь репозиторий в Shared Kernel, чтобы ни один домен их не дублировал:
+
+```ts title="libs/shared/infrastructure/src/lib/orders-api.adapter.ts"
+// ✗ эндпоинт и бизнес-DTO в Shared Kernel
+export type OrderDto = { id: string; total: number; status: string };
+
+export const fetchOrder = (id: string): Promise<OrderDto> =>
+  fetch(`/api/orders/${id}`).then((response) => response.json());
+```
+
+Линтер этот файл пропускает: домену можно импортировать библиотеку `scope:shared`. Расплата приходит позже.
+
+- **Shared Kernel становится узлом, через который проходит всё.** В нём появляются эндпоинты и бизнес-словарь, и от него зависит каждый домен.
+- **Изменение общего DTO — это изменение всего рабочего пространства.** Все потребители должны измениться в одном коммите.
+- **Один DTO обязан подойти каждому потребителю.** Он разрастается до объединения всех их потребностей, хотя два контекста вправе видеть одну и ту же сущность по-разному.
+
+Дублирование, из-за которого всё началось, — только симптом. Если два домена запрашивают один и тот же ресурс, значит, у данных нет владельца.
+
+## Решение
+
+У каждого элемента данных ровно один домен-владелец. Другой домен может воспользоваться данными двумя способами, и оба идут через библиотеку `contracts` владельца.
+
+| Что домену нужно от владельца | Как он это получает | Где объявлено |
+| --- | --- | --- |
+| Ответ сейчас: сами данные | Внедряет `<Owner>Facade.$` и вызывает фасад | `libs/<owner>/contracts/src/lib/interfaces/` |
+| Узнать, что что-то произошло | Подписывается на событие домена-владельца | `libs/<owner>/contracts/src/lib/events/` |
+
+Оба способа работают благодаря Composition Root. Он загружает модуль `core` владельца, который привязывает фасад, и привязывает единственную шину событий.
+
+<FileTree>
+
+- libs
+  - orders владеет заказом
+    - contracts/src/lib
+      - interfaces
+        - **orders-facade.interface.ts** то, что вызывает другой домен
+    - core/ эндпоинты, запросы и ключи кэша orders, всё внутреннее
+  - payments владеет платежом
+    - contracts/src/lib
+      - interfaces
+        - payments-facade.interface.ts
+      - events
+        - **payment-captured.event.ts** то, на что реагирует другой домен
+    - core/ импортирует `@acme/orders-contracts` и никогда — `@acme/orders-core`
+  - shared/ ни эндпоинтов, ни бизнес-DTO, ни терминов домена
+
+</FileTree>
+
+Если данными не владеет ни один существующий домен, не хватает ограниченного контекста. Создайте новый домен генератором. Модуль в `shared/*`, который знает о бизнесе, решением не бывает.
+
+## В коде
+
+### Потребность в данных — вызов фасада
+
+Владелец публикует чтение в своём фасаде.
+
+```ts title="libs/orders/contracts/src/lib/interfaces/orders-facade.interface.ts"
+import type { Command, Facade, Query, ServiceToken } from '@tactical-ddd/core';
+
+export type OrdersFacade = Facade<{
+  queries: { orderTotal(orderId: string): Query<OrderTotalDto> };
+  commands: { placeOrder(input: PlaceOrderDto): Command };
+}>;
+
+export const OrdersFacade = {
+  $: Symbol.for('orders/OrdersFacade') as ServiceToken<OrdersFacade>,
+};
+```
+
+Потребитель внедряет токен. Он импортирует `@acme/orders-contracts` и больше ничего из `orders`.
+
+```ts title="libs/payments/core/src/lib/application/use-cases/pay-order.use-case.ts"
+import type { UseCase } from '@tactical-ddd/core';
+import { inject, injectable } from 'inversify';
+
+import { OrdersFacade } from '@acme/orders-contracts';
+
+import { ChargeCardPort } from '../ports/charge-card.port';
+
+@injectable()
+export class PayOrderUseCase implements UseCase<[string], Promise<void>> {
+  constructor(
+    @inject(OrdersFacade.$) private readonly orders: OrdersFacade,
+    @inject(ChargeCardPort.$) private readonly chargeCard: ChargeCardPort,
+  ) {}
+
+  async execute(orderId: string): Promise<void> {
+    const { amount, currency } = await this.orders.orderTotal(orderId);
+    await this.chargeCard.resolve({ orderId, amount, currency });
+  }
+}
+```
+
+`paymentsCoreModule` не привязывает `OrdersFacade.$`. Composition Root загружает в тот же контейнер `ordersCoreModule`, и токен привязывает этот модуль.
+
+Переиспользование через фасад владельца убирает и лишнюю работу во время выполнения. Один путь в коде — это один ключ кэша, а значит, один запрос к серверу. Две внутренние копии одного и того же запроса — это два запроса.
+
+### Уведомление — это событие
+
+`orders` показывает, оплачен ли заказ, поэтому должен узнать, что платёж проведён. `payments` не вызывает ради этого `orders`. Он публикует факт, а `orders` подписывается. Оба файла пишет генератор `event`. Полезную нагрузку и тело обработчика дописывают после него.
+
+```sh
+npx nx g @tactical-ddd/nx:event payment-captured \
+  --domain=payments --subscriber=orders --handler=refresh-order
+```
+
+Событие — это тип в `contracts` издателя:
+
+```ts title="libs/payments/contracts/src/lib/events/payment-captured.event.ts"
+import type { DomainEvent } from '@tactical-ddd/core';
+
+export type PaymentCaptured = DomainEvent<
+  'payments.PaymentCaptured',
+  { orderId: string; paymentId: string }
+>;
+
+export type PaymentsEvent = PaymentCaptured;
+```
+
+Подписчик — обработчик в собственном `core`. Он внедряет шину, типизированную событиями издателя, и запускает use case своего домена.
+
+```ts title="libs/orders/core/src/lib/application/event-handlers/refresh-order-on-payment-captured.event-handler.ts"
+import type { Unsubscribe } from '@tactical-ddd/core';
+import { inject, injectable } from 'inversify';
+
+import type { PaymentsEvent } from '@acme/payments-contracts';
+import { EventBus } from '@acme/shared-contracts';
+
+import { RefreshOrderUseCase } from '../use-cases/refresh-order.use-case';
+
+@injectable()
+export class RefreshOrderOnPaymentCapturedEventHandler {
+  constructor(
+    @inject(EventBus.$) private readonly bus: EventBus<PaymentsEvent>,
+    @inject(RefreshOrderUseCase) private readonly refresh: RefreshOrderUseCase,
+  ) {}
+
+  start(): Unsubscribe {
+    return this.bus.on('payments.PaymentCaptured', ({ orderId }) =>
+      this.refresh.execute(orderId),
+    );
+  }
+}
+```
+
+События идут по единственной шине, которую Composition Root привязывает к `EventBus.$`. Ни один домен не создаёт собственную шину ([TD-0022](../td-0022-one-event-bus-per-composition-root/)).
+
+:::note[Вызов фасада или событие?]
+Синхронная потребность в данных — это вызов фасада: вызывающий код не может продолжить без ответа. Однонаправленное уведомление — это событие: издатель не знает, кто его слушает, и никого не ждёт.
+:::
+
+### Ключи кэша и эндпоинты остаются у владельца
+
+Ключи кэша, SQL, эндпоинты и способ построения запроса — внутреннее дело домена-владельца. Общий ключ, которым один домен сбрасывает запись кэша другого, это нарушает:
+
+```ts
+// ✗ libs/shared/utils/src/lib/cache-keys.ts: ключ, о котором договорились два домена
+export const orderCacheKey = (orderId: string): string => `orders/${orderId}`;
+
+// ✗ libs/payments/core: payments сбрасывает запись, которой владеет orders
+await this.cache.remove(orderCacheKey(orderId));
+```
+
+Домен, чья запись устарела, подписывается на событие другого домена и сам инвалидирует свой ключ. Обработчик выше запускает такой use case:
+
+```ts title="libs/orders/core/src/lib/application/use-cases/refresh-order.use-case.ts"
+@injectable()
+export class RefreshOrderUseCase implements UseCase<[string], Promise<void>> {
+  constructor(@inject(OrderCachePort.$) private readonly cache: OrderCachePort) {}
+
+  async execute(orderId: string): Promise<void> {
+    // Ключ строит адаптер этого порта. Оба остаются внутри orders.
+    await this.cache.invalidate(orderId);
+  }
+}
+```
+
+`payments` ничего не знает о кэше `orders`, а строка ключа встречается в одной библиотеке.
+
+### Два фасада, которые внедряют друг друга
+
+Пусть `orders` запрашивает у `payments` статус платежа через `PaymentsFacade`, а `payments` уже запрашивает у `orders` сумму заказа.
+
+```ts
+// ✗ каждый core внедряет фасад другого домена
+
+// libs/payments/core/src/lib/application/use-cases/pay-order.use-case.ts
+@injectable()
+export class PayOrderUseCase {
+  constructor(@inject(OrdersFacade.$) private readonly orders: OrdersFacade) {}
+}
+
+// libs/orders/core/src/lib/application/use-cases/find-order.use-case.ts
+@injectable()
+export class FindOrderUseCase {
+  constructor(
+    @inject(PaymentsFacade.$) private readonly payments: PaymentsFacade,
+  ) {}
+}
+```
+
+Каждая библиотека по-прежнему импортирует только чужой `contracts`, поэтому цикла проектов нет. Сбой происходит во время выполнения. Чтобы собрать `OrdersFacade`, контейнеру нужен `FindOrderUseCase`, затем `PaymentsFacade`, затем `PayOrderUseCase`, затем снова `OrdersFacade`, и он падает, когда разрешает первый из двух фасадов.
+
+Исправление — превратить одно из направлений в событие. `payments` сохраняет вызов фасада, потому что ему нужен ответ. `orders` убирает внедрение и узнаёт о платеже из `payments.PaymentCaptured`, как показано выше.
+
+```ts title="libs/orders/core/src/lib/application/use-cases/find-order.use-case.ts" del={5}
+@injectable()
+export class FindOrderUseCase {
+  constructor(
+    @inject(OrderRepositoryPort.$) private readonly orders: OrderRepositoryPort,
+    @inject(PaymentsFacade.$) private readonly payments: PaymentsFacade,
+  ) {}
+}
+```
+
+:::caution[Линтер и граф проектов молчат]
+Ни `nx lint`, ни `nx graph` об этом цикле не сообщают: оба видят две библиотеки `core`, которые зависят от двух библиотек `contracts`. До запуска приложения его ловят только проверка рабочего пространства и спек Composition Root.
+:::
+
+### Спек, который падает в CI
+
+Спек Composition Root собирает контейнер так же, как запуск приложения, разрешает каждый `<Name>Facade.$`, который загружает корень, и освобождает контейнер. Два фасада, которые внедряют друг друга, роняют его в CI, а не на первом экране, которому понадобился один из них.
+
+```ts title="apps/web-app/src/composition-root.spec.ts"
+import { OrdersFacade } from '@acme/orders-contracts';
+import { PaymentsFacade } from '@acme/payments-contracts';
+
+import { initAppContainer } from './composition-root';
+
+describe('composition root', () => {
+  it('resolves every facade it loads and disposes', () => {
+    const app = initAppContainer();
+
+    try {
+      expect(app.container.get(OrdersFacade.$)).toBeDefined();
+      expect(app.container.get(PaymentsFacade.$)).toBeDefined();
+    } finally {
+      app.dispose();
+    }
+  });
+});
+```
+
+Генератор `composition-root` пишет этот спек рядом с корнем, который создаёт:
+
+```sh
+npx nx g @tactical-ddd/nx:composition-root web-app --preset=react
+```
+
+Он делает это в приложении, где есть `jest.config.*`, `vitest.config.*` или `vite.config.*` с блоком `test`, и никогда не пишет поверх существующего спека. Любое другое приложение пишет такой же спек само: то, чей корень написан вручную, или то, у которого не было тест-раннера, когда создавался корень. Спек должен поспевать за корнем: когда корень загружает ещё один домен, спек разрешает ещё один фасад.
+
+### Данные, у которых нет владельца
+
+Пусть `orders` и `payments` оба запрашивают адрес клиента, и ни один из них не является местом, где адрес меняют. Перенос запроса в `shared/*` прячет вопрос. Ответ — новый ограниченный контекст:
+
+```sh
+npx nx g @tactical-ddd/nx:domain customers --directory=libs/customers
+```
+
+После этого оба домена внедряют `CustomersFacade.$`, как любой другой потребитель. Новый контекст получает и свою строку в [карте контекстов](../../concepts/context-map/), которую ведёт команда.
+
+## Признаки нарушения
+
+Нарушения бывают трёх видов. Бизнес-код переезжает в Shared Kernel: общая библиотека называет эндпоинт, бизнес-DTO или термин домена. У данных появляется два владельца: два домена отправляют один и тот же запрос к серверу или договариваются об одном ключе кэша. Два домена спрашивают друг друга: каждый внедряет фасад другого, а у приложения нет спека, который разрешил бы оба фасада до релиза.
+
+<Signal by="check" rule="no-facade-cycle">
+  `@inject(<B>Facade.$)` в файле `core` домена A и `@inject(<A>Facade.$)` в файле `core` домена B.
+
+  Направление, которому нужен ответ, оставить вызовом фасада. Другое направление превратить в событие: один домен его публикует, другой подписывается.
+</Signal>
+
+<Signal by="check" rule="composition-root-spec-exists">
+  У приложения есть Composition Root и тест-раннер, но нет `composition-root.spec.ts`, который разрешает каждый фасад, загружаемый корнем.
+
+  Написать спек рядом с корнем: вызвать `initAppContainer()`, разрешить каждый `<Name>Facade.$`, который загружает корень, и вызвать `dispose()`.
+</Signal>
+
+<Signal by="review">
+  Библиотека `shared/*` упоминает путь эндпоинта, бизнес-DTO или термин домена в имени типа.
+
+  Перенести код в домен, который владеет данными. Если ими не владеет ни один домен, создать его генератором `domain`.
+</Signal>
+
+<Signal by="review">
+  Один и тот же запрос к серверу встречается в репозиториях двух доменов.
+
+  Решить, какой домен владеет данными. Другой домен удаляет свою копию и вызывает фасад владельца.
+</Signal>
+
+<Signal by="review">
+  Два домена ссылаются на одну и ту же строку ключа кэша.
+
+  Оставить ключ в домене, который владеет записью. Этот домен подписывается на событие другого и инвалидирует запись сам.
+</Signal>
+
+## Альтернативные подходы
+
+<details>
+<summary>Почему не вынести общий запрос и его DTO в библиотеку `shared/api`?</summary>
+
+Линтер это пропускает, потому что теги корректны, но свойство, которое теги защищают, разрушено. Один DTO должен устроить каждого потребителя, поэтому он разрастается до их объединения. Разные контексты вправе видеть одну и ту же сущность по-разному, а общий DTO отнимает у них эту возможность.
+
+</details>
+
+<details>
+<summary>Почему не импортировать `core` другого домена?</summary>
+
+Это не проходит линтер: `A project tagged with "domain:payments" can only depend on libs tagged with "domain:payments", "scope:shared", "type:contracts"`. К тому же потребитель привязывается к реализации, которая вправе меняться.
+
+</details>
+
+<details>
+<summary>Почему не завести общий модуль с ключами кэша, чтобы два домена могли инвалидировать записи друг друга?</summary>
+
+Это зависимость, выраженная строковой константой. Граф зависимостей её не показывает, поэтому два домена связаны, и ни один инструмент об этом не сообщает: худшее из двух миров.
+
+</details>
+
+## Связанные записи
+
+<CardGrid>
+  <RecordCard
+    id="TD-0002"
+    title="Фасад — единственная публичная поверхность"
+    description="Поверхность, которой пользуются потребители домена."
+    href="../td-0002-facade-is-the-only-public-surface/"
+  />
+  <RecordCard
+    id="TD-0005"
+    title="Shared Kernel не знает о бизнесе"
+    description="Что может лежать в Shared Kernel вместо этого."
+    href="../td-0005-shared-kernel-stays-business-agnostic/"
+  />
+  <RecordCard
+    id="TD-0022"
+    title="Одна шина событий на Composition Root"
+    description="Единственная шина, по которой идут события, и место, где объявляется факт."
+    href="../td-0022-one-event-bus-per-composition-root/"
+  />
+</CardGrid>

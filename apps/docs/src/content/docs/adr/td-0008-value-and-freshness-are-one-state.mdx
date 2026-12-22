@@ -1,0 +1,422 @@
+---
+title: Value and freshness are one state
+description: A facade read is either a query that answers once or a watch that keeps answering. A watch carries Loadable, one closed union in which the value and its freshness cannot be separated.
+record: TD-0008-value-and-freshness-are-one-state.md
+sidebar:
+  label: Value and freshness are one state
+  attrs:
+    data-record: TD-0008
+---
+
+import { CardGrid } from '@astrojs/starlight/components';
+import RecordCard from '../../../components/RecordCard.astro';
+import RecordMeta from '../../../components/RecordMeta.astro';
+import Signal from '../../../components/Signal.astro';
+
+<RecordMeta enforced={['lint', 'review']}>
+  Facade methods declared in `<domain>/contracts`, the adapter in `<domain>/core/src/lib/infrastructure/` that builds the `Loadable` they return, and the `ui` and `features` code that consumes them
+</RecordMeta>
+
+:::tip[In short]
+A facade read is one of two kinds. A **query** answers once: a `Promise<T>` that rejects on failure. A **watch** keeps answering, and every answer is a `Loadable<T>`: one closed union of the value and how far it can be trusted right now. Only the adapter of a state port or a query port builds a `Loadable`. No use case, entity or repository port sees one.
+:::
+
+## The problem
+
+A screen that shows data held elsewhere never has only a value. It has a value and how much that value can be trusted right now: nothing yet, something being refreshed, something whose refresh failed.
+
+The tempting model is three independent fields:
+
+```ts
+// ✗ three fields that describe one state
+type BeneficiariesState = {
+  value?: Beneficiary[];
+  isLoading: boolean;
+  error?: Error;
+};
+```
+
+- **It allows combinations that cannot happen**: loading and failed at once, an error with no request in flight.
+- **It leaves the interesting case unnamed.** "There is data and a refresh is running" is a pair of booleans no type mentions.
+- **Every screen derives the rules again, and they drift.** One flashes a spinner over data it already has, the next blanks the list when a refresh fails, a third renders `value!`.
+
+Leaving the state out of the facade is worse. A read typed `Promise<T>` that throws cannot express "still loading", "stale" or "failed, but here is the last value". The screen rebuilds all of it with the cache library's own hook. The library's result type becomes the domain's contract, and replacing the library means editing every screen.
+
+Not every read needs this state. A use case that asks another domain "is a PIN set?" needs one value, once; a stream makes it subscribe, read and unsubscribe. Reads differ by nature, continuous or point-in-time, not by consumer: a state machine may watch, and a screen may ask.
+
+## The decision
+
+A facade declares its methods in three groups, with `Facade` from `@tactical-ddd/core`:
+
+```ts
+// @tactical-ddd/core (the outcome bound of Command is TD-0010's)
+export type Query<TResult> = Promise<TResult>; // the value as of now; rejects on failure
+export type Watch<TValue> = Subscribable<Loadable<TValue>>; // and every later one
+export type Command<TOutcome = void> = Promise<TOutcome>; // nothing, or how it went
+```
+
+A read taken at a point in time is a **query**. It reports failure by rejecting, and `Loadable` never appears on it: a single answer has no freshness to report. Data that is rendered, or reacted to as it changes, is a **watch**. Its state is one closed union from the kernel:
+
+```ts
+export type Loadable<T> =
+  | Readonly<{ status: LoadStatus.Loading }>
+  | Readonly<{ status: LoadStatus.Ready; value: T; stale: boolean }>
+  | Readonly<{ status: LoadStatus.Failed; reason: LoadFailure; value?: T }>;
+```
+
+`LoadFailure` is `{ kind: LoadFailureKind; message: string; cause?: unknown }`. The kind names what the caller can do (`Unavailable`, `Retryable`, `Rejected`, `Unknown`), not where it broke.
+
+One watch carries the first load and every later change, so the screen needs no second flag to tell "loading" from "reloading": `stale` says it. Where the later changes come from (a cache observer, a database change feed, a socket) is the domain's business. The screen cannot tell, and it does not subscribe twice.
+
+**`Loadable` is a boundary type with one owner.**
+
+| Code | What it does with a `Loadable` |
+| --- | --- |
+| The adapter of a state port or a query port, in `core/src/lib/infrastructure/` | Builds it, with the kernel constructors `loading()`, `ready(value, stale?)` and `failed(reason, value?)` |
+| The facade | Returns the port's watch unchanged; may combine another domain's watch into its own projection |
+| `ui` and `features` | Render it; a state machine's context may hold it |
+| Another domain | Destructures it on entry and passes the value inward |
+| An entity, a value object, a use case, a repository port | Never takes or returns one |
+
+## In code
+
+### The contract names the kind of every read
+
+```ts title="libs/beneficiaries/contracts/src/lib/interfaces/beneficiaries-facade.interface.ts"
+export type BeneficiariesFacadeSpec = {
+  queries: { findOne(id: string): Query<Beneficiary | null> };
+  watches: {
+    readonly beneficiaries$: Watch<Beneficiary[]>;
+    observeOne(id: string): Watch<Beneficiary>;
+  };
+  commands: { rename(id: string, name: string): Command };
+};
+
+export type BeneficiariesFacade = Facade<BeneficiariesFacadeSpec>;
+```
+
+- A watch that selects what to watch is a **method** named for observation (`observe*`, `watch*`). Its arguments are part of the call.
+- A watch with nothing to select is a **property** named with `$`, read like the state it is.
+
+### A screen switches on one union
+
+`useWatch` (`@tactical-ddd/react`, `@tactical-ddd/vue`; `WatchController` in `@tactical-ddd/lit`) returns `LoadStatus.Loading` until the first value arrives, so a screen switches on one union and nothing else.
+
+```tsx title="libs/beneficiaries/features/src/lib/beneficiary-list.tsx"
+const facade = useBeneficiariesFacade();
+const state = useWatch(facade.beneficiaries$);
+
+switch (state.status) {
+  case LoadStatus.Loading:
+    return <Spinner />;
+  case LoadStatus.Ready:
+    return <List items={state.value} refreshing={state.stale} />;
+  case LoadStatus.Failed:
+    // Old data beats an empty screen.
+    return state.value === undefined ? (
+      <ErrorView reason={state.reason} />
+    ) : (
+      <List items={state.value} error={state.reason} />
+    );
+}
+```
+
+A property watch is the same source on every read. A method watch returns a new source on every call, and a new source is a new subscription, so the caller memoises it:
+
+```tsx title="libs/beneficiaries/features/src/lib/beneficiary-card.tsx" del={2} ins={3-4}
+const facade = useBeneficiariesFacade();
+const state = useWatch(facade.observeOne(id));
+const source = useMemo(() => facade.observeOne(id), [facade, id]);
+const state = useWatch(source);
+```
+
+`features` is a boundary too. A screen-flow machine may hold a `Loadable` in its context, with no `isLoading` or `error` beside it: the machine is an adapter between domain and screen, not business logic.
+
+### The adapter builds the state
+
+The adapter knows whether a read is running, answered or broke. The state port `BeneficiariesStatePort` (the watch `all$` and `refresh()`) is declared in `core/src/lib/application/ports/`, and its adapter lives in the same library ([TD-0025](../td-0025-a-port-and-its-adapter-have-one-placement-table/)).
+
+```ts title="libs/beneficiaries/core/src/lib/infrastructure/adapters/beneficiaries-state.adapter.ts"
+@injectable()
+export class BeneficiariesStateAdapter implements BeneficiariesStatePort {
+  private readonly refresh$ = new BehaviorSubject<void>(undefined);
+  private last: Beneficiary[] | undefined;
+
+  // Built once.
+  readonly all$: Watch<Beneficiary[]> = this.refresh$.pipe(
+    switchMap(() => this.read()),
+    shareReplay({ bufferSize: 1, refCount: true }),
+  );
+
+  constructor(
+    // ListBeneficiariesPort = Resolver<void, Beneficiary[]> (TD-0016)
+    @inject(ListBeneficiariesPort.$) private readonly list: ListBeneficiariesPort,
+  ) {}
+
+  refresh(): void {
+    this.refresh$.next();
+  }
+
+  // The one function that maps a read into a `Loadable`.
+  private read(): Observable<Loadable<Beneficiary[]>> {
+    return from(this.list.resolve()).pipe(
+      map((value) => ready((this.last = value))),
+      // Only the first read is `loading`; a refresh keeps the value on screen.
+      startWith(
+        this.last === undefined
+          ? loading<Beneficiary[]>()
+          : ready(this.last, true),
+      ),
+      // Caught per read, so a failure never ends the watch.
+      catchError((cause: unknown) => of(failed(unavailable(cause), this.last))),
+    );
+  }
+}
+
+const unavailable = (cause: unknown): LoadFailure => ({
+  kind: LoadFailureKind.Unavailable,
+  message: 'Beneficiaries are unavailable',
+  cause,
+});
+```
+
+- **The mapping is one function, and it calls the constructors.** Nobody writes the `{ status: LoadStatus.Ready, … }` literal by hand.
+- **A watch never terminates on failure.** A transport error becomes `LoadStatus.Failed`, not a call to the observer's `error` callback: that would end the subscription, and the screen would stop updating for good. `catchError` belongs to this adapter.
+- **`failed` keeps the last known value** when there was one. Do not drop it to simplify a branch.
+- **A property watch is built once**, with rxjs by `shareReplay({ bufferSize: 1, refCount: true })`, so every read is the same source.
+- **`stale` means "a refresh is in flight"**, not "past its TTL". With a zero stale time every value is expired on arrival, so a TTL-based flag would be on permanently and tell the user nothing.
+
+:::caution[A cache library stays out of the domain]
+A cache library is named only in `shared/infrastructure`, by an adapter of a port declared in `shared/contracts`; the domain's adapter injects that port. `core` cannot import the library or `shared/infrastructure` ([TD-0018](../td-0018-only-the-composition-root-depends-on-core-and-infrastructure/)), and the port's types name nothing of the library ([TD-0005](../td-0005-shared-kernel-stays-business-agnostic/)).
+:::
+
+### Inside the domain, nothing sees a `Loadable`
+
+The facade returns the port's watch unchanged. Use cases and repository ports return values and throw: `execute(id)` is typed `Promise<Beneficiary | null>`, never `Promise<Loadable<Beneficiary>>`.
+
+```ts title="libs/beneficiaries/core/src/lib/application/beneficiaries.facade.ts"
+get beneficiaries$(): Watch<Beneficiary[]> {
+  return this.state.all$;
+}
+
+findOne(id: string): Query<Beneficiary | null> {
+  return this.find.execute(id);
+}
+```
+
+### Another domain reads the facade
+
+A use case that needs one answer calls a query: `await this.beneficiaries.findOne(id)`. When the facade offers only a watch, the fix is a query, not a `firstValueFrom`-style wrapper that subscribes, waits for the first `ready` and unsubscribes.
+
+A domain that consumes another domain's watch destructures each state on entry. On `Ready` it passes `state.value` to its own logic. `Failed` is a domain decision: log, defer or skip. On `Loading` or a stale value there is usually nothing to do. What goes inward is `T`.
+
+A facade may also **combine** another domain's watch into a watch of its own projection, the one place outside the adapter that calls the constructors:
+
+```ts title="libs/payments/core/src/lib/application/payments.facade.ts"
+const toPayees = (state: Loadable<Beneficiary[]>): Loadable<PayeeDto[]> => {
+  switch (state.status) {
+    case LoadStatus.Loading:
+      return loading();
+    case LoadStatus.Ready:
+      return ready(state.value.map(toPayee), state.stale);
+    case LoadStatus.Failed:
+      return failed(state.reason, state.value?.map(toPayee));
+  }
+};
+```
+
+`CorePaymentsFacade` maps the beneficiaries' watch through this function once and publishes the result as `payees$`. It may not republish a foreign `Loadable<Beneficiary[]>` unchanged: that adds nothing and couples its contract to the other domain's shape. The consumer should subscribe to the owner.
+
+### A consumer that needs part of a facade
+
+Such a consumer types its dependency with a slice of the facade's spec: `QueriesOf<Spec>` (queries and watches, the read-only side), `WatchesOf<Spec>` or `CommandsOf<Spec>`, all from `@tactical-ddd/core`. The spec is then its own type in `contracts`, `<Name>FacadeSpec`, as above.
+
+```ts
+constructor(
+  @inject(BeneficiariesFacade.$)
+  private readonly beneficiaries: QueriesOf<BeneficiariesFacadeSpec>,
+) {}
+```
+
+A slice and a role the facade is the intersection of ([TD-0002](../td-0002-facade-is-the-only-public-surface/)) are narrower types over the same binding. Both are injected with `<Name>Facade.$`, and neither has a token of its own.
+
+## Signals of a violation
+
+Violations come in four kinds. A `Loadable` leaves its boundary: it appears inside the domain, or something other than the adapter builds it. The one state is split or replaced: by flags, by a library's type, by a value read without its status. A read sits in the wrong group. A watch ends on a failure, or is built again on every render or read.
+
+<Signal
+  by="lint"
+  rule={{
+    id: '@tactical-ddd/loadable-by-constructors',
+    message:
+      'TD-0008: { status: LoadStatus.Ready } writes a Loadable by hand — build it with ready(value, stale?) from @tactical-ddd/core',
+  }}
+>
+  A `{ status: LoadStatus.… }` object literal where `loading()`, `ready()` or `failed()` fits.
+
+  Call the kernel constructor in place of the literal.
+</Signal>
+
+<Signal by="review">
+  A `firstValueFrom`-style wrapper around a facade inside `core`.
+
+  The method should have been a query. Declare it in `queries` and call it.
+</Signal>
+
+<Signal by="review">
+  `Loadable` in a use case signature, an entity field, a repository port or a persisted snapshot.
+
+  Return the value and throw on failure. Only the adapter of a state or query port builds a `Loadable`.
+</Signal>
+
+<Signal by="review">
+  `loading()`, `ready(` or `failed(` called in a use case, or in a facade for anything but the projection of another domain's watch.
+
+  Move the call to the adapter of the state or query port. The facade returns its watch unchanged.
+</Signal>
+
+<Signal by="review">
+  `isLoading`, `isFetching` or `error` beside a `Loadable` in props, a context or a machine's context.
+
+  Remove the flags. Read `status`, `stale` and `reason` from the union.
+</Signal>
+
+<Signal by="review">
+  `QueryObserverResult`, `UseQueryResult` or the name of an HTTP client outside `infrastructure`; an import of a cache library anywhere but `shared/infrastructure`.
+
+  Keep the library in a `shared/infrastructure` adapter, behind a port in `shared/contracts` that the domain's adapter injects.
+</Signal>
+
+<Signal by="review">
+  A watch calls the observer's `error` callback, or completes, when a request fails.
+
+  Catch the error per read in the adapter and return `failed(reason, lastValue)`.
+</Signal>
+
+<Signal by="review">
+  A screen reads `state.value` without switching on `status`, or with a `!`.
+
+  Switch on `status` and handle every case.
+</Signal>
+
+<Signal by="review">
+  `useWatch(facade.observeOne(id))` written inline in a component body: a new source, and a new subscription, on every render.
+
+  Memoise the source with `useMemo` over the facade and the arguments.
+</Signal>
+
+<Signal by="review">
+  A command returns `Loadable`, a watch returns a `Promise`, or a query returns a stream.
+
+  Move the member to its group: one answer is a query, a changing state is a watch, and a command returns no data.
+</Signal>
+
+<Signal by="review">
+  A property watch implemented as a getter that builds a new stream on every read, or a `useMemo` around a property watch in a consumer.
+
+  Build the stream once. The consumer then needs no memo.
+</Signal>
+
+## Alternative approaches
+
+<details>
+<summary>Why not keep `value`, `isLoading` and `error` as separate fields?</summary>
+
+The impossible combinations stay representable, and the booleans keep growing (`isLoading`, `isFetching`, `isRefetching`) as new cases appear.
+
+</details>
+
+<details>
+<summary>Why not make every read a `Promise<T>` that throws on failure?</summary>
+
+There is no place for freshness, and a failure discards the last known value. The UI ends up owning the state the domain refused to model.
+
+</details>
+
+<details>
+<summary>Why not make every read a stream?</summary>
+
+It is the mirror mistake. A use case that needs one value subscribes, takes the first `ready` and unsubscribes, at every call site. Reads with no stream behind them (`isPinSet`, `getAccessToken`) get a single-element stream invented for them.
+
+</details>
+
+<details>
+<summary>Why not return the cache library's result type?</summary>
+
+`QueryObserverResult` or `UseQueryResult` makes a third-party type the published contract, spreads the library across every screen and puts a runtime dependency in `contracts`, which [TD-0001](../td-0001-contracts-contain-types-only/) forbids.
+
+</details>
+
+<details>
+<summary>Why not a status field beside an always-optional value?</summary>
+
+`{ status, value?: T }` reads like the union but does not narrow. The compiler stops forcing each case to be handled, which was the point.
+
+</details>
+
+<details>
+<summary>Why not emit loading and failure as events on a bus?</summary>
+
+Ordering and correlation move to the consumer, which reassembles the state by hand: the three loose fields again, one layer further away. [TD-0009](../td-0009-notifications-go-to-the-bus/) says what the bus is for.
+
+</details>
+
+<details>
+<summary>Why not one method that returns both a snapshot and a stream?</summary>
+
+Two ways to read the same data, kept in sync by convention only.
+
+</details>
+
+## Related records
+
+<CardGrid>
+  <RecordCard
+    id="TD-0001"
+    title="Contracts contain types only"
+    description="Why a cache library's result type cannot be the contract."
+    href="../td-0001-contracts-contain-types-only/"
+  />
+  <RecordCard
+    id="TD-0005"
+    title="The shared kernel stays business-agnostic"
+    description="Where the cache adapter lives, behind a shared port."
+    href="../td-0005-shared-kernel-stays-business-agnostic/"
+  />
+  <RecordCard
+    id="TD-0009"
+    title="Notifications go to the bus"
+    description="The other push channel, and how to tell the two apart."
+    href="../td-0009-notifications-go-to-the-bus/"
+  />
+  <RecordCard
+    id="TD-0010"
+    title="Commands return no data"
+    description="The outcome bound of Command, and how a write is read back."
+    href="../td-0010-commands-return-no-data/"
+  />
+  <RecordCard
+    id="TD-0012"
+    title="A repository is identity, not storage"
+    description="The state and query ports; a repository builds no Loadable."
+    href="../td-0012-what-a-repository-is/"
+  />
+  <RecordCard
+    id="TD-0016"
+    title="One resolver per endpoint"
+    description="The resolver a state or query port fills itself from."
+    href="../td-0016-one-resolver-per-endpoint/"
+  />
+  <RecordCard
+    id="TD-0018"
+    title="Only the composition root depends on core and infrastructure"
+    description="Why core cannot import a cache library's adapter."
+    href="../td-0018-only-the-composition-root-depends-on-core-and-infrastructure/"
+  />
+  <RecordCard
+    id="TD-0025"
+    title="One placement table for a port and its adapter"
+    description="Where the adapter that builds Loadable lives."
+    href="../td-0025-a-port-and-its-adapter-have-one-placement-table/"
+  />
+</CardGrid>

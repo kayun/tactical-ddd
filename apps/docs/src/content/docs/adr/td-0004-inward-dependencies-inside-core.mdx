@@ -1,0 +1,426 @@
+---
+title: Inward dependencies inside core
+description: Inside the core library the folders domain, application and infrastructure depend in one direction, inward. A port is declared where it is needed, and a class is an adapter only when it holds a detail of the outside world.
+record: TD-0004-inward-dependencies-inside-core.md
+sidebar:
+  label: Inward dependencies inside core
+  attrs:
+    data-record: TD-0004
+---
+
+import { CardGrid, FileTree } from '@astrojs/starlight/components';
+import RecordCard from '../../../components/RecordCard.astro';
+import RecordMeta from '../../../components/RecordMeta.astro';
+import Signal from '../../../components/Signal.astro';
+
+<RecordMeta enforced={['lint', 'review']}>
+  The three layer folders of `<domain>/core/src/lib` (`domain`, `application`, `infrastructure`): the direction between them, the folder that implements a port, the test for what an adapter is, and the lint rules inside `core`
+</RecordMeta>
+
+:::tip[In short]
+`core` is split into `domain/`, `application/` and `infrastructure/`, and imports go one way: `infrastructure/` may import `application/`, `application/` may import `domain/`, never the reverse. A port is declared where it is **needed**, its adapter lives where it is **implemented**, and DI connects the two. A class is an adapter only when it holds a detail of the outside world. A class that only turns a call into a use case is a way into the domain and lives in `application/`.
+:::
+
+## The problem
+
+The tag rules of `@nx/enforce-module-boundaries` work between libraries, because tags describe projects. Inside one library they have nothing to say. `core` is where that matters most: it is the one library that holds both the business rules and the adapters that serve them.
+
+Without a direction inside `core`, business rules pick up I/O one import at a time:
+
+```ts title="libs/orders/core/src/lib/application/use-cases/place-order.use-case.ts"
+// ✗ the use case names the class that knows the url and the verb
+import {
+  CreateOrderResolver,
+} from '../../infrastructure/resolvers/create-order.resolver';
+```
+
+The code compiles and works, and the promise that `core` can be unit-tested without mounting a framework stops being true.
+
+A second question sits inside the first. "Every implementation of a port goes in `infrastructure/`" reads naturally and is wrong for half the ports. A class that lets the outside world call into the domain implements a port too, and it is not an adapter.
+
+## The decision
+
+`core` has three folders with a strict direction: `domain` ← `application` ← `infrastructure`.
+
+<FileTree>
+
+- libs/orders/core/src/lib
+  - orders-core.module.ts binds each port to its adapter
+  - domain imports nothing else of `core`
+    - entities/
+    - value-objects/
+    - services/
+  - application may import `domain/`
+    - orders.facade.ts
+    - use-cases/
+    - ports/ the ports the use cases need
+  - infrastructure may import `application/` and `domain/`
+    - adapters/
+    - repositories/
+    - resolvers/
+
+</FileTree>
+
+- **`domain/`** holds entities, value objects and domain services. From outside the library it imports only what carries no I/O: the building blocks of `@tactical-ddd/core` (`Entity`, `AggregateRoot`, `ValueObject`, `DomainError`), types from `contracts`, and pure helpers from the shared `utils`.
+- **`application/`** holds the use cases, the facade implementation, the ports those use cases need, and every other way into the domain.
+- **`infrastructure/`** holds the adapters that implement the ports `core` declares.
+
+The `domain` generator creates the three folders. The subfolders are the ones the element generators (`use-case`, `port`, `adapter`, `resolver`) and the file-role table of [TD-0023](../td-0023-a-files-role-is-in-its-name/) use.
+
+**The port's direction decides which folder implements it.** The two directions look alike in a type and belong in different folders.
+
+| Direction | Who calls whom | Examples | Implemented in `core` under |
+| --- | --- | --- | --- |
+| **driven** (outbound) | domain → outside | a repository, a resolver, a serializer | `infrastructure/` |
+| **driving** (inbound) | outside → domain | the facade, a narrow entry a transport declares | `application/` |
+
+**A class is an adapter when it holds a detail of the outside world**: a wire format, a storage layout, a protocol, an SDK call. A resolver knows a url, a verb and the shape of a response. A serializer knows how a snapshot is laid out in JSON. A repository knows under which key and in which shape an aggregate is stored. None of the three changes between a phone, a browser and a Node process, and all three are adapters.
+
+:::note[Two questions, two records]
+Whether a class is an adapter depends on what it **knows**, and this record answers it. Which library an adapter compiles in depends on what it **imports**, and the placement table of [TD-0025](../td-0025-a-port-and-its-adapter-have-one-placement-table/) answers that.
+:::
+
+## In code
+
+### A port in `application/`, its adapter in `infrastructure/`
+
+The use case declares what it needs as a port and injects the port's token. It never imports the class that implements it.
+
+```ts title="libs/orders/core/src/lib/application/ports/create-order.port.ts"
+import type { Resolver, ServiceToken } from '@tactical-ddd/core';
+
+export type CreateOrderInput = Readonly<{ id: string; lines: OrderLineDto[] }>;
+export type CreateOrderPort = Resolver<CreateOrderInput, void>;
+
+export const CreateOrderPort = {
+  $: Symbol.for('orders/CreateOrderPort') as ServiceToken<CreateOrderPort>,
+};
+```
+
+```ts title="libs/orders/core/src/lib/application/use-cases/place-order.use-case.ts" del={1-3, 9} ins={4, 10}
+import {
+  CreateOrderResolver,
+} from '../../infrastructure/resolvers/create-order.resolver';
+import { CreateOrderPort } from '../ports/create-order.port';
+
+@injectable()
+export class PlaceOrderUseCase implements UseCase<[PlaceOrderDto], Promise<void>> {
+  constructor(
+    @inject(CreateOrderResolver) private readonly createOrder: CreateOrderResolver,
+    @inject(CreateOrderPort.$) private readonly createOrder: CreateOrderPort,
+  ) {}
+
+  async execute(dto: PlaceOrderDto): Promise<void> {
+    await this.createOrder.resolve({ id: dto.id, lines: dto.lines });
+  }
+}
+```
+
+The adapter holds the wire detail and imports the port's types from `application/`. That import points inward, so it is allowed.
+
+```ts title="libs/orders/core/src/lib/infrastructure/resolvers/create-order.resolver.ts"
+import type { CreateOrderInput } from '../../application/ports/create-order.port';
+
+@injectable()
+export class CreateOrderResolver extends HttpResolver<CreateOrderInput, void> {
+  protected readonly method = HttpMethod.Post;
+
+  constructor(@inject(HttpTransport.$) transport: HttpTransport) {
+    super(transport);
+  }
+
+  protected url(): string {
+    return '/orders';
+  }
+
+  protected override body(input: CreateOrderInput): unknown {
+    return { id: input.id, lines: input.lines };
+  }
+}
+```
+
+The container module connects the two. It is the only file in `core` that names both sides, and it stands outside the three folders.
+
+```ts title="libs/orders/core/src/lib/orders-core.module.ts"
+export const ordersCoreModule = new ContainerModule((options) => {
+  options.bind(CreateOrderPort.$).to(CreateOrderResolver).inSingletonScope();
+  options.bind(PlaceOrderUseCase).toSelf().inSingletonScope();
+  options.bind(OrdersFacade.$).to(CoreOrdersFacade).inSingletonScope();
+});
+```
+
+### What `domain/` imports
+
+An entity uses the kernel's building blocks, a type from `contracts` and a pure shared helper. This is the intended shape.
+
+```ts title="libs/orders/core/src/lib/domain/entities/order.entity.ts"
+import { Entity } from '@tactical-ddd/core';
+
+import type { OrderLineDto } from '@acme/orders-contracts';
+import { roundToCents } from '@acme/shared-utils';
+
+export class Order extends Entity {
+  constructor(id: string, private readonly lines: readonly OrderLineDto[]) {
+    super(id);
+  }
+
+  get total(): number {
+    return roundToCents(
+      this.lines.reduce((sum, line) => sum + line.price * line.quantity, 0),
+    );
+  }
+}
+```
+
+```ts
+// ✗ I/O in an entity: a client library
+import { QueryClient } from '@tanstack/query-core';
+```
+
+Neither the layer blocks nor the tag rules check this list. The layer blocks reject `application/`, `infrastructure/` and `node:*`. The tag rules of [TD-0006](../td-0006-boundaries-enforced-by-tags/) see the `core` library as a whole, not its folders. An import that brings I/O into `domain/` is a violation all the same: the call belongs to a use case, behind a port.
+
+### A way into the domain lives in `application/`
+
+A transport needs the current access token. It declares a narrow driving port in `shared/contracts`, and the `auth` context answers it.
+
+```ts title="libs/shared/contracts/src/lib/interfaces/access-token-provider.interface.ts"
+import type { ServiceToken } from '@tactical-ddd/core';
+
+export interface AccessTokenProviderPort {
+  accessToken(): Promise<string | null>;
+}
+export const AccessTokenProviderPort = {
+  $: Symbol.for(
+    'shared/AccessTokenProviderPort',
+  ) as ServiceToken<AccessTokenProviderPort>,
+};
+```
+
+The class that implements it holds no url, key, wire shape or SDK call. It turns one call into a use case, which is exactly what the facade does. It is therefore not an adapter, and it lives in `application/`, beside the facade.
+
+```ts title="libs/auth/core/src/lib/application/"
+@injectable()
+export class CoreAccessTokenProvider implements AccessTokenProviderPort {
+  constructor(
+    @inject(GetAccessTokenUseCase)
+    private readonly getAccessToken: GetAccessTokenUseCase,
+  ) {}
+
+  accessToken(): Promise<string | null> {
+    return this.getAccessToken.execute();
+  }
+}
+```
+
+The port is declared in another library, and the placement does not change. `authCoreModule` binds the class on the transport's token:
+
+```ts title="libs/auth/core/src/lib/auth-core.module.ts"
+options.bind(AccessTokenProviderPort.$).to(CoreAccessTokenProvider).inSingletonScope();
+```
+
+### An adapter that imports a platform SDK leaves `core`
+
+A file goes under `infrastructure/` only if it holds a wire format, a storage layout, a protocol or an SDK call. A file that imports a platform SDK leaves `core` altogether. The repository below is an adapter: it knows the key layout and the stored shape of a draft. The keychain call is a second adapter, and it compiles in a platform library.
+
+```ts title="libs/orders/core/src/lib/infrastructure/repositories/stored-draft.repository.ts" del={1} ins={2}
+import * as Keychain from 'react-native-keychain';
+import { DraftStoragePort } from '@acme/orders-ports';
+
+@injectable()
+export class StoredDraftRepository implements DraftRepositoryPort {
+  constructor(
+    @inject(DraftStoragePort.$) private readonly storage: DraftStoragePort,
+  ) {}
+
+  async findById(id: string): Promise<Draft | null> {
+    const stored = await this.storage.read(`drafts/${id}`);
+    return stored === null ? null : draftFromStored(stored);
+  }
+
+  async save(draft: Draft): Promise<void> {
+    await this.storage.write(`drafts/${draft.id}`, draftToStored(draft));
+  }
+}
+```
+
+`DraftStoragePort` is declared in the context's `ports` library. Its adapter, `keychain-draft-storage.adapter.ts`, is in `libs/orders/infrastructure-native/src/lib/` and is the only file that imports the keychain module.
+
+### A use-case test needs no adapter
+
+`application/` depends on ports, so a test passes an object literal. No mocking framework and no real adapter are involved.
+
+```ts title="libs/orders/core/src/lib/application/use-cases/place-order.use-case.spec.ts"
+it('sends the order through the port', async () => {
+  const sent: CreateOrderInput[] = [];
+  const createOrder: CreateOrderPort = {
+    resolve: async (input) => {
+      sent.push(input);
+    },
+  };
+
+  await new PlaceOrderUseCase(createOrder).execute({ id: 'o-1', lines: [] });
+
+  expect(sent).toEqual([{ id: 'o-1', lines: [] }]);
+});
+```
+
+### What lint checks
+
+The `domain` generator writes four `no-restricted-imports` blocks into the `core` library's own ESLint config. Each layer has one block for its sources and one for its specs and tests.
+
+| Files | Rejected imports |
+| --- | --- |
+| `src/lib/domain/**/*.ts`, specs and tests left out | `application/`, `infrastructure/`, `node:*` |
+| `src/lib/domain/**/*.spec.ts`, `*.test.ts` | `application/`, `infrastructure/` |
+| `src/lib/application/**/*.ts`, specs and tests left out | `infrastructure/`, `node:*` |
+| `src/lib/application/**/*.spec.ts`, `*.test.ts` | `infrastructure/` |
+
+- The patterns are written as `../**/infrastructure` and `../**/infrastructure/*`. An import that climbs two or more levels from a nested folder is reported like a sibling import.
+- The source blocks carry the `node:*` pattern of [TD-0021](../td-0021-platform-boundaries-are-tag-rules/) beside the layering patterns, and neither set replaces the other. The spec blocks have no `node:*`, because specs run in Node.
+- A file that reaches a folder of its own library through the workspace alias (`@acme/orders-core`) is reported by `@nx/enforce-module-boundaries`, which rejects every import of a project by its own alias. No absolute pattern is needed.
+
+`nx lint orders-core` reports each of these imports.
+
+:::caution[Without ESLint the folders are a convention]
+A `core` library generated with `--linter=none` has no layer blocks. The three folders are still created, and nothing checks the direction between them.
+:::
+
+## Signals of a violation
+
+Violations come in three kinds. An import points outward: `domain/` or `application/` reaches a folder that depends on it, or an entity imports something that carries I/O. A file sits in the wrong folder: a port is declared beside its adapter, or a way into the domain is filed as an adapter. A platform reaches `core`: a Node built-in, `react-native` or a driver package. A use-case test that cannot run without a real adapter shows the first kind from the test's side.
+
+<Signal
+  by="lint"
+  rule={{
+    id: 'no-restricted-imports',
+    message:
+      "'../../infrastructure/resolvers/create-order.resolver' import is restricted from being used by a pattern. Clean Architecture violation: Application layer cannot import from Infrastructure layer.",
+  }}
+>
+  `nx lint orders-core` reports `no-restricted-imports` with a "Clean Architecture violation" message.
+
+  Turn the import around. The inner layer declares what it needs as a port in `application/ports/`, and the container module binds the adapter to it.
+</Signal>
+
+<Signal
+  by="lint"
+  rule={{
+    id: '@tactical-ddd/domain-imports-kernel-only',
+    message:
+      'TD-0004: a domain/ file imports @tanstack/query-core, which is not @tactical-ddd/core, a type from contracts or the shared utils — put the I/O behind a port in application/ports/ and its adapter under infrastructure/',
+  }}
+>
+  An entity or a value object imports a client library, the shared `infrastructure`, or anything else from outside the library that is not `@tactical-ddd/core`, a type from `contracts` or a pure helper from the shared `utils`.
+
+  Move the call to a use case, behind a port. The entity receives the result as an argument.
+</Signal>
+
+<Signal
+  by="lint"
+  rule={{
+    id: '@tactical-ddd/no-use-case-in-adapter',
+    message:
+      'TD-0004: an infrastructure/ file imports ../application/use-cases/place-order.use-case from application/use-cases/, so it is a way into the domain filed as an adapter — move the class to application/ beside the facade; an adapter holds a wire format, a storage layout, a protocol or an SDK call',
+  }}
+>
+  A file under `libs/*/core/src/lib/infrastructure/` imports from `../application/use-cases/`: the implementation of a driving port filed as an adapter.
+
+  Move the class to `application/`, beside the facade. The container module keeps binding it on the same token.
+</Signal>
+
+<Signal
+  by="lint"
+  rule={{
+    id: '@tactical-ddd/platform-free-layers',
+    message:
+      'TD-0004: react-native-keychain is a platform SDK imported in a core library — move the adapter to libs/orders/infrastructure-native/src/lib/, behind a port of the ports library',
+  }}
+>
+  An import of `node:`, `react-native` or a driver package in a file under `libs/*/core/**`.
+
+  Move the file that needs the SDK to an `infrastructure-<platform>` library, behind a port in the context's `ports` library ([TD-0025](../td-0025-a-port-and-its-adapter-have-one-placement-table/)).
+</Signal>
+
+<Signal by="review">
+  A port interface declared in the `infrastructure/` folder.
+
+  Move the port to `application/ports/`, where it is needed. The adapter stays and imports it from there.
+</Signal>
+
+<Signal by="review">
+  A class in `infrastructure/` with no url, key, wire shape or SDK call, whose every method forwards to a use case.
+
+  It is a way into the domain. Move it to `application/`, beside the facade.
+</Signal>
+
+<Signal by="review">
+  A use-case test that has to construct a real adapter to run.
+
+  Make the use case depend on the port, and pass an object literal in the test.
+</Signal>
+
+## Alternative approaches
+
+<details>
+<summary>Why not keep repository implementations in `domain/`?</summary>
+
+This is the classic active-record shape. It drags I/O, serialization and library types into the rules that should be independent of them.
+
+</details>
+
+<details>
+<summary>Why not keep one flat folder per domain?</summary>
+
+Nothing then distinguishes what is swappable from what is essential, and the DI wiring becomes guesswork.
+
+</details>
+
+<details>
+<summary>Why not declare a port next to its adapter?</summary>
+
+It reads naturally and inverts ownership. The business layer would depend on what infrastructure thinks the interface is, and swapping the adapter would change the port.
+
+</details>
+
+<details>
+<summary>Why not put every implementation of a port in `infrastructure/`?</summary>
+
+It is wrong for inbound ports. A class that implements `AccessTokenProviderPort` by delegating to a use case holds no outside-world detail. `infrastructure/` would gain a file that is not an adapter, while `application/`, which owns every other way into the domain, would miss one.
+
+</details>
+
+<details>
+<summary>Why not call a class an adapter when it would differ on another platform?</summary>
+
+That test conflates what a class knows with where it compiles. A resolver and a serializer hold no platform, so they would land in `application/`, next to the use cases that must not know a url.
+
+</details>
+
+## Related records
+
+<CardGrid>
+  <RecordCard
+    id="TD-0002"
+    title="The facade is the only public surface"
+    description="What core exposes."
+    href="../td-0002-facade-is-the-only-public-surface/"
+  />
+  <RecordCard
+    id="TD-0006"
+    title="Boundaries are enforced by tags"
+    description="The boundary between libraries, enforced by tags."
+    href="../td-0006-boundaries-enforced-by-tags/"
+  />
+  <RecordCard
+    id="TD-0021"
+    title="Platform boundaries are tag rules"
+    description="The node:* pattern the layer blocks carry."
+    href="../td-0021-platform-boundaries-are-tag-rules/"
+  />
+  <RecordCard
+    id="TD-0025"
+    title="One placement table for a port and its adapter"
+    description="Which library declares each port, where its adapter compiles, and who binds it."
+    href="../td-0025-a-port-and-its-adapter-have-one-placement-table/"
+  />
+</CardGrid>

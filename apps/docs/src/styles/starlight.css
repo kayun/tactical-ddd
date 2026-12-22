@@ -95,3 +95,37 @@
 .site-title {
   color: var(--sl-color-white);
 }
+
+/*
+ * The id of a decision record as a tag before a name: in the sidebar link of
+ * the record's page (`sidebar.attrs.data-record` in its frontmatter) and in a
+ * card that links to it (RecordCard.astro). The tag is inline text, exactly
+ * one line of the name high, so the name wraps under it and the first line is
+ * no taller than the others. `1lh` is the tag's own line height, which it
+ * inherits as a number; dividing by the scale gives the line of the name.
+ */
+.sidebar-content a[data-record]::before,
+.record-tag {
+  --record-tag-scale: 0.8;
+  display: inline-flex;
+  align-items: center;
+  box-sizing: border-box;
+  height: calc(1lh / var(--record-tag-scale));
+  margin-inline-end: 0.5em;
+  padding: 0 0.45em;
+  border: 1px solid var(--sl-color-accent);
+  border-radius: 0.25rem;
+  background: var(--sl-color-accent-low);
+  color: #fff;
+  font-family: var(--sl-font-mono);
+  font-size: calc(1em * var(--record-tag-scale));
+  font-weight: 400;
+  vertical-align: top;
+}
+.sidebar-content a[data-record]::before {
+  content: attr(data-record);
+}
+:root[data-theme='light']
+  :is(.sidebar-content a[data-record]::before, .record-tag) {
+  background: var(--sl-color-accent-high);
+}

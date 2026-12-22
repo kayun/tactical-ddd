@@ -1,0 +1,421 @@
+---
+title: Границы проверяет линтер по тегам
+description: Зависимости между проектами проверяет линтер — по тегам проектов и ограничениям в корневом конфиге ESLint. Слои внутри проекта проверяют правила по путям в собственном конфиге проекта.
+record: TD-0006-boundaries-enforced-by-tags.md
+sidebar:
+  label: Границы проверяет линтер по тегам
+  attrs:
+    data-record: TD-0006
+---
+
+import { CardGrid } from '@astrojs/starlight/components';
+import RecordCard from '../../../../components/RecordCard.astro';
+import RecordMeta from '../../../../components/RecordMeta.astro';
+import Signal from '../../../../components/Signal.astro';
+
+<RecordMeta enforced={['lint', 'check', 'review']}>
+  Теги каждого сгенерированного проекта и ограничения `@nx/enforce-module-boundaries` в корневом конфиге ESLint (между проектами); блоки `no-restricted-imports` в собственном конфиге ESLint проекта (внутри проекта)
+</RecordMeta>
+
+:::tip[Коротко]
+Оба вида границ проверяет **линтер**. Между проектами: каждый проект несёт **теги**, а корневой конфиг ESLint сопоставляет тегам ограничения `@nx/enforce-module-boundaries`. Внутри проекта, куда теги не дотягиваются, слои держат **правила по путям** (`no-restricted-imports`). Решающее слово о зависимостях — за `nx lint`, а документация описывает то, что конфиги линтера уже проверяют.
+:::
+
+## Проблема
+
+Правило, записанное только в документации, выветривается. Его читают один раз, при знакомстве с проектом. Каждое следующее решение принимает под давлением сроков человек, который помнит правило приблизительно.
+
+Матрица зависимостей и изоляция доменов — как раз те правила, которые ломаются молча, потому что запрещённый импорт компилируется:
+
+```ts title="libs/payments/core/src/lib/application/use-cases/pay-order.use-case.ts"
+// ✗ TypeScript это принимает: псевдоним разрешается, типы сходятся
+import { OrderRepositoryPort } from '@acme/orders-ports';
+```
+
+Ничего не падает. Контекст платежей теперь зависит от внутреннего шва контекста заказов, и никто об этом не узнаёт.
+
+## Решение
+
+Обе границы проверяет линтер, каждую — тем механизмом, который подходит её единице: проекты — тегами, папки — путями.
+
+**Между проектами: теги.** Каждый проект, который пишет генератор, несёт теги по осям, которых не больше четырёх.
+
+| Ось | Значения | Кто несёт |
+| --- | --- | --- |
+| scope | `scope:shared`, `scope:domain` | Каждая библиотека |
+| domain | `domain:<name>` | Каждая библиотека контекста ([TD-0019](../td-0019-libraries-are-organised-by-bounded-context/)) |
+| type | `type:contracts`, `type:ports`, `type:utils`, `type:core`, `type:ui`, `type:features`, `type:infrastructure`, `type:testing`, `type:app` | Каждая библиотека. `type:app` ставится на приложение, которому принадлежит Composition Root, и никогда — на библиотеку ([TD-0018](../td-0018-only-the-composition-root-depends-on-core-and-infrastructure/)) |
+| platform | `platform:web`, `platform:native`, `platform:node` | Библиотека или приложение, привязанные к платформе; не больше одного тега на проект ([TD-0020](../td-0020-platform-specific-layers-are-separate-libraries/), [TD-0021](../td-0021-platform-boundaries-are-tag-rules/)) |
+
+Корневой конфиг ESLint сопоставляет тегам ограничения. Каждое ограничение — одна строка опции `depConstraints`:
+
+```js title="eslint.config.mjs"
+// '@nx/enforce-module-boundaries' → depConstraints
+{
+  sourceTag: 'type:ui',
+  onlyDependOnLibsWithTags: ['type:contracts', 'type:utils', 'type:ui'],
+},
+{
+  sourceTag: 'platform:web',
+  notDependOnLibsWithTags: ['platform:node', 'platform:native'],
+},
+```
+
+Строки осей scope, domain и type говорят, от чего проект **может** зависеть:
+
+| Исходный тег | `onlyDependOnLibsWithTags` |
+| --- | --- |
+| `scope:shared` | `scope:shared` |
+| `scope:domain` | `scope:domain`, `scope:shared` |
+| `domain:*` | `domain:*`, `scope:shared` |
+| `domain:<name>` | `domain:<name>`, `scope:shared`, `type:contracts` |
+| `type:contracts` | `type:contracts` |
+| `type:ports` | `type:contracts`, `type:ports` |
+| `type:utils` | `type:contracts`, `type:utils` |
+| `type:infrastructure` | `type:contracts`, `type:utils`, `type:ports`, `type:infrastructure` |
+| `type:core` | `type:contracts`, `type:utils`, `type:ports`, `type:core` |
+| `type:ui` | `type:contracts`, `type:utils`, `type:ui` |
+| `type:testing` | `type:contracts`, `type:utils`, `type:ports`, `type:infrastructure`, `type:core`, `type:ui`, `type:testing` |
+| `type:features` | `type:contracts`, `type:utils`, `type:ui`, `type:testing`, `type:features` |
+| `type:app` | `type:contracts`, `type:utils`, `type:ports`, `type:infrastructure`, `type:core`, `type:ui`, `type:features`, `type:testing` |
+
+Строки платформ говорят, от чего проект зависеть **не должен**:
+
+| Исходный тег | `notDependOnLibsWithTags` |
+| --- | --- |
+| `platform:web` | `platform:node`, `platform:native` |
+| `platform:native` | `platform:node`, `platform:web` |
+| `platform:node` | `platform:web`, `platform:native` |
+
+Nx требует, чтобы импорт разрешила **каждая** строка, под которую подходит исходный проект. Поэтому библиотеку держат сразу её строки scope, domain, type и platform. Порядок тегов внутри списка ничего не значит.
+
+Почему строки выглядят именно так:
+
+- **`domain:*` и `domain:<name>`.** Nx сопоставляет по шаблону и теги цели, поэтому одна строка `domain:*` → `domain:*` позволила бы одному контексту импортировать другой. Эта базовая строка только удерживает библиотеки контекста среди контекстов и Shared Kernel. Генератор `domain` добавляет строку `domain:<name>` для каждого контекста, который создаёт, поэтому новый контекст изолирован от соседей с первого коммита. Из чужого контекста строка пропускает только `type:contracts` ([TD-0003](../td-0003-cross-domain-through-contracts/)). Библиотека `ports` чужого контекста недостижима ([TD-0024](../td-0024-a-contexts-ports-live-in-its-ports-library/)).
+- **`type:core`, `type:features`, `type:testing`, `type:app`.** До `core` и инфраструктуры дотягиваются только приложение и библиотека тестирования. Строка `type:core` перечисляет `type:core` только ради собственных импортов библиотеки (TD-0018).
+- **`type:ports`.** Его перечисляют две стороны порта (`core` и инфраструктура) и два Composition Root (тестовый и приложение). Больше ни одна строка его не называет (TD-0024).
+- **`platform:*`.** `notDependOnLibsWithTags` проверяется для каждого проекта, достижимого из импортированного. Проект без тега платформы не подходит ни под одну строку платформ (TD-0021).
+
+**Внутри проекта: пути.** Теги описывают проекты, поэтому два правила записаны путями, в собственном конфиге ESLint проекта:
+
+- Слои внутри библиотеки `core`: блоки `no-restricted-imports` для `src/lib/domain/**` и `src/lib/application/**`, а для спеков и тестов — отдельные блоки ([TD-0004](../td-0004-inward-dependencies-inside-core/)).
+- Блок `node:*`, который отклоняет встроенный модуль Node. Такой импорт граф проектов не видит (TD-0021).
+
+Ни одно из двух правил не смотрит, что лежит в файле. Класс в библиотеке `contracts` или импорт значения из `inversify` — не зависимость между проектами, поэтому правила выше этого не видят. Что может содержать библиотека `contracts`, описывает [TD-0001](../td-0001-contracts-contain-types-only/).
+
+## В коде
+
+### Теги приходят от генератора
+
+Генератор пишет библиотеку сразу с тегами:
+
+```sh
+npx nx g @tactical-ddd/nx:domain orders --layers=contracts,core
+```
+
+```json title="libs/orders/core/project.json"
+{
+  "name": "orders-core",
+  "projectType": "library",
+  "sourceRoot": "libs/orders/core/src",
+  "tags": ["scope:domain", "domain:orders", "type:core"]
+}
+```
+
+У библиотеки, добавленной вручную, тегов нет. Под неё не подходит ни одна строка, значит, ни одна строка её не держит.
+
+:::caution[Библиотека без тегов ничем не ограничена]
+Правило границ в этом случае пропускает всё. Библиотека с пустым массивом `tags` может импортировать что угодно, и линтер ничего не сообщит.
+:::
+
+Создавайте библиотеку генератором. Если библиотека уже сделана вручную, дайте ей ровно те теги, которые написал бы генератор:
+
+```json title="libs/orders/infrastructure-web/project.json" del={5} ins={6-11}
+{
+  "name": "orders-infrastructure-web",
+  "projectType": "library",
+  "sourceRoot": "libs/orders/infrastructure-web/src",
+  "tags": []
+  "tags": [
+    "scope:domain",
+    "domain:orders",
+    "type:infrastructure",
+    "platform:web"
+  ]
+}
+```
+
+### Один импорт — все подходящие строки
+
+Импорт из раздела «Проблема» идёт из `payments/core` в `orders/ports`. Исходная библиотека несёт `scope:domain`, `domain:payments` и `type:core`, поэтому действуют четыре строки.
+
+| Строка | Вердикт для `@acme/orders-ports` |
+| --- | --- |
+| `scope:domain` | Разрешает: цель несёт `scope:domain` |
+| `domain:*` | Разрешает: шаблон совпадает с `domain:orders` цели |
+| `type:core` | Разрешает: в списке есть `type:ports` |
+| `domain:payments` | Отклоняет: у цели нет ни одного из трёх перечисленных тегов |
+
+Одна строка отклоняет, поэтому `nx lint payments-core` падает:
+
+```text
+A project tagged with "domain:payments" can only depend on libs tagged with
+"domain:payments", "scope:shared", "type:contracts"
+```
+
+Исправление идёт через опубликованную поверхность чужого контекста — его `contracts`:
+
+```ts title="libs/payments/core/src/lib/application/use-cases/pay-order.use-case.ts" del={1,7} ins={2,8}
+import { OrderRepositoryPort } from '@acme/orders-ports';
+import { OrdersFacade } from '@acme/orders-contracts';
+
+@injectable()
+export class PayOrderUseCase implements UseCase<[string], Promise<void>> {
+  constructor(
+    @inject(OrderRepositoryPort.$) private readonly orders: OrderRepositoryPort,
+    @inject(OrdersFacade.$) private readonly orders: OrdersFacade,
+  ) {}
+}
+```
+
+### Запрещённый импорт не чинят в конфиге
+
+Теги — не ручка, которую можно подкрутить. Если нужный импорт запрещён, ошибка в моделировании: перечитайте [TD-0003](../td-0003-cross-domain-through-contracts/), прежде чем трогать тег. Три правки убирают сообщение линтера и оставляют зависимость на месте.
+
+Первая удаляет `domain:payments` из `tags` библиотеки, и под неё перестаёт подходить строка `domain:<name>`. Две другие выглядят так:
+
+```js title="eslint.config.mjs"
+// ✗ строку расширили, пока импорт не прошёл
+{
+  sourceTag: 'domain:payments',
+  onlyDependOnLibsWithTags: [
+    'domain:payments',
+    'scope:shared',
+    'type:contracts',
+    'type:ports',
+  ],
+},
+```
+
+```ts title="libs/payments/core/src/lib/application/use-cases/pay-order.use-case.ts"
+// ✗ правило выключено для той самой строки, о которой оно сообщило
+// eslint-disable-next-line @nx/enforce-module-boundaries
+import { OrderRepositoryPort } from '@acme/orders-ports';
+```
+
+Нарушение границы исправляют переносом кода или введением контракта и никогда — встроенным `eslint-disable`.
+
+### Как дополнять таблицу
+
+Рабочее пространство может добавлять ключи в любую строку, теги в любой список и собственные строки. Оно не удаляет то, что перечислено в таблицах выше.
+
+```js title="eslint.config.mjs"
+// ключ, который рабочее пространство добавило в строку от генераторов
+{
+  sourceTag: 'platform:web',
+  notDependOnLibsWithTags: ['platform:node', 'platform:native'],
+  bannedExternalImports: ['react-native', 'react-native-*'],
+},
+// собственная строка рабочего пространства
+{
+  sourceTag: 'scope:tools',
+  onlyDependOnLibsWithTags: ['scope:tools', 'scope:shared'],
+},
+```
+
+Запуск генератора только добавляет. Он дописывает строки и теги, которых в правиле не хватает, и никогда не удаляет и не заменяет ключ, тег или строку. Дополнения выше переживут каждый следующий запуск. Генератор, который находит корневой конфиг ESLint без правила, пишет всю таблицу, а не только свои строки.
+
+### Правила по путям внутри проекта
+
+У папок внутри одной библиотеки тегов нет. Вместо них генератор `domain` пишет правила по путям в собственный конфиг библиотеки `core`. Вот блок для исходников `src/lib/domain`; `message` каждого шаблона опущен:
+
+```js title="libs/orders/core/eslint.config.mjs"
+{
+  files: ['src/lib/domain/**/*.ts'],
+  ignores: ['src/lib/domain/**/*.spec.ts', 'src/lib/domain/**/*.test.ts'],
+  rules: {
+    'no-restricted-imports': [
+      'error',
+      {
+        patterns: [
+          {
+            group: [
+              '../**/application/*',
+              '../**/application',
+              '../**/infrastructure/*',
+              '../**/infrastructure',
+            ],
+          },
+          { group: ['node:*'] },
+        ],
+      },
+    ],
+  },
+},
+```
+
+Оба шаблона срабатывают в одном файле:
+
+```ts title="libs/orders/core/src/lib/domain/entities/order.entity.ts"
+// ✗ domain/ тянется в application/
+import { OrderRepositoryPort } from '../../application/ports/order-repository.port';
+
+// ✗ встроенный модуль Node в библиотеке core
+import { randomUUID } from 'node:crypto';
+```
+
+:::note[Библиотека core без линтера]
+У библиотеки `core`, сгенерированной с `--linter=none`, нет конфига ESLint, а значит, нет и правил слоёв. Папки тогда остаются только соглашением, и вся нагрузка ложится на ревью.
+:::
+
+### Реэкспорт прячет импорт
+
+Ни один из двух механизмов не видит сквозь реэкспорт. Barrel-файл, который пробрасывает символ инфраструктуры, превращает запрещённый импорт в разрешённый.
+
+```ts title="libs/orders/testing/src/index.ts"
+// ✗ библиотеке type:testing можно импортировать инфраструктуру, и она её пробрасывает
+export * from '@acme/orders-infrastructure-web';
+```
+
+```ts title="libs/orders/features/src/lib/orders-screen.spec.tsx"
+// линтер видит импорт библиотеки type:testing, а его строка type:features разрешает
+import { ordersWebInfrastructureModule } from '@acme/orders-testing';
+```
+
+Каждый импорт проходит свои строки, а библиотека `features` теперь дотягивается до инфраструктуры. Держите в barrel-файле только собственную публичную поверхность библиотеки ([TD-0002](../td-0002-facade-is-the-only-public-surface/)): он никогда не пробрасывает то, что его потребитель не мог бы импортировать сам.
+
+## Признаки нарушения
+
+Нарушения бывают трёх видов. Границу выключают там, где она сработала: встроенным отключением правила или сменой тега в том же коммите, который добавляет импорт. Правилу не за что держаться: у библиотеки нет тегов, или строку расширили, пока она не разрешила то, что таблица запрещает. Границу записали не тем механизмом: шаблон пути стоит на месте зависимости между проектами.
+
+<Signal
+  by="lint"
+  rule={{
+    id: '@tactical-ddd/no-boundary-rule-disable',
+    message:
+      'TD-0006: an inline eslint-disable of @nx/enforce-module-boundaries switches a boundary off for one import — remove it, then move the code or import the other context through its contracts',
+  }}
+>
+  Встроенное отключение `@nx/enforce-module-boundaries` или `no-restricted-imports` где угодно.
+
+  Убрать комментарий. Затем перенести код в библиотеку, из которой этот импорт разрешён, или ввести контракт.
+</Signal>
+
+<Signal by="check" rule="scope-and-type-tags">
+  Библиотека, у которой в `project.json` пустой массив `tags`, либо нет тега `scope:*`, либо нет тега `type:*`.
+
+  Дать библиотеке ровно те теги, которые написал бы генератор. Следующую библиотеку создать генератором.
+</Signal>
+
+<Signal by="check" rule="boundary-table-rows">
+  Строка `domain:<name>`, которая перечисляет `type:ports`, `type:core` или тег другого контекста; строка `type:features`, `type:ui`, `type:utils` или `type:contracts`, которая перечисляет `type:ports`; исходный тег, отличный от `type:app`, `type:testing` и `type:core`, в списке которого есть `type:core`.
+
+  Убрать лишний тег из строки. Импорт, которому он был нужен, идёт через контракт, либо его код переезжает.
+</Signal>
+
+<Signal by="review">
+  Один коммит меняет `tags` в `project.json` и добавляет импорт.
+
+  Откатить изменение тегов и разобрать импорт как вопрос моделирования ([TD-0003](../td-0003-cross-domain-through-contracts/)).
+</Signal>
+
+<Signal by="review">
+  Граница между проектами выражена шаблоном пути, а не тегами.
+
+  Дать проектам тег и написать для него строку. Пути остаются для папок внутри одного проекта и для блока `node:*`.
+</Signal>
+
+## Альтернативные подходы
+
+<details>
+<summary>Почему не положиться на соглашение и ревью кода?</summary>
+
+Ревьюеры ловят те импорты, на которые им случилось посмотреть. Правило держится, только пока рядом его первые авторы.
+
+</details>
+
+<details>
+<summary>Почему не записать границы между проектами правилами по путям?</summary>
+
+Правила по путям ломаются при каждом переезде библиотеки и не могут выразить «любая библиотека другого домена, кроме contracts». Поэтому пути используются только внутри проекта, где единица — папка, и для единственного импорта, которого граф проектов не видит.
+
+</details>
+
+<details>
+<summary>Почему не проверять границы собственным скриптом в CI?</summary>
+
+Обратная связь приходит, когда работа уже закончена, а правило живёт в стороне от инструмента, который разработчики и так запускают.
+
+</details>
+
+<details>
+<summary>Почему не дать каждой платформе тег типа с суффиксом, например `type:features-native`?</summary>
+
+Каждой строке таблицы типов понадобилась бы копия на платформу. Платформа — отдельная ось.
+
+</details>
+
+## Связанные записи
+
+<CardGrid>
+  <RecordCard
+    id="TD-0001"
+    title="Контракты содержат только типы"
+    description="Что может содержать библиотека contracts — этого правила тегов не видят."
+    href="../td-0001-contracts-contain-types-only/"
+  />
+  <RecordCard
+    id="TD-0002"
+    title="Фасад — единственная публичная поверхность"
+    description="Почему barrel-файлы остаются узкими."
+    href="../td-0002-facade-is-the-only-public-surface/"
+  />
+  <RecordCard
+    id="TD-0003"
+    title="Между доменами — через contracts"
+    description="Изоляция каждого домена."
+    href="../td-0003-cross-domain-through-contracts/"
+  />
+  <RecordCard
+    id="TD-0004"
+    title="Зависимости внутри core направлены внутрь"
+    description="Правила слоёв внутри core."
+    href="../td-0004-inward-dependencies-inside-core/"
+  />
+  <RecordCard
+    id="TD-0007"
+    title="Каркас пишут генераторы"
+    description="Почему библиотеки, сделанные вручную, ломают эту схему."
+    href="../td-0007-generators-own-scaffolding/"
+  />
+  <RecordCard
+    id="TD-0018"
+    title="От core и инфраструктуры зависит только Composition Root"
+    description="Тег type:app и строки, которые оставляют core и инфраструктуру приложению."
+    href="../td-0018-only-the-composition-root-depends-on-core-and-infrastructure/"
+  />
+  <RecordCard
+    id="TD-0019"
+    title="Библиотеки организованы по ограниченным контекстам"
+    description="Раскладка папок, которую повторяют теги домена."
+    href="../td-0019-libraries-are-organised-by-bounded-context/"
+  />
+  <RecordCard
+    id="TD-0020"
+    title="Платформенный слой — отдельная библиотека"
+    description="Какие библиотеки несут тег платформы."
+    href="../td-0020-platform-specific-layers-are-separate-libraries/"
+  />
+  <RecordCard
+    id="TD-0021"
+    title="Границы платформ — правила тегов"
+    description="Строки платформ и блок node:*."
+    href="../td-0021-platform-boundaries-are-tag-rules/"
+  />
+  <RecordCard
+    id="TD-0024"
+    title="Порты контекста лежат в его библиотеке ports"
+    description="Строки type:ports."
+    href="../td-0024-a-contexts-ports-live-in-its-ports-library/"
+  />
+</CardGrid>

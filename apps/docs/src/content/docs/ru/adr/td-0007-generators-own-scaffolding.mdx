@@ -1,0 +1,382 @@
+---
+title: Каркас пишут генераторы
+description: Библиотеки, домены и Composition Root создают генераторы @tactical-ddd/nx, а не разработчик вручную. Пакет с генераторами остаётся в devDependencies, и код приложения его никогда не импортирует.
+record: TD-0007-generators-own-scaffolding.md
+sidebar:
+  label: Каркас пишут генераторы
+  attrs:
+    data-record: TD-0007
+---
+
+import { CardGrid } from '@astrojs/starlight/components';
+import RecordCard from '../../../../components/RecordCard.astro';
+import RecordMeta from '../../../../components/RecordMeta.astro';
+import Signal from '../../../../components/Signal.astro';
+
+<RecordMeta enforced={['lint', 'check', 'review']}>
+  `@tactical-ddd/nx` (dev-time) с одной стороны, `@tactical-ddd/core` и привязки к фреймворкам (run-time) — с другой
+</RecordMeta>
+
+:::tip[Коротко]
+Структуру рабочего пространства создают **только генераторы**: Shared Kernel, каждую библиотеку домена и Composition Root. Файл внутри сгенерированного слоя может написать генератор элемента или разработчик вручную. `@tactical-ddd/nx` — это **devDependency**, и ни код приложения, ни код библиотек его не импортирует. Классы, которые работают в приложении, приходят из `@tactical-ddd/core` и привязок к фреймворкам.
+:::
+
+## Проблема
+
+Библиотека в этой архитектуре — больше, чем папка. Чтобы участвовать в проверке границ, ей нужно всё перечисленное:
+
+- теги `scope:*`, `type:*` и, в домене, `domain:<name>`;
+- tsconfig, на который ссылается рабочее пространство;
+- строка её домена в правиле `@nx/enforce-module-boundaries`;
+- barrel-файл;
+- для домена — пара фасада: интерфейс в `contracts` и класс в `core`.
+
+В библиотеке, созданной вручную, чего-то из этого не окажется. В тот день ничего не сломается. Пропуск проявится через несколько недель — импортом, который линтер должен был отклонить, но не отклонил.
+
+Привычный короткий путь — скопировать работающую библиотеку:
+
+```bash
+# ✗ библиотека, сделанная копированием другой
+cp -r libs/orders/core libs/payments/core
+```
+
+```json title="libs/payments/core/project.json"
+{
+  "tags": ["scope:domain", "domain:orders", "type:core"]
+}
+```
+
+В копии остался тег `domain:orders`. Теперь правило границ считает код платежей частью заказов и разрешает все импорты, ради запрета которых оно существует. Линтер остаётся зелёным.
+
+Есть и вторая, отдельная проблема. Инструменты, которые всё это создают, используют `@nx/devkit`, AST API TypeScript и модуль `fs` из Node. Ничто из этого не должно попасть в бандл для браузера или мобильного приложения.
+
+## Решение
+
+**Структуру создают только генераторы.**
+
+```bash
+npx nx g @tactical-ddd/nx:shared-kernel
+npx nx g @tactical-ddd/nx:domain orders --directory=libs/orders
+npx nx g @tactical-ddd/nx:composition-root --project=web-app
+```
+
+Куда попадает каждая библиотека, описывает [TD-0019](../td-0019-libraries-are-organised-by-bounded-context/).
+
+**Dev-time и run-time — разные пакеты.**
+
+| Пакет | Когда работает | Где объявлен | Кто его импортирует |
+| --- | --- | --- | --- |
+| `@tactical-ddd/nx` | Dev-time: когда разработчик или CI запускает `nx g` | `devDependencies` | Никто. Его запускают, а не импортируют |
+| `@tactical-ddd/core` | Run-time: `Entity`, `ValueObject`, `UseCase`, `DomainError` и остальные примитивы ядра | `dependencies` | Код библиотек и приложения |
+| `@tactical-ddd/react`, `@tactical-ddd/vue`, `@tactical-ddd/lit` | Run-time: привязки к фреймворкам | `dependencies` | Библиотеки `features` и приложение |
+
+**У файла внутри сгенерированного слоя два допустимых автора.** Генератор элемента (`use-case`, `port`, `adapter`, `resolver`, `interceptor`, `event`) добавляет файлы в библиотеку и никогда не переписывает файл, которым владеет рабочее пространство. Написать тот же файл вручную по-прежнему можно. В обоих случаях файл подчиняется слоям из [TD-0004](../td-0004-inward-dependencies-inside-core/).
+
+## В коде
+
+### Создание контекста
+
+Один запуск пишет библиотеки и всё, что связывает их с рабочим пространством.
+
+```bash
+npx nx g @tactical-ddd/nx:domain payments \
+  --directory=libs/payments \
+  --layers=contracts,core
+```
+
+```json title="libs/payments/core/project.json"
+{
+  "tags": ["scope:domain", "domain:payments", "type:core"]
+}
+```
+
+Тот же запуск добавляет строку нового контекста в правило границ в корневом конфиге ESLint:
+
+```js title="eslint.config.mjs" ins={10-17}
+export default [
+  {
+    files: ['**/*.ts', '**/*.tsx'],
+    rules: {
+      '@nx/enforce-module-boundaries': [
+        'error',
+        {
+          depConstraints: [
+            // уже существующие строки остаются как были
+            {
+              sourceTag: 'domain:payments',
+              onlyDependOnLibsWithTags: [
+                'domain:payments',
+                'scope:shared',
+                'type:contracts',
+              ],
+            },
+          ],
+        },
+      ],
+    },
+  },
+];
+```
+
+Ещё он пишет пару фасада — `PaymentsFacade` в `contracts` и `CorePaymentsFacade` в `core`, — модуль контейнера, который привязывает одно к другому, и оба barrel-файла.
+
+Генератор выполняет все файловые операции через `Tree` из Nx и последним вызывает `formatFiles`. До конца запуска на диск ничего не попадает, поэтому запуск — это один diff для ревью, а `--dry-run` перечисляет, что запуск записал бы, ничего не записывая.
+
+### Генератор пишет то, что импортирует его результат
+
+Запуск не оставляет библиотеку, которая не компилируется из-за отсутствующего соседа.
+
+```bash
+# core импортирует PaymentsFacade, поэтому создаётся и contracts
+npx nx g @tactical-ddd/nx:domain payments --directory=libs/payments --layers=core
+
+# адаптер реализует порт, поэтому создаётся и библиотека ports контекста
+npx nx g @tactical-ddd/nx:domain payments \
+  --directory=libs/payments \
+  --layers=infrastructure \
+  --platform=web
+```
+
+| Запуск пишет | Он же создаёт, если её нет | Почему |
+| --- | --- | --- |
+| `core` | `contracts` | `core` импортирует оттуда `<Name>Facade` |
+| `features` с пресетом фреймворка | `contracts` | `features` импортирует оттуда `<Name>Facade` |
+| `infrastructure-<platform>` | `ports` | Адаптеры реализуют порты, объявленные там ([TD-0024](../td-0024-a-contexts-ports-live-in-its-ports-library/)) |
+
+### Добавление файла внутри слоя
+
+Генератор элемента добавляет новый файл и строки, которые его подключают. Ни одной существующей строки в файле, которым владеет команда, он не меняет.
+
+```bash
+npx nx g @tactical-ddd/nx:use-case place-order --domain=orders
+```
+
+Запуск пишет `place-order.use-case.ts` и его spec-файл в `libs/orders/core/src/lib/application/use-cases/` и добавляет две строки в модуль. В spec-файле модуля появляется строка, которая разрешает новую привязку.
+
+```ts title="libs/orders/core/src/lib/orders-core.module.ts" ins={3,8}
+import { OrdersFacade } from '@acme/orders-contracts';
+import { CoreOrdersFacade } from './application/orders.facade';
+import { PlaceOrderUseCase } from './application/use-cases/place-order.use-case';
+
+export const ordersCoreModule = new ContainerModule(
+  (options: ContainerModuleLoadOptions) => {
+    options.bind(OrdersFacade.$).to(CoreOrdersFacade).inSingletonScope();
+    options.bind(PlaceOrderUseCase).toSelf().inSingletonScope();
+  },
+);
+```
+
+Если генератор не может добавить строки безопасно — например, модуль переписан в форму, которую он не распознаёт, — он ничего не пишет в этот файл и выводит в лог строки, которые нужно добавить вручную.
+
+У правила «только добавляет» одно исключение. Генератор `event` может дописать член в объединение фактов издателя ([TD-0022](../td-0022-one-event-bus-per-composition-root/)). Здесь `OrdersEvent` уже существует, поэтому запуск дописывает в него:
+
+```bash
+npx nx g @tactical-ddd/nx:event order-shipped --domain=orders --subscriber=payments
+```
+
+```ts title="libs/orders/contracts/src/lib/events/order-placed.event.ts" del={9} ins={2,10}
+import type { DomainEvent } from '@tactical-ddd/core';
+import type { OrderShipped } from './order-shipped.event';
+
+export type OrderPlaced = DomainEvent<
+  'orders.OrderPlaced',
+  { id: string; occurredAt: string }
+>;
+
+export type OrdersEvent = OrderPlaced;
+export type OrdersEvent = OrderPlaced | OrderShipped;
+```
+
+Правка идёт через AST TypeScript и сохраняет все члены, которые уже есть в объединении. Без неё факт остался бы вне своего объединения, и обработчик, который на него подписывается, не скомпилировался бы.
+
+### Исправление неверного сгенерированного файла
+
+Дефект в результате генерации исправляют **в генераторе**, а результат генерируют заново. Его не латают в каждом проекте по отдельности.
+
+У заплатки в каждом проекте две цены. Проекты расходятся, потому что каждый залатан немного по-своему. Следующая сгенерированная библиотека возвращает дефект, потому что генератор по-прежнему его пишет.
+
+Если дефект в `@tactical-ddd/nx`, сообщите о нём или исправьте его там и возьмите релиз с исправлением:
+
+```bash
+npx nx migrate @tactical-ddd/nx@latest
+npx nx migrate --run-migrations
+```
+
+Если дефект в генераторе, который написала команда, исправьте этот генератор.
+
+### То, что сгенерировано для агентов, остаётся синхронным
+
+Генераторы пишут и инструкции для ИИ-агентов: руководство по архитектуре и копии записей о решениях. Неверная инструкция, которую нельзя исправить в существующих проектах, хуже, чем её отсутствие. Поэтому всё сгенерированное для агентов несёт версию, из которой оно получено, и имеет путь обновления.
+
+```bash
+# записать или обновить копии записей и сгенерированный раздел руководства
+npx nx g @tactical-ddd/nx:agents-context-sync
+
+# в CI: упасть, если копия или раздел устарели
+npx nx g @tactical-ddd/nx:agents-context-sync --check
+```
+
+```md title="AGENTS.md" wrap
+# Правила нашей команды
+
+Текст вне маркеров принадлежит команде. Его никогда не переписывают.
+
+<!-- tactical-ddd:guide:start v0.6.0 sha256:3f9c1a7b2e4d prefix=@acme — generated by @tactical-ddd/nx; edit outside this block, refresh: nx g @tactical-ddd/nx:agents-context-sync -->
+
+Сгенерированный раздел. Следующая синхронизация заменит всё между маркерами.
+
+<!-- tactical-ddd:guide:end -->
+```
+
+| Сгенерировано для агентов | По чему видно, что это файл генератора | При следующей синхронизации |
+| --- | --- | --- |
+| Сгенерированный раздел руководства в `AGENTS.md` или в `CLAUDE.md`, если руководством служит он | Маркеры `tactical-ddd:guide` с версией плагина и дайджестом | Раздел переписывается; текст вне маркеров сохраняется |
+| Копии записей в `docs/adr/td/` | Штамп с версией плагина и дайджестом | Каждая копия переписывается |
+| Руководство библиотеки: файл в корне библиотеки с тем же именем, что у руководства рабочего пространства | Те же маркеры `tactical-ddd:guide` | Раздел переписывается; текст вне маркеров сохраняется |
+| Навыки (skills): папки с именем `tactical-ddd-*` в каталоге, заданном опцией `--skillsDirectory` | Штамп | Каждая папка синхронизируется заново; та, которую релиз больше не поставляет, удаляется. Остальные папки в этом каталоге не затрагиваются |
+
+`nx migrate` на новый релиз запускает ту же синхронизацию.
+
+:::note[Руководство из более раннего релиза]
+Руководство, написанное до появления маркеров, один раз переводится под них. Неотредактированное руководство заменяется. Если команда только дописала разделы после него, заменяется сгенерированная часть, а эти разделы сохраняются дословно. Руководство, отредактированное внутри сгенерированного текста, остаётся как есть, с подсказкой.
+:::
+
+### Dev-time не попадает в бандл
+
+```json title="package.json"
+{
+  "dependencies": {
+    "@tactical-ddd/core": "^0.6.0",
+    "@tactical-ddd/react": "^0.6.0"
+  },
+  "devDependencies": {
+    "@tactical-ddd/nx": "^0.6.0"
+  }
+}
+```
+
+`@tactical-ddd/nx` зависит от `@nx/devkit`. Его импорт из кода библиотеки или приложения добавляет инструменты Nx в граф зависимостей бандла. Реэкспорт и динамический `import()` тоже считаются, как и подпуть пакета.
+
+```ts title="apps/web-app/src/app/debug/layer-tag.type.ts" del={1-3} ins={4}
+import { LibraryType } from '@tactical-ddd/nx';
+
+export type LayerTag = `${LibraryType}`;
+export type LayerTag = 'type:contracts' | 'type:core' | 'type:features';
+```
+
+Те несколько значений, которые приложение показывает, оно объявляет в собственном коде. То, что нужно классу во время выполнения, — например `Entity` или `DomainError` — приходит из `@tactical-ddd/core`.
+
+## Признаки нарушения
+
+Нарушения бывают четырёх видов. Run-time код импортирует dev-time пакет. Библиотека сделана вручную или копированием, и в ней нет того, что написал бы генератор: тегов, ссылки на tsconfig, одной из половин пары фасада. Сгенерированный артефакт исправляют не там: латают в каждом проекте или правят там, где следующая синхронизация всё перезапишет. Генератор меняет строку, которой он не владеет.
+
+<Signal
+  by="lint"
+  rule={{
+    id: '@tactical-ddd/no-dev-time-import',
+    message:
+      'TD-0007: library or application code imports @tactical-ddd/nx, the dev-time generator package installed as a devDependency — keep only what its generators write (nx g @tactical-ddd/nx:…) and import run-time primitives from @tactical-ddd/core',
+  }}
+>
+  Код приложения или библиотеки импортирует `@tactical-ddd/nx`.
+
+  Убрать импорт. Run-time примитивы брать из `@tactical-ddd/core`, а любой другой тип или хелпер объявить в собственном коде рабочего пространства.
+</Signal>
+
+<Signal by="check" rule={['scope-and-type-tags', 'tsconfig-referenced']}>
+  Библиотека, у которой в `project.json` нет тегов или на tsconfig которой не ссылается рабочее пространство.
+
+  Библиотека создана вручную или копированием. Создать её генератором и перенести в неё исходные файлы.
+</Signal>
+
+<Signal by="check" rule="facade-interface-in-contracts">
+  У домена есть реализация фасада в `core`, но нет интерфейса в его `contracts`, либо есть интерфейс, но нет реализации.
+
+  Запустить генератор `domain` для недостающей библиотеки: повторный запуск добавляет только те библиотеки, которых нет. Если обе библиотеки существуют, написать недостающую половину вручную.
+</Signal>
+
+<Signal by="check" rule="agents-context-drift">
+  Правило команды, записанное между маркерами `tactical-ddd:guide` в `AGENTS.md`, или правка копии со штампом в `docs/adr/td/`.
+
+  Перенести правило команды за пределы маркеров, а решение команды оформить отдельной записью вне `docs/adr/td/`. Следующая синхронизация заменит и раздел, и копии.
+</Signal>
+
+<Signal by="check" rule="agents-context-drift">
+  Правка между маркерами `tactical-ddd:guide` в руководстве библиотеки или ручная правка внутри папки навыка `tactical-ddd-*` со штампом.
+
+  Собственные заметки библиотеки писать вне маркеров, а навык команды держать в папке с другим именем. Следующая синхронизация заменит и то и другое.
+</Signal>
+
+<Signal by="review">
+  Одна и та же ручная правка встречается в сгенерированных файлах нескольких проектов.
+
+  Исправить генератор и сгенерировать заново. Если это генератор `@tactical-ddd/nx`, сообщить о дефекте его авторам.
+</Signal>
+
+<Signal by="review">
+  Запуск генератора, diff которого меняет или удаляет существующую строку файла внутри слоя, — кроме члена, дописанного в объединение фактов издателя.
+
+  Считать это дефектом генератора. Генератор, который добавляет файл внутри слоя, только добавляет строки — либо ничего туда не пишет и выводит в лог, что добавить.
+</Signal>
+
+:::caution[Синхронизация не сливает изменения]
+Синхронизация переписывает сгенерированный раздел, копию записи со штампом и папку навыка со штампом целиком. Правки команды внутри них она не сохраняет. Всё, что команда хочет сохранить, должно лежать вне маркеров или в файле, которым генератор не владеет.
+:::
+
+## Альтернативные подходы
+
+<details>
+<summary>Почему не скопировать существующую библиотеку и не переименовать её?</summary>
+
+Копия уносит с собой всё, что устарело в источнике, — в том числе теги, которые теперь называют не тот домен. Такая ошибка проходит молча: правило границ продолжает работать и охраняет не то.
+
+</details>
+
+<details>
+<summary>Почему не поставлять генераторы и run-time классы одним пакетом?</summary>
+
+Один пакет удобно публиковать. Но он же добавляет `@nx/devkit` в граф run-time зависимостей каждого приложения, которое импортирует `Entity`.
+
+</details>
+
+<details>
+<summary>Почему не описать структуру папок в документации и не обойтись без генераторов?</summary>
+
+Каждому разработчику пришлось бы воспроизводить вручную десяток деталей. Забытый тег или пропущенная строка правила границ не вызывают ошибки, поэтому промах остаётся незамеченным. Почему так, объясняет [TD-0006](../td-0006-boundaries-enforced-by-tags/).
+
+</details>
+
+## Связанные записи
+
+<CardGrid>
+  <RecordCard
+    id="TD-0001"
+    title="Контракты содержат только типы"
+    description="Форма, которую создают генераторы."
+    href="../td-0001-contracts-contain-types-only/"
+  />
+  <RecordCard
+    id="TD-0004"
+    title="Зависимости внутри core направлены внутрь"
+    description="Как устроены файлы внутри сгенерированного слоя."
+    href="../td-0004-inward-dependencies-inside-core/"
+  />
+  <RecordCard
+    id="TD-0006"
+    title="Границы проверяет линтер по тегам"
+    description="Что именно подключает генератор."
+    href="../td-0006-boundaries-enforced-by-tags/"
+  />
+  <RecordCard
+    id="TD-0019"
+    title="Библиотеки организованы по ограниченным контекстам"
+    description="Куда попадают сгенерированные библиотеки."
+    href="../td-0019-libraries-are-organised-by-bounded-context/"
+  />
+  <RecordCard
+    id="TD-0024"
+    title="Порты контекста лежат в его библиотеке ports"
+    description="Библиотека ports, которую приносит с собой запуск для инфраструктуры."
+    href="../td-0024-a-contexts-ports-live-in-its-ports-library/"
+  />
+</CardGrid>

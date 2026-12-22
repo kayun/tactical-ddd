@@ -1,0 +1,449 @@
+---
+title: An aggregate is the unit of change
+description: An aggregate is a cluster of entities and value objects that changes as one and is entered only through its root. The root keeps the invariants, is the only thing a repository loads and saves, and records events instead of publishing them.
+record: TD-0013-aggregate-is-the-unit-of-change.md
+sidebar:
+  label: An aggregate is the unit of change
+  attrs:
+    data-record: TD-0013
+---
+
+import { CardGrid, FileTree } from '@astrojs/starlight/components';
+import RecordCard from '../../../components/RecordCard.astro';
+import RecordMeta from '../../../components/RecordMeta.astro';
+import Signal from '../../../components/Signal.astro';
+
+<RecordMeta enforced={['review']}>
+  The `domain` layer of `<domain>/core`, and the repositories that store it
+</RecordMeta>
+
+:::tip[In short]
+An **aggregate** is a cluster of entities and value objects that changes as one. The outside world names, loads and saves only its **root**, a class that extends `AggregateRoot`. Everything inside the boundary is correct after every save. Everything outside is referenced by id and catches up later, through an event. The root **records** what happened; it does not publish it.
+:::
+
+## The problem
+
+A domain model without declared boundaries has one consistency rule: everything, always. Any object can be reached from any other, so any method can change any part of the graph.
+
+```ts
+// ✗ a line is loaded and saved on its own; nobody checks the order it belongs to
+const line = await this.orderLines.findById(lineId);
+line.quantity = 500;
+await this.orderLines.save(line);
+```
+
+Three problems follow, usually in this order.
+
+- **Nobody owns the invariants between objects.** "An order's total equals the sum of its lines" holds only while every caller remembers to keep it. A rule enforced by memory is already broken somewhere.
+- **Nothing says what to load or save.** With a repository per class, a change that spans three classes is three writes with no atomicity. A repository that saves the whole reachable graph writes half the database on every edit.
+- **Concurrency has no unit.** Two edits conflict, or do not, by accident. Nothing answers the question "what is one change".
+
+In an offline-first workspace the third point is practical. Something is synced, versioned and merged as one thing. When nobody decides what that thing is, the shape of the last query decides it.
+
+## The decision
+
+An aggregate is entered only through its root. The root is the object the outside world names, loads, saves and reasons about. Four rules define the boundary.
+
+1. **Invariants inside, eventual consistency outside.** Everything within the boundary is correct after every save. Anything beyond it may lag, and catches up through an event ([TD-0009](../td-0009-notifications-go-to-the-bus/)).
+2. **The root is the only entry point.** Inner entities are not handed out for modification and have no repository of their own. A change to a line goes through `order.changeLine(…)`, because that is where the rule lives.
+3. **Other aggregates are referenced by identity.** An `Order` holds a `customerId`, not a `Customer`. Otherwise loading one aggregate loads the next, and the boundary exists on paper only.
+4. **One transaction changes one aggregate.** A use case that must change two changes the first and lets an event drive the second.
+
+The root records what happened and does not publish it. Publishing from inside a domain method would announce a change that is not stored yet and cannot be taken back if the save fails.
+
+<FileTree>
+
+- libs/orders/core/src/lib
+  - domain
+    - aggregates
+      - **order.aggregate.ts** the root, `extends AggregateRoot`
+    - entities
+      - order-line.entity.ts inside the boundary, no repository
+    - errors
+      - too-many-lines.error.ts
+  - application
+    - ports
+      - **order-repository.port.ts** one repository, typed by the root
+    - use-cases
+      - add-order-line.use-case.ts saves the root, then publishes
+    - event-handlers/ start the change of a second aggregate
+  - infrastructure
+    - repositories
+      - stored-order.repository.ts loads and saves the root with its lines
+
+</FileTree>
+
+### Drawing the boundary
+
+Ask three questions, the most reliable first.
+
+- What must be true **immediately after every change**? That set is one aggregate.
+- Does deleting the root delete it? Then it is inside.
+- Can it be found and worked with on its own? Then it is its own aggregate.
+
+**Prefer small aggregates.** Enclosing everything related gives a boundary where unrelated edits collide, nothing can be loaded partially and every write is large. When in doubt, split and connect with events.
+
+## In code
+
+### The root keeps the invariant and records the fact
+
+The root extends `AggregateRoot<TId, TEvent>` from `@tactical-ddd/core`. The second type argument is the union of events the root can record. Here it is `OrdersEvent`, the union of facts the context declares in its `contracts`.
+
+```ts title="libs/orders/core/src/lib/domain/aggregates/order.aggregate.ts"
+import { AggregateRoot } from '@tactical-ddd/core';
+
+import type { OrdersEvent } from '@acme/orders-contracts';
+
+import type { OrderLine } from '../entities/order-line.entity';
+import { TooManyLinesError } from '../errors/too-many-lines.error';
+
+const MAX_LINES = 50;
+
+export class Order extends AggregateRoot<string, OrdersEvent> {
+  private constructor(
+    id: string,
+    readonly customerId: string,
+    private items: OrderLine[],
+  ) {
+    super(id);
+  }
+
+  static place(id: string, customerId: string, lines: OrderLine[]): Order {
+    const order = new Order(id, customerId, [...lines]);
+
+    order.recordEvent({ type: 'orders.OrderPlaced', orderId: id, customerId });
+
+    return order;
+  }
+
+  // Read-only outside the root: the array cannot be changed from there.
+  get lines(): readonly OrderLine[] {
+    return this.items;
+  }
+
+  // Derived from the lines, so it cannot disagree with them.
+  get total(): number {
+    return this.items.reduce((sum, line) => sum + line.subtotal, 0);
+  }
+
+  addLine(line: OrderLine): void {
+    if (this.items.length >= MAX_LINES) {
+      throw new TooManyLinesError(); // the invariant lives here
+    }
+
+    this.items.push(line);
+    this.recordEvent({ type: 'orders.OrderLineAdded', orderId: this.id });
+  }
+
+  changeLine(lineId: string, quantity: number): void {
+    this.items = this.items.map((line) =>
+      line.id === lineId ? line.withQuantity(quantity) : line,
+    );
+  }
+}
+```
+
+`recordEvent` is `protected`. Only the aggregate's own methods can state that something happened:
+
+```ts
+// @ts-expect-error — recordEvent is protected: a use case cannot record a fact
+order.recordEvent({ type: 'orders.OrderLineAdded', orderId: order.id });
+```
+
+Recording is not publishing. The root has no bus:
+
+```ts
+// ✗ the root announces a change that is not stored yet
+addLine(line: OrderLine): void {
+  this.items.push(line);
+  this.bus.publish({ type: 'orders.OrderLineAdded', orderId: this.id });
+}
+```
+
+If the save fails after that `publish`, other domains have already acted on a change that never happened.
+
+### A rule over the lines belongs to the root
+
+A rule that spans objects of one aggregate is checked by the root, not by the use case that calls it. With a public, mutable `lines` array every use case has to repeat the check, and one of them will not:
+
+```ts title="libs/orders/core/src/lib/application/use-cases/add-order-line.use-case.ts" del={1-4} ins={5}
+if (order.lines.length >= MAX_LINES) {
+  throw new TooManyLinesError(); // the next use case forgets this check
+}
+order.lines.push(line);
+order.addLine(line);
+await this.orders.save(order);
+```
+
+The root above closes both doors. `lines` is `readonly`, so `push` does not compile. `OrderLine` has no setter: `withQuantity` returns a new line, and only `changeLine` can put it in place.
+
+### One repository per aggregate
+
+The repository port is typed by the root ([TD-0012](../td-0012-what-a-repository-is/)).
+
+```ts title="libs/orders/core/src/lib/application/ports/order-repository.port.ts"
+import type { Repository, ServiceToken } from '@tactical-ddd/core';
+
+import type { Order } from '../../domain/aggregates/order.aggregate';
+
+export interface OrderRepositoryPort extends Repository<Order> {
+  findOpenByCustomer(customerId: string): Promise<Order[]>;
+}
+
+export const OrderRepositoryPort = {
+  $: Symbol.for('orders/OrderRepositoryPort') as ServiceToken<OrderRepositoryPort>,
+};
+```
+
+```ts
+// ✗ OrderLine lives inside Order: it is saved with the root, not on its own
+export interface OrderLineRepositoryPort extends Repository<OrderLine> {}
+```
+
+The adapter loads and saves the root together with its lines, never the lines separately. One snapshot holds the whole aggregate, so a save is one write:
+
+```ts title="libs/orders/core/src/lib/infrastructure/repositories/stored-order.repository.ts"
+@injectable()
+export class StoredOrderRepository implements OrderRepositoryPort {
+  constructor(
+    @inject(OrderStoragePort.$) private readonly storage: OrderStoragePort,
+  ) {}
+
+  async findById(id: string): Promise<Order | null> {
+    const stored = await this.storage.read(`orders/${id}`);
+    return stored === null ? null : orderFromStored(stored); // root and lines
+  }
+
+  async save(order: Order): Promise<void> {
+    await this.storage.write(`orders/${order.id}`, orderToStored(order));
+  }
+
+  // remove, findOpenByCustomer
+}
+```
+
+### Another aggregate is an id
+
+```ts title="libs/orders/core/src/lib/domain/aggregates/order.aggregate.ts" del={4} ins={5}
+export class Order extends AggregateRoot<string, OrdersEvent> {
+  private constructor(
+    id: string,
+    readonly customer: Customer,
+    readonly customerId: string,
+    private items: OrderLine[],
+  ) {
+    super(id);
+  }
+}
+```
+
+With an object reference, reachability becomes transitive: loading an order loads its customer, the customer's other orders, and so on. A use case that needs the customer loads it by `customerId` through the customer's own repository.
+
+### The use case saves first, then publishes
+
+The events are taken with `pullEvents()` by the code that owns the write, after a successful save. `pullEvents()` drains the list instead of reading it, so a retried publish cannot emit the same fact twice.
+
+```ts title="libs/orders/core/src/lib/application/use-cases/add-order-line.use-case.ts"
+@injectable()
+export class AddOrderLineUseCase
+  implements UseCase<[orderId: string, dto: OrderLineDto], Promise<void>>
+{
+  constructor(
+    @inject(OrderRepositoryPort.$) private readonly orders: OrderRepositoryPort,
+    @inject(EventBus.$) private readonly bus: EventBus<OrdersEvent>,
+  ) {}
+
+  async execute(orderId: string, dto: OrderLineDto): Promise<void> {
+    const order = await this.orders.findById(orderId);
+    if (order === null) {
+      throw new OrderNotFoundError(orderId);
+    }
+
+    order.addLine(OrderLine.create(dto)); // the rule runs inside the root
+    await this.orders.save(order); // the root and its lines, one write
+    this.bus.publishAll(order.pullEvents()); // announced after the save
+  }
+}
+```
+
+A workspace that stores events in an outbox drains them inside the transaction of the save instead. Who drains, who publishes and what the gap after `save` costs is [TD-0015](../td-0015-announcing-is-not-part-of-the-write/).
+
+### A change to a second aggregate is driven by an event
+
+Placing an order must also empty the customer's cart. `Order` and `Cart` are two aggregates, so one use case does not save both.
+
+```ts title="libs/orders/core/src/lib/application/use-cases/place-order.use-case.ts" del={4-5}
+const order = Order.place(orderId, cart.customerId, lines);
+
+await this.orders.save(order);
+cart.clear();
+await this.carts.save(cart); // may fail after the order was stored
+this.bus.publishAll(order.pullEvents());
+```
+
+The use case changes the order, and the order records the fact. The fact carries identifiers, not an entity. A subscriber that needs more reads it itself, which keeps the bus from becoming a data channel.
+
+```ts title="libs/orders/contracts/src/lib/events/order-placed.event.ts"
+import type { DomainEvent } from '@tactical-ddd/core';
+
+import type { OrderLineAdded } from './order-line-added.event';
+
+export type OrderPlaced = DomainEvent<
+  'orders.OrderPlaced',
+  { orderId: string; customerId: string }
+>;
+
+export type OrdersEvent = OrderPlaced | OrderLineAdded;
+```
+
+An event handler reacts to the fact and runs a second use case, which changes the cart in a write of its own:
+
+```ts title="libs/orders/core/src/lib/application/event-handlers/clear-cart-on-order-placed.event-handler.ts"
+@injectable()
+export class ClearCartOnOrderPlacedEventHandler {
+  constructor(
+    @inject(EventBus.$) private readonly bus: EventBus<OrdersEvent>,
+    @inject(ClearCartUseCase) private readonly clearCart: ClearCartUseCase,
+  ) {}
+
+  start(): Unsubscribe {
+    return this.bus.on('orders.OrderPlaced', ({ customerId }) =>
+      this.clearCart.execute(customerId),
+    );
+  }
+}
+```
+
+The `event` generator writes the fact, the handler, its binding in `ordersCoreModule` and its start in `startOrders`:
+
+```sh
+npx nx g @tactical-ddd/nx:event order-placed \
+  --domain=orders --subscriber=orders --handler=clear-cart
+```
+
+:::caution[The second change can fail]
+Between the two writes the aggregates disagree for a moment, and the second write may never happen. Where the two must not diverge, the compensating action is part of the design: decide what undoes the first change, and write it together with the feature.
+:::
+
+:::note[Offline-first]
+In an offline-first workspace the aggregate is the unit of synchronisation and of conflict resolution. A boundary drawn here shows up directly in merge behaviour: two devices that edit the same aggregate conflict, and two devices that edit different aggregates do not.
+:::
+
+## Signals of a violation
+
+Violations come in three kinds. The root is bypassed: an inner entity gets a repository of its own, inner state can be changed from outside, or a rule over the aggregate's objects is checked in a use case. The boundary is drawn in the wrong place: a root holds another root as an object, one use case saves two roots, or the aggregate is so wide that its saves are large and its edits collide. A fact is announced at the wrong moment: before the save, or a second time after a retry.
+
+<Signal by="review">
+  A repository for an entity that lives inside another aggregate: `OrderLineRepositoryPort` next to `OrderRepositoryPort`.
+
+  Remove the repository. Load and save the entity with its root, and change it through a method of the root.
+</Signal>
+
+<Signal by="review">
+  A field typed as another aggregate root rather than as its id: `readonly customer: Customer` in `Order`.
+
+  Keep the id. Load the other aggregate through its own repository where a use case needs it.
+</Signal>
+
+<Signal by="review">
+  A use case saving two roots and hoping both succeed.
+
+  Save the first root and publish its events. Move the second change to a use case that an event handler runs, and design what happens when it fails.
+</Signal>
+
+<Signal by="review">
+  A setter or a mutable collection reachable from outside the root: `order.lines.push(…)`, `line.quantity = 3`.
+
+  Expose the collection as `readonly`, and make every change a method of the root that checks the rule.
+</Signal>
+
+<Signal by="review">
+  Events published before the save, or published twice after a retry.
+
+  Publish what `pullEvents()` returns, once, after `save` resolved. Do not keep a copy of the events to publish again.
+</Signal>
+
+<Signal by="review">
+  An aggregate whose save writes hundreds of rows, or whose edits routinely conflict.
+
+  The boundary is too wide. Split the aggregate by what must be true immediately, and connect the parts with events.
+</Signal>
+
+<Signal by="review">
+  An invariant enforced in a use case that spans objects of one aggregate: the use case counts the lines before it calls `addLine`.
+
+  Move the check into the root. A second use case then cannot skip it.
+</Signal>
+
+## Alternative approaches
+
+<details>
+<summary>Why not keep a repository per entity, with no aggregates?</summary>
+
+This is the state the record replaces. Invariants that span objects have no owner, and "one change" is whatever the caller happened to write.
+
+</details>
+
+<details>
+<summary>Why not make one large aggregate per bounded context?</summary>
+
+Every edit contends with every other, so concurrency is gone. Each read loads the whole graph. In an offline-first setting every sync conflict becomes a conflict over everything.
+
+</details>
+
+<details>
+<summary>Why not hold object references between aggregates?</summary>
+
+It is convenient at the call site and it removes the boundary. Reachability becomes transitive, and the unit of change is the whole graph again.
+
+</details>
+
+<details>
+<summary>Why not publish events from inside domain methods?</summary>
+
+It announces changes that may never be persisted. After a failed save, other domains have already been told something that is not true.
+
+</details>
+
+<details>
+<summary>Why not make `AggregateRoot` a marker class and leave events to each workspace?</summary>
+
+A marker gives the type system nothing to check and teaches nothing. By the rule of [TD-0011](../td-0011-one-primitive-per-concept/) it is not worth a primitive.
+
+</details>
+
+<details>
+<summary>Why not derive the boundary from the database schema?</summary>
+
+Tables are shaped by storage concerns. Consistency requirements are a domain decision, and they should survive a change of the store.
+
+</details>
+
+## Related records
+
+<CardGrid>
+  <RecordCard
+    id="TD-0011"
+    title="One kernel primitive per concept"
+    description="The primitives an aggregate is built from."
+    href="../td-0011-one-primitive-per-concept/"
+  />
+  <RecordCard
+    id="TD-0012"
+    title="A repository is identity, not storage"
+    description="Why the repository follows the aggregate, not the class."
+    href="../td-0012-what-a-repository-is/"
+  />
+  <RecordCard
+    id="TD-0009"
+    title="Notifications go to the bus"
+    description="How the world outside the boundary catches up."
+    href="../td-0009-notifications-go-to-the-bus/"
+  />
+  <RecordCard
+    id="TD-0015"
+    title="Announcing is not part of the write"
+    description="Who drains and publishes, what the gap after save costs, and when a fact needs an outbox."
+    href="../td-0015-announcing-is-not-part-of-the-write/"
+  />
+</CardGrid>

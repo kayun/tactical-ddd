@@ -1,0 +1,407 @@
+---
+title: Репозиторий — идентичность, а не хранилище
+description: Репозиторий — порт, который владеет доступом к данным по идентичности. Он находит по идентификатору, сохраняет целиком, удаляет и объявляет только те запросы, которые нужны домену. Типы ядра превращают эту роль в проверку компилятора.
+record: TD-0012-what-a-repository-is.md
+sidebar:
+  label: Репозиторий — идентичность, а не хранилище
+  attrs:
+    data-record: TD-0012
+---
+
+import { CardGrid } from '@astrojs/starlight/components';
+import RecordCard from '../../../../components/RecordCard.astro';
+import RecordMeta from '../../../../components/RecordMeta.astro';
+import Signal from '../../../../components/Signal.astro';
+
+<RecordMeta enforced={['compiler', 'review']}>
+  Порты репозиториев, объявленные в `<domain>/core`, и их адаптеры
+</RecordMeta>
+
+:::tip[Коротко]
+**Репозиторий** — порт, который даёт доступ к объектам домена **по их идентичности**: находит по идентификатору, сохраняет объект целиком, удаляет его и добавляет только те запросы, которые нужны домену. У порта, который делает что-то другое, другая роль и другое имя: порт состояния, порт запроса, шлюз или хранилище «ключ — значение». Типы ядра `Repository` и `KeyValueStore` позволяют компилятору отличать две роли хранения друг от друга.
+:::
+
+## Проблема
+
+«Репозиторий» — самое затёртое имя в доменном слое. Стоит одному порту получить его, и каждый следующий порт, который касается хранения, получает его тоже.
+
+```ts
+// ✗ три порта, названные по привычке; общего у них нет ничего
+export interface SessionRepository {
+  get(): SessionDto | null; // одно значение, идентичности нет, метод синхронный
+  set(session: SessionDto): void;
+}
+
+export interface IdentityRepository {
+  getCurrentIdentity(): Promise<IdentityDto>; // вопрос, а не поиск
+}
+
+export interface PaymentsRepository {
+  charge(request: ChargeRequestDto): Promise<ChargeResponseDto>; // чужой API
+}
+```
+
+Теперь это слово означает «всё, что читает или пишет», то есть не означает ничего. Порты под ним нельзя сравнить: один синхронный, другой возвращает DTO, у третьего вообще нет идентичности.
+
+Цена практическая. Порт, названный по своей роли, сообщает следующему читателю, какие правила к нему применимы:
+
+- можно ли вызывать его из use case;
+- можно ли заменить его реализацией для веба;
+- место ли его результату в сущности.
+
+Порт, названный по привычке, не отвечает ни на один из этих вопросов.
+
+## Решение
+
+Репозиторий — порт, который владеет доступом к данным **по идентичности**. Он ведёт себя как коллекция в памяти: вызывающий код действует так, будто объекты уже здесь, а где они лежат физически — дело адаптера.
+
+Роль объявлена в ядре, поэтому выбор проверяет компилятор и его не нужно держать в голове:
+
+```ts
+// @tactical-ddd/core
+export interface FindsById<
+  TEntity extends Entity<TId>,
+  TId extends EntityId = string,
+> {
+  findById(id: TId): Promise<TEntity | null>;
+}
+export interface Saves<TEntity extends Entity<EntityId>> {
+  save(entity: TEntity): Promise<void>;
+}
+export interface Removes<TId extends EntityId = string> {
+  remove(id: TId): Promise<void>;
+}
+export interface Repository<
+  TEntity extends Entity<TId>,
+  TId extends EntityId = string,
+>
+  extends FindsById<TEntity, TId>, Saves<TEntity>, Removes<TId> {}
+
+export interface KeyValueStore<TValue, TKey extends string = string> {
+  get(key: TKey): Promise<TValue | null>;
+  set(key: TKey, value: TValue): Promise<void>;
+  remove(key: TKey): Promise<void>;
+}
+```
+
+Учит здесь ограничение `TEntity extends Entity`. Объект репозитория **несёт свою идентичность**, поэтому `save` принимает один аргумент. Значение хранилища её не несёт, поэтому ключ передают рядом.
+
+### Что может предлагать репозиторий
+
+| Метод | Правило |
+| --- | --- |
+| `findById(id)` | Метод, который и делает порт репозиторием. Имя задаёт ядро, поэтому все репозитории читаются одинаково |
+| `save(entity)` | Принимает объект целиком. Частичного `update` нет: «какие колонки изменились» — термин хранилища, а не домена |
+| `remove(id)` | Удаляет по идентичности |
+| Запросы на языке домена | `findActiveByCustomer(id)`, `findOverdue()`, `list()`. Возвращают один объект или несколько. `find(where)` и `findAll(filter)` недопустимы |
+| `nextId()` | Когда идентичность нужна раньше, чем запись дойдёт до сервера; офлайн-режиму это требуется в любом случае |
+
+Фильтр общего назначения превращает репозиторий в DAO, и форма хранилища протекает в use case'ы. `begin` и `commit` тоже не методы репозитория: это единица работы (unit of work). То же относится к постраничной выдаче для UI и ко всему, что нельзя сказать словами домена.
+
+:::note[Коллекция или модель чтения?]
+Репозиторий — коллекция, поэтому возвращать несколько объектов для него обычное дело. Граница проходит по тому, **кто спрашивает**. Множество, о котором рассуждает домен (все просроченные счета), относится к репозиторию. Страница строк, отсортированных и отфильтрованных для экрана, относится к стороне запросов, которая возвращает проекции: загружать агрегаты целиком ради таблицы расточительно, и форма у них не та.
+:::
+
+### Что не является репозиторием
+
+| Порт | Его роль |
+| --- | --- |
+| Держит одно значение без идентичности: сессию, активный аккаунт | **Порт состояния** |
+| Отвечает на вопрос о настоящем: `getCurrentIdentity()` | **Порт запроса** |
+| Вызывает чужой API | **Шлюз**: он ничем не владеет |
+| Снабжает экран DTO | **Модель чтения**: отдельная сторона запросов, которая возвращает ту форму, какая нужна экрану |
+| Хранит значение под ключом, который задаёт вызывающий код | `KeyValueStore` |
+
+### Реализуем на каждой платформе
+
+Порт репозитория должен быть реализуем на каждой платформе, для которой собирается рабочее пространство. Отсюда два правила.
+
+- **В сигнатурах нет ничего платформенного.** Ни `Buffer`, ни `File`, ни параметров keychain, ни типов драйвера.
+- **Каждый метод возвращает `Promise`**, даже если сегодняшняя реализация синхронная. Иначе реализация для веба поверх асинхронного хранилища не сможет выполнить контракт без изменения порта и всех его вызовов.
+
+## В коде
+
+### Порт репозитория
+
+Порт расширяет `Repository` и добавляет запросы, которые нужны домену, словами домена. Команда `npx nx g @tactical-ddd/nx:port order-repository --domain=orders` пишет файл с типом-заглушкой и токеном.
+
+```ts title="libs/orders/core/src/lib/application/ports/order-repository.port.ts"
+import type { Repository, ServiceToken } from '@tactical-ddd/core';
+
+import type { Order } from '../../domain/aggregates/order.aggregate';
+
+export interface OrderRepositoryPort extends Repository<Order> {
+  findActiveByCustomer(customerId: string): Promise<Order[]>;
+  findOverdue(): Promise<Order[]>;
+}
+
+export const OrderRepositoryPort = {
+  $: Symbol.for('orders/OrderRepositoryPort') as ServiceToken<OrderRepositoryPort>,
+};
+```
+
+Порт, который не должен предлагать все операции, собирают из частей. Журнал аудита пишут и читают, но никогда не удаляют, поэтому `remove` у него нет:
+
+```ts title="libs/orders/core/src/lib/application/ports/order-audit-repository.port.ts"
+import type { FindsById, Saves } from '@tactical-ddd/core';
+
+export interface OrderAuditRepositoryPort
+  extends FindsById<AuditEntry>, Saves<AuditEntry> {}
+```
+
+### Значение под ключом — это хранилище
+
+Набор токенов — это DTO. Он не знает, который он из нескольких, поэтому ключ должен прийти снаружи. Компилятор отказывается считать его репозиторием, и собирается только хранилище.
+
+```ts
+import type {
+  FindsById,
+  KeyValueStore,
+  Repository,
+  Saves,
+} from '@tactical-ddd/core';
+
+type TokenSetDto = Readonly<{ accessToken: string; refreshToken: string }>;
+
+// @ts-expect-error — у DTO нет идентичности, поэтому в репозитории его не хранят
+export type TokenRepositoryPort = Repository<TokenSetDto>;
+
+// @ts-expect-error — и по идентичности его не найти
+export type TokenLookup = FindsById<TokenSetDto>;
+
+// @ts-expect-error — и так его не сохранить: `save(id, value)` относится к хранилищу
+export type TokenSave = Saves<TokenSetDto>;
+
+// ✓ в хранилище тем же данным самое место
+export type TokenStorePort = KeyValueStore<TokenSetDto>;
+```
+
+### Сначала называют роль, потом пишут порт
+
+Новый порт сначала получает роль: репозиторий, порт состояния, порт запроса или шлюз. Три порта из начала страницы становятся такими:
+
+```ts
+// ✓ порт состояния: одно значение, идентичности нет
+export interface SessionStatePort {
+  observe(): Watch<Session | null>;
+  replace(session: Session | null): Promise<void>;
+}
+
+// ✓ порт запроса: вопрос о настоящем
+export interface CurrentIdentityQueryPort {
+  getCurrentIdentity(): Promise<Identity>;
+}
+
+// ✓ шлюз: клиент чужого API, который ничем не владеет
+export type ChargeCardPort = Resolver<ChargeRequest, ChargeResult>;
+```
+
+Роль отвечает на два следующих вопроса. Направление порта определяет, какой слой его реализует ([TD-0004](../td-0004-inward-dependencies-inside-core/)). Таблица размещения называет файл порта и файл его адаптера ([TD-0025](../td-0025-a-port-and-its-adapter-have-one-placement-table/)).
+
+### Детали хранения остаются в адаптере
+
+Методы порта говорят на языке домена. Формат ключа, таблица, сериализация и политика доступа остаются внутри адаптера. Там же остаётся преобразование между хранимым снимком и объектом: домен видит восстановленные объекты, а тип снимка не покидает файл адаптера.
+
+```ts title="libs/orders/core/src/lib/infrastructure/repositories/stored-order.repository.ts"
+// Хранимая форма. Она не покидает этот файл.
+type OrderSnapshot = Readonly<{
+  customer_id: string;
+  total: number;
+  due_at: string;
+}>;
+
+const toSnapshot = (order: Order): OrderSnapshot => ({
+  customer_id: order.customerId,
+  total: order.total,
+  due_at: order.dueAt.toISOString(),
+});
+
+const toOrder = (id: string, snapshot: OrderSnapshot): Order =>
+  Order.restore(id, snapshot.customer_id, snapshot.total, new Date(snapshot.due_at));
+
+@injectable()
+export class StoredOrderRepository implements OrderRepositoryPort {
+  constructor(
+    @inject(OrderStoragePort.$) private readonly storage: OrderStoragePort,
+  ) {}
+
+  async findById(id: string): Promise<Order | null> {
+    const stored = await this.storage.get(`orders/${id}`);
+
+    return stored === null ? null : toOrder(id, JSON.parse(stored));
+  }
+
+  async save(order: Order): Promise<void> {
+    await this.storage.set(`orders/${order.id}`, JSON.stringify(toSnapshot(order)));
+  }
+
+  // remove, findActiveByCustomer и findOverdue берут те же ключи и преобразование
+}
+```
+
+`OrderStoragePort` — это `KeyValueStore<string>`. Репозиторий знает раскладку ключей и хранимую форму, а хранилище под ним знает платформу. Если хранилищу нужен SDK платформы, его порт объявляют в библиотеке `ports` контекста, а реализует его платформенный адаптер ([TD-0025](../td-0025-a-port-and-its-adapter-have-one-placement-table/)).
+
+:::caution[Асинхронность с первого дня]
+Адаптер поверх `Map` мог бы ответить сразу. Порт всё равно возвращает `Promise`, а адаптер оборачивает результат в `Promise.resolve()`. Порт, который начинался синхронным, придётся менять вместе с каждым вызовом в тот день, когда данные уйдут за асинхронное хранилище.
+:::
+
+### Репозиторий внедряют в use case'ы
+
+Use case загружает объект по идентичности, даёт объекту изменить себя и сохраняет его целиком.
+
+```ts title="libs/orders/core/src/lib/application/use-cases/cancel-order.use-case.ts"
+@injectable()
+export class CancelOrderUseCase implements UseCase<[string], Promise<void>> {
+  constructor(
+    @inject(OrderRepositoryPort.$) private readonly orders: OrderRepositoryPort,
+  ) {}
+
+  async execute(orderId: string): Promise<void> {
+    const order = await this.orders.findById(orderId);
+
+    if (order === null) {
+      throw new OrderNotFoundError(orderId);
+    }
+
+    order.cancel();
+    await this.orders.save(order); // целиком, никогда не `update({ status })`
+  }
+}
+```
+
+Код другого домена репозиторий не внедряет никогда. До данных он добирается через фасад ([TD-0003](../td-0003-cross-domain-through-contracts/)):
+
+```ts title="libs/payments/core/src/lib/application/use-cases/pay-order.use-case.ts" del={4} ins={5}
+@injectable()
+export class PayOrderUseCase implements UseCase<[string], Promise<void>> {
+  constructor(
+    @inject(OrderRepositoryPort.$) private readonly orders: OrderRepositoryPort,
+    @inject(OrdersFacade.$) private readonly orders: OrdersFacade,
+  ) {}
+}
+```
+
+### Репозиторий, который сообщает об изменениях
+
+Репозиторий поверх локальной базы данных может сообщать о каждой следующей записи. Такой метод возвращает `Subscribable` доменных значений. Он никогда не возвращает поток (`Watch`), то есть последовательность состояний `Loadable`.
+
+```ts title="libs/orders/core/src/lib/application/ports/order-repository.port.ts" del={3} ins={4}
+export interface OrderRepositoryPort extends Repository<Order> {
+  findOverdue(): Promise<Order[]>;
+  observeOverdue(): Watch<Order[]>;
+  observeOverdue(): Subscribable<Order[]>;
+}
+```
+
+`Loadable` добавляет к значению свежесть, а свежесть известна на читающем краю домена. Его строит адаптер порта состояния или порта запроса, который читает репозиторий, — функциями `loading()`, `ready()` и `failed()`. Репозиторий и его порт этого не делают никогда ([TD-0008](../td-0008-value-and-freshness-are-one-state/)).
+
+## Признаки нарушения
+
+Нарушения бывают трёх видов. Порт носит имя без роли: в его сигнатурах нет идентичности, и он не расширяет ни один из типов ядра. Хранилище протекает через порт: фильтр общего назначения, частичное обновление, DTO или снимок, синхронная сигнатура. До репозитория добираются не оттуда: его внедряет экран или другой домен, либо два репозитория пишут одни и те же записи.
+
+<Signal by={['compiler', 'review']}>
+  В use case возвращается DTO или снимок хранилища.
+
+  Компилятор отклоняет порт, который расширяет `Repository`, `FindsById` или `Saves` над типом, не являющимся `Entity`. Написанный вручную метод, который возвращает DTO или снимок, остаётся ревью. Возвращать восстановленный объект, а преобразование держать внутри адаптера.
+</Signal>
+
+<Signal by="review">
+  Порт с именем `*Repository`, в сигнатурах которого нет идентификатора, или порт, который не расширяет ни `Repository`, ни `FindsById`, ни `Saves`, ни `Removes`.
+
+  Назвать порт по его роли: порт состояния, порт запроса, шлюз или `KeyValueStore`. Если он действительно хранит объекты по идентичности, расширить типы ядра.
+</Signal>
+
+<Signal by="review">
+  `find(where)`, `query(sql)` или объект-фильтр проходят через порт.
+
+  Объявить запрос, названный словами домена. Страница строк для экрана относится к модели чтения.
+</Signal>
+
+<Signal by="review">
+  Синхронный метод у порта, данные которого могут оказаться за асинхронным хранилищем.
+
+  Вернуть `Promise` и дождаться его в вызывающем коде.
+</Signal>
+
+<Signal by="review">
+  Два репозитория пишут одни и те же записи.
+
+  Граница агрегата проведена не там. Провести её так, чтобы записями владел один агрегат, и оставить для него один репозиторий ([TD-0013](../td-0013-aggregate-is-the-unit-of-change/)).
+</Signal>
+
+<Signal by="review">
+  `update`, `patch` или метод частичного сохранения рядом с `save`.
+
+  Загрузить объект, изменить его собственными методами и сохранить целиком.
+</Signal>
+
+<Signal by="review">
+  Репозиторий внедрён в экран, компонент или другой домен.
+
+  Внедрить фасад домена. Репозиторий остаётся за ним, в use case'ах.
+</Signal>
+
+## Альтернативные подходы
+
+<details>
+<summary>Почему не обязать каждый репозиторий расширять один базовый тип со всеми тремя операциями?</summary>
+
+Единый базовый тип, который каждый репозиторий обязан расширять целиком, навязывает `remove` журналу, который не должен терять ни одной записи. `Repository` — основной случай. Части, из которых он собран (`FindsById`, `Saves`, `Removes`), экспортируются для портов, которым нужно меньше.
+
+</details>
+
+<details>
+<summary>Почему не взять обобщённый `Store<TValue>` со строковым ключом?</summary>
+
+Это пробовали в настоящем рабочем пространстве. Получилось четыре хранилища, которые отличались только параметром типа. А то, что их действительно различало, — политику хранения, например требование кода-пароля устройства для одной записи, — через порт выразить было нельзя вообще.
+
+</details>
+
+<details>
+<summary>Почему не оставить обе роли без объявления и описать их словами?</summary>
+
+Общий тип не может описать методы, в которых и состоит ценность репозитория: они названы на языке домена (`findOverdue`). Но ценность базовых типов не в переиспользовании, а в отказе: с ограничением `TEntity extends Entity` репозиторий над DTO перестаёт компилироваться, и собирается только хранилище. Текст так не умеет.
+
+</details>
+
+<details>
+<summary>Почему не переименовать каждый порт, который не является репозиторием?</summary>
+
+Переименование оправдывает свою цену только там, где имя действительно вводит в заблуждение: у порта нет ни идентичности, ни коллекции. В остальных случаях оно меняет каждое место вызова, а даёт одно слово.
+
+</details>
+
+## Связанные записи
+
+<CardGrid>
+  <RecordCard
+    id="TD-0011"
+    title="Одному понятию — один примитив ядра"
+    description="С какими примитивами работает репозиторий."
+    href="../td-0011-one-primitive-per-concept/"
+  />
+  <RecordCard
+    id="TD-0004"
+    title="Зависимости внутри core направлены внутрь"
+    description="Почему порт объявлен внутри, а адаптер — снаружи."
+    href="../td-0004-inward-dependencies-inside-core/"
+  />
+  <RecordCard
+    id="TD-0025"
+    title="Одна таблица размещения порта и адаптера"
+    description="Файл и библиотека порта репозитория и его адаптера."
+    href="../td-0025-a-port-and-its-adapter-have-one-placement-table/"
+  />
+  <RecordCard
+    id="TD-0003"
+    title="Между доменами — через contracts"
+    description="Почему другой домен добирается до данных через фасад."
+    href="../td-0003-cross-domain-through-contracts/"
+  />
+  <RecordCard
+    id="TD-0008"
+    title="Значение и свежесть — единое состояние"
+    description="Если репозиторий отдаёт изменения, Loadable строит адаптер порта состояния или запроса."
+    href="../td-0008-value-and-freshness-are-one-state/"
+  />
+</CardGrid>

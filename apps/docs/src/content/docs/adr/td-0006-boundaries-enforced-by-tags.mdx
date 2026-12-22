@@ -1,0 +1,421 @@
+---
+title: Boundaries are enforced by tags
+description: Dependencies between projects are checked by lint through project tags and the constraints of the root ESLint config. Layering inside a project is checked by path rules in the project's own config.
+record: TD-0006-boundaries-enforced-by-tags.md
+sidebar:
+  label: Boundaries are enforced by tags
+  attrs:
+    data-record: TD-0006
+---
+
+import { CardGrid } from '@astrojs/starlight/components';
+import RecordCard from '../../../components/RecordCard.astro';
+import RecordMeta from '../../../components/RecordMeta.astro';
+import Signal from '../../../components/Signal.astro';
+
+<RecordMeta enforced={['lint', 'check', 'review']}>
+  The tags of every generated project and the `@nx/enforce-module-boundaries` constraints in the root ESLint config (between projects); the `no-restricted-imports` blocks in a project's own ESLint config (inside a project)
+</RecordMeta>
+
+:::tip[In short]
+Both kinds of boundary are enforced by **lint**. Between projects, every project carries **tags**, and the root ESLint config maps the tags to the constraints of `@nx/enforce-module-boundaries`. Inside a project, where tags cannot reach, **path rules** (`no-restricted-imports`) hold the layering. `nx lint` is the authority on dependencies, and the documentation describes what the lint configs already enforce.
+:::
+
+## The problem
+
+A rule that is written only in documentation decays. It is read once, at onboarding. Every later decision is made under deadline pressure by someone who remembers the rule approximately.
+
+The dependency matrix and the isolation of domains are the kind of rule that breaks silently, because a forbidden import compiles:
+
+```ts title="libs/payments/core/src/lib/application/use-cases/pay-order.use-case.ts"
+// ✗ TypeScript accepts this: the alias resolves and the types match
+import { OrderRepositoryPort } from '@acme/orders-ports';
+```
+
+Nothing fails. The payments context now depends on a wiring detail of the orders context, and nobody is told.
+
+## The decision
+
+Both boundaries are enforced by lint, each by the mechanism that fits its unit: tags for projects, paths for folders.
+
+**Between projects: tags.** Every project a generator writes carries tags on up to four axes.
+
+| Axis | Values | Carried by |
+| --- | --- | --- |
+| scope | `scope:shared`, `scope:domain` | Every library |
+| domain | `domain:<name>` | Every library of a context ([TD-0019](../td-0019-libraries-are-organised-by-bounded-context/)) |
+| type | `type:contracts`, `type:ports`, `type:utils`, `type:core`, `type:ui`, `type:features`, `type:infrastructure`, `type:testing`, `type:app` | Every library. `type:app` goes on an application that owns a composition root, never on a library ([TD-0018](../td-0018-only-the-composition-root-depends-on-core-and-infrastructure/)) |
+| platform | `platform:web`, `platform:native`, `platform:node` | A platform-bound library or application, at most one per project ([TD-0020](../td-0020-platform-specific-layers-are-separate-libraries/), [TD-0021](../td-0021-platform-boundaries-are-tag-rules/)) |
+
+The root ESLint config maps the tags to constraints. Each constraint is one row of the `depConstraints` option:
+
+```js title="eslint.config.mjs"
+// '@nx/enforce-module-boundaries' → depConstraints
+{
+  sourceTag: 'type:ui',
+  onlyDependOnLibsWithTags: ['type:contracts', 'type:utils', 'type:ui'],
+},
+{
+  sourceTag: 'platform:web',
+  notDependOnLibsWithTags: ['platform:node', 'platform:native'],
+},
+```
+
+The scope, domain and type rows say what a project **may** depend on:
+
+| Source tag | `onlyDependOnLibsWithTags` |
+| --- | --- |
+| `scope:shared` | `scope:shared` |
+| `scope:domain` | `scope:domain`, `scope:shared` |
+| `domain:*` | `domain:*`, `scope:shared` |
+| `domain:<name>` | `domain:<name>`, `scope:shared`, `type:contracts` |
+| `type:contracts` | `type:contracts` |
+| `type:ports` | `type:contracts`, `type:ports` |
+| `type:utils` | `type:contracts`, `type:utils` |
+| `type:infrastructure` | `type:contracts`, `type:utils`, `type:ports`, `type:infrastructure` |
+| `type:core` | `type:contracts`, `type:utils`, `type:ports`, `type:core` |
+| `type:ui` | `type:contracts`, `type:utils`, `type:ui` |
+| `type:testing` | `type:contracts`, `type:utils`, `type:ports`, `type:infrastructure`, `type:core`, `type:ui`, `type:testing` |
+| `type:features` | `type:contracts`, `type:utils`, `type:ui`, `type:testing`, `type:features` |
+| `type:app` | `type:contracts`, `type:utils`, `type:ports`, `type:infrastructure`, `type:core`, `type:ui`, `type:features`, `type:testing` |
+
+The platform rows say what a project **must not** depend on:
+
+| Source tag | `notDependOnLibsWithTags` |
+| --- | --- |
+| `platform:web` | `platform:node`, `platform:native` |
+| `platform:native` | `platform:node`, `platform:web` |
+| `platform:node` | `platform:web`, `platform:native` |
+
+Nx requires **every** row a source project matches to permit an import. A library is therefore held by its scope, domain, type and platform rows at once. The order of the tags inside a list carries no meaning.
+
+Why the rows read as they do:
+
+- **`domain:*` and `domain:<name>`.** Nx matches target tags by glob as well, so a `domain:*` → `domain:*` row alone would let one context import another. That baseline row only keeps a context's libraries among contexts and the shared kernel. The `domain` generator adds the `domain:<name>` row of each context it creates, so a new context is isolated from its siblings from its first commit. The row lets only another context's `type:contracts` in ([TD-0003](../td-0003-cross-domain-through-contracts/)). Another context's `ports` library is unreachable ([TD-0024](../td-0024-a-contexts-ports-live-in-its-ports-library/)).
+- **`type:core`, `type:features`, `type:testing`, `type:app`.** Only the application and a testing library reach `core` and infrastructure. The `type:core` row lists `type:core` for the library's own imports only (TD-0018).
+- **`type:ports`.** The two sides of a port (`core` and infrastructure) and the two composition roots (testing and the application) list it. No other row does (TD-0024).
+- **`platform:*`.** `notDependOnLibsWithTags` is checked against every project reachable from the imported one. A project without a platform tag matches no platform row (TD-0021).
+
+**Inside a project: paths.** Tags describe projects, so two rules are written as paths, in the project's own ESLint config:
+
+- The layering inside a `core` library: `no-restricted-imports` blocks for `src/lib/domain/**` and `src/lib/application/**`, with specs and tests in blocks of their own ([TD-0004](../td-0004-inward-dependencies-inside-core/)).
+- The `node:*` block, which rejects a Node built-in. The project graph cannot see that import (TD-0021).
+
+Neither rule looks at what a file contains. A class in a `contracts` library or a value import of `inversify` is not a dependency between projects, so no rule above sees it. What a `contracts` library may contain is the subject of [TD-0001](../td-0001-contracts-contain-types-only/).
+
+## In code
+
+### Tags come from the generator
+
+A generator writes a library together with its tags:
+
+```sh
+npx nx g @tactical-ddd/nx:domain orders --layers=contracts,core
+```
+
+```json title="libs/orders/core/project.json"
+{
+  "name": "orders-core",
+  "projectType": "library",
+  "sourceRoot": "libs/orders/core/src",
+  "tags": ["scope:domain", "domain:orders", "type:core"]
+}
+```
+
+A library added by hand has no tags. No row matches it, so no row holds it.
+
+:::caution[An untagged library is unconstrained]
+The boundary rule fails open. A library with an empty `tags` array may import anything, and lint reports nothing.
+:::
+
+Create the library with the generator. When a library was already made by hand, give it exactly the tags the generator would write:
+
+```json title="libs/orders/infrastructure-web/project.json" del={5} ins={6-11}
+{
+  "name": "orders-infrastructure-web",
+  "projectType": "library",
+  "sourceRoot": "libs/orders/infrastructure-web/src",
+  "tags": []
+  "tags": [
+    "scope:domain",
+    "domain:orders",
+    "type:infrastructure",
+    "platform:web"
+  ]
+}
+```
+
+### One import, every matching row
+
+The import from "The problem" goes from `payments/core` to `orders/ports`. The source library carries `scope:domain`, `domain:payments` and `type:core`, so four rows apply.
+
+| Row | Verdict for `@acme/orders-ports` |
+| --- | --- |
+| `scope:domain` | Permits: the target carries `scope:domain` |
+| `domain:*` | Permits: the glob matches the target's `domain:orders` |
+| `type:core` | Permits: the list names `type:ports` |
+| `domain:payments` | Rejects: the target has none of the three listed tags |
+
+One row rejects, so `nx lint payments-core` fails:
+
+```text
+A project tagged with "domain:payments" can only depend on libs tagged with
+"domain:payments", "scope:shared", "type:contracts"
+```
+
+The fix goes through the published surface of the other context, its `contracts`:
+
+```ts title="libs/payments/core/src/lib/application/use-cases/pay-order.use-case.ts" del={1,7} ins={2,8}
+import { OrderRepositoryPort } from '@acme/orders-ports';
+import { OrdersFacade } from '@acme/orders-contracts';
+
+@injectable()
+export class PayOrderUseCase implements UseCase<[string], Promise<void>> {
+  constructor(
+    @inject(OrderRepositoryPort.$) private readonly orders: OrderRepositoryPort,
+    @inject(OrdersFacade.$) private readonly orders: OrdersFacade,
+  ) {}
+}
+```
+
+### A forbidden import is not fixed in the config
+
+Tags are not a knob to turn. When an import you need is forbidden, the modelling is wrong: re-read [TD-0003](../td-0003-cross-domain-through-contracts/) before touching a tag. Three edits make the report disappear and leave the dependency in place.
+
+The first removes `domain:payments` from the library's `tags`, so that no `domain:<name>` row matches it. The other two look like this:
+
+```js title="eslint.config.mjs"
+// ✗ the row is widened until the import passes
+{
+  sourceTag: 'domain:payments',
+  onlyDependOnLibsWithTags: [
+    'domain:payments',
+    'scope:shared',
+    'type:contracts',
+    'type:ports',
+  ],
+},
+```
+
+```ts title="libs/payments/core/src/lib/application/use-cases/pay-order.use-case.ts"
+// ✗ the rule is switched off for the one line it reported
+// eslint-disable-next-line @nx/enforce-module-boundaries
+import { OrderRepositoryPort } from '@acme/orders-ports';
+```
+
+A boundary violation is fixed by moving the code or by introducing a contract, never by an inline `eslint-disable`.
+
+### Adding to the table
+
+A workspace may add keys to any row, tags to any list and rows of its own. It does not remove what the tables above list.
+
+```js title="eslint.config.mjs"
+// a key the workspace added to a row the generators wrote
+{
+  sourceTag: 'platform:web',
+  notDependOnLibsWithTags: ['platform:node', 'platform:native'],
+  bannedExternalImports: ['react-native', 'react-native-*'],
+},
+// a row of the workspace's own
+{
+  sourceTag: 'scope:tools',
+  onlyDependOnLibsWithTags: ['scope:tools', 'scope:shared'],
+},
+```
+
+A generator run only adds. It appends the rows and the tags the rule lacks, and it never removes or replaces a key, a tag or a row. The additions above survive every later run. A generator that finds a root ESLint config without the rule writes the whole table, not only its own rows.
+
+### Path rules inside a project
+
+Folders inside one library have no tags. The `domain` generator writes path rules into the `core` library's own config instead. This is the block for the sources of `src/lib/domain`, with each pattern's `message` left out:
+
+```js title="libs/orders/core/eslint.config.mjs"
+{
+  files: ['src/lib/domain/**/*.ts'],
+  ignores: ['src/lib/domain/**/*.spec.ts', 'src/lib/domain/**/*.test.ts'],
+  rules: {
+    'no-restricted-imports': [
+      'error',
+      {
+        patterns: [
+          {
+            group: [
+              '../**/application/*',
+              '../**/application',
+              '../**/infrastructure/*',
+              '../**/infrastructure',
+            ],
+          },
+          { group: ['node:*'] },
+        ],
+      },
+    ],
+  },
+},
+```
+
+Both patterns report in the same file:
+
+```ts title="libs/orders/core/src/lib/domain/entities/order.entity.ts"
+// ✗ domain/ reaches application/
+import { OrderRepositoryPort } from '../../application/ports/order-repository.port';
+
+// ✗ a Node built-in in a core library
+import { randomUUID } from 'node:crypto';
+```
+
+:::note[A core library without a linter]
+A `core` library generated with `--linter=none` has no ESLint config, so it has no layering rules at all. The folders are then convention only, and reviews carry the whole weight.
+:::
+
+### A re-export hides an import
+
+Neither mechanism can see through a re-export. A barrel that forwards an infrastructure symbol turns a blocked import into an allowed one.
+
+```ts title="libs/orders/testing/src/index.ts"
+// ✗ a type:testing library may import infrastructure, and here it forwards it
+export * from '@acme/orders-infrastructure-web';
+```
+
+```ts title="libs/orders/features/src/lib/orders-screen.spec.tsx"
+// lint sees an import of a type:testing library, which the type:features row permits
+import { ordersWebInfrastructureModule } from '@acme/orders-testing';
+```
+
+Each import passes its own rows, and a `features` library now reaches infrastructure. Keep a barrel to the library's own public surface ([TD-0002](../td-0002-facade-is-the-only-public-surface/)): it never forwards what its consumer could not import itself.
+
+## Signals of a violation
+
+Violations come in three kinds. A boundary is switched off at the place where it reported: an inline disable, or a tag changed in the commit that adds the import. The rule has nothing to hold on to: a library has no tags, or a row was widened until it permits what the table forbids. A boundary is written with the wrong mechanism: a path pattern stands in for a dependency between projects.
+
+<Signal
+  by="lint"
+  rule={{
+    id: '@tactical-ddd/no-boundary-rule-disable',
+    message:
+      'TD-0006: an inline eslint-disable of @nx/enforce-module-boundaries switches a boundary off for one import — remove it, then move the code or import the other context through its contracts',
+  }}
+>
+  An inline disable of `@nx/enforce-module-boundaries` or of `no-restricted-imports`, anywhere.
+
+  Remove the comment. Then move the code to a library the import is allowed from, or introduce a contract.
+</Signal>
+
+<Signal by="check" rule="scope-and-type-tags">
+  A library whose `project.json` has an empty `tags` array, or no `scope:*` tag, or no `type:*` tag.
+
+  Give the library exactly the tags the generator would write. Create the next library with the generator.
+</Signal>
+
+<Signal by="check" rule="boundary-table-rows">
+  A `domain:<name>` row that lists `type:ports`, `type:core` or another context's tag; a `type:features`, `type:ui`, `type:utils` or `type:contracts` row that lists `type:ports`; a source tag other than `type:app`, `type:testing` or `type:core` whose list names `type:core`.
+
+  Remove the extra tag from the row. The import that needed it goes through a contract, or its code moves.
+</Signal>
+
+<Signal by="review">
+  A commit changes `tags` in `project.json` and adds an import at the same time.
+
+  Revert the tag change and treat the import as a modelling question ([TD-0003](../td-0003-cross-domain-through-contracts/)).
+</Signal>
+
+<Signal by="review">
+  A cross-project boundary expressed as a path pattern instead of tags.
+
+  Give the projects a tag and write a row for it. Paths stay for folders inside one project and for the `node:*` block.
+</Signal>
+
+## Alternative approaches
+
+<details>
+<summary>Why not rely on convention and code review?</summary>
+
+Reviewers catch the imports they happen to look at. The rule holds only while the original authors are around.
+
+</details>
+
+<details>
+<summary>Why not write the boundaries between projects as path rules?</summary>
+
+Path rules break whenever a library moves, and they cannot express "any other domain's non-contracts library". That is why paths are used only inside a project, where folders are the unit, and for the one import the project graph cannot see.
+
+</details>
+
+<details>
+<summary>Why not check the boundaries with a custom CI script?</summary>
+
+Feedback arrives after the work is finished, and the rule lives away from the tool developers already run.
+
+</details>
+
+<details>
+<summary>Why not give each platform a suffixed type tag, such as `type:features-native`?</summary>
+
+Every row of the type table would need a copy per platform. The platform is an axis of its own.
+
+</details>
+
+## Related records
+
+<CardGrid>
+  <RecordCard
+    id="TD-0001"
+    title="Contracts contain types only"
+    description="What a contracts library may contain, which the tag rules do not see."
+    href="../td-0001-contracts-contain-types-only/"
+  />
+  <RecordCard
+    id="TD-0002"
+    title="The facade is the only public surface"
+    description="Why barrels stay narrow."
+    href="../td-0002-facade-is-the-only-public-surface/"
+  />
+  <RecordCard
+    id="TD-0003"
+    title="Cross-domain through contracts"
+    description="The per-domain silo."
+    href="../td-0003-cross-domain-through-contracts/"
+  />
+  <RecordCard
+    id="TD-0004"
+    title="Inward dependencies inside core"
+    description="The layering rules inside core."
+    href="../td-0004-inward-dependencies-inside-core/"
+  />
+  <RecordCard
+    id="TD-0007"
+    title="Generators own scaffolding"
+    description="Why hand-made libraries break this."
+    href="../td-0007-generators-own-scaffolding/"
+  />
+  <RecordCard
+    id="TD-0018"
+    title="Only the composition root depends on core and infrastructure"
+    description="The type:app tag and the rows that keep core and infrastructure for the application."
+    href="../td-0018-only-the-composition-root-depends-on-core-and-infrastructure/"
+  />
+  <RecordCard
+    id="TD-0019"
+    title="Libraries are organised by bounded context"
+    description="The folder layout the domain tags mirror."
+    href="../td-0019-libraries-are-organised-by-bounded-context/"
+  />
+  <RecordCard
+    id="TD-0020"
+    title="Platform layers are separate libraries"
+    description="Which libraries carry a platform tag."
+    href="../td-0020-platform-specific-layers-are-separate-libraries/"
+  />
+  <RecordCard
+    id="TD-0021"
+    title="Platform boundaries are tag rules"
+    description="The platform rows and the node:* block."
+    href="../td-0021-platform-boundaries-are-tag-rules/"
+  />
+  <RecordCard
+    id="TD-0024"
+    title="A context's ports live in its ports library"
+    description="The type:ports rows."
+    href="../td-0024-a-contexts-ports-live-in-its-ports-library/"
+  />
+</CardGrid>

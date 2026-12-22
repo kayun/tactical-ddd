@@ -1,0 +1,156 @@
+---
+/**
+ * One signal that a decision record is violated: who catches it and what to
+ * do. The first paragraph of the slot is the signal, the second is the fix.
+ * Under them the card lists what reports the signal, one row each: the id of
+ * the lint rule or of the rule of the workspace check, named as such, and for a
+ * lint rule the message it prints.
+ */
+import CheckTag from './CheckTag.astro';
+import type { Check } from './record-checks';
+
+/** A lint rule (`@plugin/rule` or an ESLint core rule) or a rule of the workspace check. */
+type Report = string | { id: string; message?: string };
+
+interface Props {
+  /** Who catches it; several when the signal has clauses of different classes. */
+  by: Check | Check[];
+  /**
+   * What reports the signal: the id of a lint rule or of a rule of the
+   * workspace check. A lint rule also gives the message it prints.
+   */
+  rule?: Report | Report[];
+}
+
+const { by, rule } = Astro.props;
+// Not `locals.starlightRoute`: the llms.txt routes render the page outside a
+// Starlight route, where it is not defined.
+const ru = Astro.currentLocale === 'ru';
+const checks = [by].flat();
+const reports = (rule === undefined ? [] : [rule].flat()).map((report) =>
+  typeof report === 'string' ? { id: report, message: undefined } : report,
+);
+// A lint rule is named `@plugin/rule` or is one of ESLint's own rules the
+// generators configure; any other bare id is a rule of the workspace check.
+const eslintCoreRules = new Set(['no-restricted-imports']);
+const label = (id: string): string =>
+  id.startsWith('@') || eslintCoreRules.has(id)
+    ? ru
+      ? 'Правило ESLint'
+      : 'ESLint rule'
+    : ru
+      ? 'Правило Workspace'
+      : 'Workspace rule';
+---
+
+<div
+  class="signal not-content"
+  style={`--fix-label: '${ru ? 'Что делать' : 'What to do'}: '`}
+>
+  <p class="by">
+    {
+      checks.map((check) => (
+        <CheckTag check={check} />
+      ))
+    }
+  </p>
+  <div class="body"><slot /></div>
+  {
+    reports.length > 0 && (
+      <ul class="reports">
+        {reports.map(({ id, message }) => (
+          <li>
+            <span class="label">{label(id)}</span>
+            <code class="id">{id}</code>
+            {message && <span class="message">{message}</span>}
+          </li>
+        ))}
+      </ul>
+    )
+  }
+</div>
+
+<style>
+  .signal {
+    border: 1px solid var(--sl-color-hairline);
+    border-radius: 0.5rem;
+    padding: 0.75rem 1rem;
+    margin-top: 0.75rem;
+  }
+  .by {
+    /* A tag's tooltip opens from the row's left edge, no wider than the row. */
+    position: relative;
+    --check-tag-position: static;
+    --check-tip-max-width: 100%;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.4rem 0.6rem;
+    margin: 0 0 0.5rem;
+  }
+  .body :global(p) {
+    margin: 0;
+    line-height: 1.6;
+  }
+  .body :global(p:first-child) {
+    color: var(--sl-color-white);
+  }
+  .body :global(p + p) {
+    margin-top: 0.35rem;
+    color: var(--sl-color-gray-2);
+    font-size: var(--sl-text-sm);
+  }
+  .body :global(p + p)::before {
+    content: var(--fix-label);
+    color: var(--sl-color-gray-3);
+  }
+  .body :global(code) {
+    background: var(--sl-color-bg-inline-code);
+    padding: 0.1em 0.3em;
+    border-radius: 0.25rem;
+    font-size: 0.9em;
+  }
+  .body :global(a) {
+    color: var(--sl-color-text-accent);
+  }
+  /* What reports the signal: a named id per row, the message under the id. */
+  .reports {
+    display: grid;
+    /* One width in every card, for the longer of the two labels. */
+    grid-template-columns: 9.5em 1fr;
+    gap: 0.5rem 0.9rem;
+    margin: 0.7rem 0 0;
+    padding: 0.65rem 0 0;
+    border-top: 1px solid var(--sl-color-hairline);
+    list-style: none;
+    font-size: var(--sl-text-xs);
+    line-height: 1.5;
+  }
+  .reports li {
+    display: grid;
+    grid-template-columns: subgrid;
+    grid-column: 1 / -1;
+    row-gap: 0.15rem;
+  }
+  .label {
+    color: var(--sl-color-gray-3);
+  }
+  .id {
+    color: var(--sl-color-gray-1);
+    overflow-wrap: anywhere;
+  }
+  .message {
+    grid-column: 2;
+    color: var(--sl-color-gray-3);
+    font-family: var(--sl-font-mono);
+    overflow-wrap: anywhere;
+  }
+  @media (max-width: 40rem) {
+    .reports {
+      grid-template-columns: 1fr;
+    }
+    .message {
+      grid-column: 1;
+    }
+  }
+</style>

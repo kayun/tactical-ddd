@@ -1,0 +1,475 @@
+---
+title: Признак, который решает один файл, — правило линтера
+description: Признак нарушения, который решают синтаксис и путь одного файла, — правило линтера из ESLint-плагина tactical-ddd. Признак, которому нужно больше, достаётся проверке рабочего пространства или ревью, а рабочее пространство отказывается от одного правила значением off в блоке конфигурации нужной библиотеки.
+record: TD-0028-a-signal-one-file-decides-is-a-lint-rule.md
+sidebar:
+  label: Признак, который решает один файл, — правило линтера
+  attrs:
+    data-record: TD-0028
+---
+
+import { CardGrid, FileTree } from '@astrojs/starlight/components';
+import CheckTag from '../../../../components/CheckTag.astro';
+import RecordCard from '../../../../components/RecordCard.astro';
+import RecordMeta from '../../../../components/RecordMeta.astro';
+import Signal from '../../../../components/Signal.astro';
+import SignalInventory from '../../../../components/SignalInventory.astro';
+
+<RecordMeta enforced={['lint', 'check', 'review']}>
+  Правила линтера `@tactical-ddd/*`: какие признаки становятся правилами, как правило называется, что написано в его сообщении, какие ключи генераторы пишут в `eslint.config.*` и как рабочее пространство отключает правило
+</RecordMeta>
+
+:::tip[Коротко]
+Признак нарушения, который решают **синтаксис одного файла и его путь**, — правило линтера из `@tactical-ddd/eslint-plugin`, о нём сообщает `nx lint`. Признак, которому нужен граф проектов, манифест или два файла, — правило Workspace, а вопрос суждения остаётся за ревью. `eslint.config.*` каждой библиотеки держит ключи правил её слоя. Команда, которая отступает от одного правила, ставит этому ключу `'off'` там же и записывает причину.
+:::
+
+## Проблема
+
+Каждая запись о решении заканчивается списком признаков: как выглядит код, когда запись нарушена. До этой записи линтер решал только один вид признаков — импорт, который пересекает границу ([TD-0006](../td-0006-boundaries-enforced-by-tags/)). Всё остальное было текстом, который ревьюер или агент должен был помнить:
+
+- `class` в библиотеке `contracts` ([TD-0001](../td-0001-contracts-contain-types-only/));
+- `new Container()` вне Composition Root ([TD-0017](../td-0017-inversify-is-the-container/));
+- вторая шина событий ([TD-0022](../td-0022-one-event-bus-per-composition-root/));
+- `HttpError` в `application/` ([TD-0027](../td-0027-the-http-boundary-interceptors-by-multi-binding-and-one-http-error/)).
+
+```ts title="libs/orders/contracts/src/lib/dto/money.dto.ts"
+// ✗ класс в contracts: о нём никто не сообщал, заметить должен был ревьюер
+export class Money {
+  constructor(
+    readonly amount: number,
+    readonly currency: string,
+  ) {}
+}
+```
+
+Многие из этих признаков видны в синтаксисе одного файла и в его пути. Машина находит их быстрее и надёжнее, чем человек, который читает дифф.
+
+Как такие правила попадают в рабочее пространство, определяют три ограничения.
+
+- **Генераторы добавляют, но не переписывают.** Генератор может дополнить конфигурацию, которую написала команда, и никогда её не заменяет ([TD-0007](../td-0007-generators-own-scaffolding/)).
+- **Имена файлов — соглашение, а не граница.** Правило линтера на имена файлов уже было отклонено ([TD-0023](../td-0023-a-files-role-is-in-its-name/)).
+- **Команда должна иметь возможность отступить от одного правила**, не отступая от остальных, и в таком месте, которое видит ревьюер.
+
+## Решение
+
+### Один тест распределяет все признаки
+
+Тест такой: может ли правило решить по файлу, который оно проверяет, — по его AST и его пути — и больше ни по чему.
+
+| Что решает признак | Кто о нём сообщает | Пример |
+| --- | --- | --- |
+| Синтаксис одного файла и его путь | <CheckTag check="lint" /> правило в пространстве имён `@tactical-ddd`, запускается командой `nx lint` | `class` в библиотеке `contracts` |
+| Граф проектов, `tags`, `package.json` или два файла, прочитанные вместе | <CheckTag check="check" /> правило Workspace, о нём сообщает `nx g @tactical-ddd/nx:check` | Токен привязан в одном файле, а объявлен в другом; два домена, чьи `core` внедряют фасады друг друга |
+| Суждение | <CheckTag check="review" /> | Сущность перед нами или объект-значение; говорит ли имя о том, что делает код |
+
+Линтеру никогда не нужны информация о типах и граф проектов. Факт, которому нужно то или другое, относится к проверке рабочего пространства ([TD-0029](../td-0029-the-workspace-check-reports-what-one-file-cannot-decide/)).
+
+### Что из этого следует для правила
+
+- **Правило называется по тому, что оно требует.** Его id — `@tactical-ddd/<что-оно-требует>` в kebab-case, например `@tactical-ddd/contracts-types-only`.
+- **Правило ссылается на пункты, а не на записи целиком.** Оно охраняет пронумерованные пункты списков «Признаки нарушения». Несколько правил могут ссылаться на одну запись через разные её пункты. Одно правило может ссылаться на пункты нескольких записей, когда они охраняют одно и то же. Эти пункты и есть спецификация правила: если правило должно сообщать о большем, сначала меняется запись.
+- **Каждое сообщение называет запись, говорит, что не так и куда перенести код.** Вид сообщения — `<id записи>: <что не так> — <куда перенести код или какой генератор его пишет>`. У каждого пункта своё сообщение, поэтому отчёт называет ровно одну запись.
+- **Правила на имена файлов нет.** Правило может прочитать путь файла, чтобы узнать его слой, например `contracts` или `core/src/lib/application/`. Об имени оно не сообщает никогда.
+
+### Где лежат ключи
+
+<FileTree>
+
+- package.json `@tactical-ddd/eslint-plugin` в `devDependencies`
+- **eslint.config.mjs** регистрирует плагин под именем `@tactical-ddd`
+- docs/adr/ по строке на каждое правило, которое отключила библиотека
+- apps/web
+  - **eslint.config.mjs** ключи Composition Root
+- libs/orders
+  - contracts
+    - **eslint.config.mjs** ключи слоя `contracts`
+  - core
+    - **eslint.config.mjs** ключи слоя `core`
+
+</FileTree>
+
+- **Ключ попадает в блок той библиотеки, к которой он относится**, со значением `'error'`.
+- **Генератор добавляет ключ, только если в блоке его нет.** Ключ, который уже есть, с любой строгостью, остаётся таким, каким его записало рабочее пространство: при первом запуске, при втором и при каждом `nx migrate`.
+- **`'off'` в блоке — способ отказаться от правила.** Команда ставит `'@tactical-ddd/<rule>': 'off'` в блоке каждой библиотеки, где она отступает от правила, и записывает причину в своём `docs/adr/`.
+
+## В коде
+
+### Регистрация плагина
+
+Плагин — пакет времени разработки. Его ставят рядом с `@tactical-ddd/nx`:
+
+```sh
+npm install --save-dev @tactical-ddd/eslint-plugin
+```
+
+Корневая конфигурация регистрирует его один раз, в пространстве имён `@tactical-ddd`:
+
+```js title="eslint.config.mjs" ins={2,6}
+import nx from '@nx/eslint-plugin';
+import tacticalDdd from '@tactical-ddd/eslint-plugin';
+
+export default [
+  ...nx.configs['flat/base'],
+  { plugins: { '@tactical-ddd': tacticalDdd } },
+  // блок @nx/enforce-module-boundaries и остальная корневая конфигурация
+];
+```
+
+Плагин импортируют только файлы `eslint.config.*`. Ни один файл в `libs/**` и `apps/**` этого не делает:
+
+```ts title="libs/orders/core/src/lib/application/use-cases/place-order.use-case.ts"
+// ✗ пакет времени разработки в исходном коде
+import plugin from '@tactical-ddd/eslint-plugin';
+```
+
+Правило, которое рабочее пространство пишет само, получает своё пространство имён. Пространство имён `@tactical-ddd` принадлежит плагину:
+
+```js title="eslint.config.mjs"
+import tacticalDdd from '@tactical-ddd/eslint-plugin';
+
+import acmeRules from './tools/eslint-rules/index.mjs';
+
+export default [
+  // ✓ два плагина, два пространства имён
+  { plugins: { '@tactical-ddd': tacticalDdd, '@acme': acmeRules } },
+];
+```
+
+### Ключи в блоке библиотеки
+
+У каждой библиотеки свой `eslint.config.*`. Его блок держит ключи `@tactical-ddd/*` для слоя библиотеки, каждый со значением `'error'`. Для библиотеки `contracts`:
+
+```js title="libs/orders/contracts/eslint.config.mjs"
+import baseConfig from '../../../eslint.config.mjs';
+
+export default [
+  ...baseConfig,
+  {
+    files: ['**/*.ts'],
+    rules: {
+      '@tactical-ddd/contracts-types-only': 'error',
+      '@tactical-ddd/facade-is-a-type-alias': 'error',
+      '@tactical-ddd/facade-role-without-token': 'error',
+      '@tactical-ddd/no-config-port-in-contracts': 'error',
+      '@tactical-ddd/no-dev-time-import': 'error',
+      '@tactical-ddd/no-lifecycle-on-facade': 'error',
+      '@tactical-ddd/no-reflect-metadata': 'error',
+      '@tactical-ddd/no-resolver-port-outside-core': 'error',
+      '@tactical-ddd/token-key-names-its-owner': 'error',
+      '@tactical-ddd/token-typed-as-service-token': 'error',
+    },
+  },
+];
+```
+
+Библиотека `core` получает ключи слоя `core`, а приложение — ключи Composition Root. Ключу другого слоя в блоке не место: `@tactical-ddd/contracts-types-only` нечего делать в конфигурации библиотеки `core`.
+
+Плагин не поставляет пресет `recommended`. Ключи записываются в каждый блок один раз, поэтому каждая строгость остаётся там, где команда её видит и может изменить.
+
+### Что меняет повторный запуск
+
+Генератор или миграция, запущенная через `nx migrate`, сравнивает блок с ключами слоя и добавляет те, которых не хватает. Больше он ничего не меняет.
+
+```js title="libs/orders/contracts/eslint.config.mjs" ins={12}
+import baseConfig from '../../../eslint.config.mjs';
+
+export default [
+  ...baseConfig,
+  {
+    files: ['**/*.ts'],
+    rules: {
+      '@tactical-ddd/contracts-types-only': 'error',
+      '@tactical-ddd/facade-is-a-type-alias': 'off',
+      '@tactical-ddd/token-key-names-its-owner': 'warn',
+      // остальные ключи contracts, не тронуты
+      '@tactical-ddd/no-resolver-port-outside-core': 'error',
+    },
+  },
+];
+```
+
+Недостающий ключ добавлен со значением `'error'`. Значения `'off'` и `'warn'`, которые написала команда, остаются как есть.
+
+:::caution[Удалить ключ — не значит отказаться от правила]
+Удалённый ключ для генератора выглядит как недостающий, поэтому следующий запуск вернёт его со значением `'error'`. Чтобы отключить правило, оставьте ключ и поставьте ему `'off'`.
+:::
+
+### Как читать отчёт
+
+Один файл может нарушать несколько записей сразу. Правило `@tactical-ddd/contracts-types-only` ссылается на пункты трёх записей, и у каждого пункта своё сообщение.
+
+```ts title="libs/orders/contracts/src/lib/dto/money.dto.ts"
+// ✗ три конструкции, которых в библиотеке contracts быть не должно
+import type { ServiceIdentifier } from 'inversify';
+import { ValueObject } from '@tactical-ddd/core';
+
+export class Money extends ValueObject {
+  constructor(
+    readonly amount: number,
+    readonly currency: string,
+  ) {
+    super();
+  }
+}
+```
+
+`npx nx run-many -t lint` сообщает о трёх ошибках, и все они от одного правила:
+
+| Строка | Что печатает `nx lint` |
+| --- | --- |
+| 2 | `TD-0017: an import from inversify in a contracts library, which stays free of the container — type the token with ServiceToken from an import type of @tactical-ddd/core` |
+| 3 | `TD-0001: a value import from @tactical-ddd/core in a contracts library, which holds types, DI tokens and string enums only — import the kernel types with import type, and use the kernel values in the core library` |
+| 5 | `TD-0011: a value object exported from a contracts library — move it to core/src/lib/domain/ and export a type or interface of its shape from contracts` |
+
+В каждом сообщении одни и те же три части. Id записи говорит, какое решение нарушено. Текст до тире говорит, какая конструкция и в каком слое его нарушает. Текст после тире говорит, куда перенести код. Сообщение никогда не состоит из одного названия правила и никогда не называет две записи.
+
+Исправление — сделать то, что сказано в сообщении: перенести или переписать код.
+
+Класс без изменений переезжает в `libs/orders/core/src/lib/domain/value-objects/money.value-object.ts`, где импорт значения из ядра разрешён. В библиотеке `contracts` остаётся форма данных:
+
+```ts title="libs/orders/contracts/src/lib/dto/money.dto.ts"
+// ✓ тип, без класса и без импорта значений
+export type MoneyDto = Readonly<{ amount: number; currency: string }>;
+```
+
+Комментарий в файле исправлением не бывает:
+
+```ts title="libs/orders/contracts/src/lib/dto/money.dto.ts"
+// ✗ отступление от правила спрятано в одном файле
+// eslint-disable-next-line @tactical-ddd/contracts-types-only
+export class Money extends ValueObject {}
+```
+
+### Как правило называется и на что ссылается
+
+Id правила говорит, что оно требует, а не какой записи служит. Правило ссылается на пронумерованные пункты списков «Признаки нарушения», и эти пункты могут принадлежать нескольким записям:
+
+| Правило | Что требует | На что ссылается |
+| --- | --- | --- |
+| `@tactical-ddd/contracts-types-only` | В библиотеке `contracts` только типы, DI-токены и строковые enum'ы | TD-0001 #1–#4, TD-0011 #7, TD-0017 #6 |
+| `@tactical-ddd/ports-types-only` | В библиотеке `ports` только типы портов и их токены `$` | TD-0024 #6, TD-0017 #6 |
+| `@tactical-ddd/no-dev-time-import` | Исходный код не импортирует пакеты времени разработки | TD-0007 #1, TD-0028 #8 |
+| `@tactical-ddd/token-typed-as-service-token` | DI-токен приведён `as ServiceToken<X>` | TD-0017 #9 |
+
+Правило, которое ссылается на две записи, всё равно называет в каждом отчёте одну. `@tactical-ddd/no-dev-time-import` сообщает об импорте `@tactical-ddd/nx` с записью TD-0007. Для импорта плагина из раздела «Регистрация плагина» оно печатает сообщение этой записи:
+
+```text
+TD-0028: a source file under libs/ or apps/ imports @tactical-ddd/eslint-plugin
+— register the plugin only in an eslint.config.* file
+```
+
+Плагин собирает каждое сообщение из трёх частей, которые объявляет правило: одного id записи, причины и места назначения. Поэтому отчёт без id `TD-` — дефект правила.
+
+### Как отключить одно правило для одной библиотеки
+
+Команда, которая не следует правилу, сообщает об этом в двух местах. Ключ остаётся в блоке нужной библиотеки со значением `'off'`:
+
+```js title="libs/payments/contracts/eslint.config.mjs" del={8} ins={9}
+import baseConfig from '../../../eslint.config.mjs';
+
+export default [
+  ...baseConfig,
+  {
+    files: ['**/*.ts'],
+    rules: {
+      '@tactical-ddd/contracts-types-only': 'error',
+      '@tactical-ddd/contracts-types-only': 'off',
+      // остальные ключи contracts остаются 'error'
+    },
+  },
+];
+```
+
+А строка в собственном `docs/adr/` рабочего пространства называет правило и причину:
+
+```md title="docs/adr/0007-payments-contracts-keep-the-provider-classes.md"
+`@tactical-ddd/contracts-types-only` отключено (`off`) в `libs/payments/contracts`:
+библиотека держит классы, сгенерированные из схемы платёжного провайдера,
+пока их не заменят обычные типы.
+```
+
+Отказ охватывает одно правило в одной библиотеке. Все остальные библиотеки сохраняют это правило, а `libs/payments/contracts` сохраняет все остальные правила. Ревьюер, который открывает конфигурацию, видит отступление, и ни один последующий запуск генератора или миграции не включит правило обратно.
+
+## Признаки нарушения
+
+Нарушения бывают трёх видов. Отступление от правила спрятано или не объяснено: комментарий в файле заглушает отчёт, ключ удалён или правило отключено, а причину никто не записал. Конфигурация линтера не соответствует устройству рабочего пространства: в блоке лежит ключ другого слоя, пространство имён плагина занято чем-то ещё или плагин используют как пакет времени выполнения. Инструменты нарушают собственное обещание: генератор меняет ключ, который выставила команда, или пишет правило на имена файлов, либо правило печатает отчёт без id записи.
+
+<Signal
+  by="lint"
+  rule={{
+    id: '@tactical-ddd/no-inline-disable',
+    message:
+      'TD-0028: an inline eslint-disable names @tactical-ddd/contracts-types-only — fix the code where the report says, or set the rule to off in the eslint.config.* block of the library and record why in docs/adr/',
+  }}
+>
+  Комментарий `eslint-disable`, `eslint-disable-line` или `eslint-disable-next-line`, который называет правило `@tactical-ddd/`, в файле из `libs/**` или `apps/**`. Их перечисляет `grep -rn 'eslint-disable.*@tactical-ddd/' libs apps`.
+
+  Убрать комментарий и перенести или переписать код так, как сказано в отчёте. Команда, которая не следует правилу, ставит ему `'off'` в блоке библиотеки.
+</Signal>
+
+<Signal
+  by={['lint', 'check']}
+  rule={[
+    {
+      id: '@tactical-ddd/no-dev-time-import',
+      message:
+        'TD-0028: a source file under libs/ or apps/ imports @tactical-ddd/eslint-plugin — register the plugin only in an eslint.config.* file',
+    },
+    'eslint-plugin-dev-dependency',
+  ]}
+>
+  `@tactical-ddd/eslint-plugin` импортируется из файла в `libs/**/src/**` или `apps/**/src/**` либо указан в `dependencies` вместо `devDependencies`.
+
+  Удалить импорт: плагин называют только файлы `eslint.config.*`. Перенести запись в `devDependencies` корневого `package.json`.
+</Signal>
+
+<Signal by="check" rule="layer-rule-keys">
+  Ключ `@tactical-ddd/*` удалён из `eslint.config.*` библиотеки, а не выставлен в `'off'`.
+
+  Вернуть ключ. Написать `'error'`, чтобы следовать правилу, или `'off'` со строкой в `docs/adr/`, чтобы отступить от него.
+</Signal>
+
+<Signal by="check" rule="opt-out-recorded">
+  В блок добавлено `'@tactical-ddd/<rule>': 'off'`, а соответствующей строки в `docs/adr/` рабочего пространства нет.
+
+  Добавить строку с названием правила и причиной или вернуть ключу `'error'`.
+</Signal>
+
+<Signal by="check" rule="layer-rule-keys">
+  Ключ `@tactical-ddd/*` другого слоя в блоке библиотеки, например `@tactical-ddd/contracts-types-only` в конфигурации библиотеки `core`.
+
+  Убрать ключ. Блок держит ключи слоя своей библиотеки и никакие другие.
+</Signal>
+
+<Signal by="check" rule="plugin-namespace">
+  Собственное правило рабочего пространства в пространстве имён `@tactical-ddd/` или запись `plugins: { '@tactical-ddd': … }`, которая указывает на что-то кроме `@tactical-ddd/eslint-plugin`.
+
+  Дать правилам рабочего пространства своё пространство имён, например `@acme`, а `@tactical-ddd` оставить плагину.
+</Signal>
+
+<Signal by="review">
+  Дифф генератора или миграции меняет строгость существующего ключа `@tactical-ddd/*`, в том числе с `'off'` на `'error'`.
+
+  Откатить строку и считать это дефектом генератора. Генератор добавляет недостающий ключ и больше ничего.
+</Signal>
+
+<Signal by="review">
+  Правило на имена файлов, например `unicorn/filename-case` или `check-file/*`, которое генератор пишет в `eslint.config.*`.
+
+  Убрать правило и считать это дефектом генератора. Имена файлов остаются соглашением ([TD-0023](../td-0023-a-files-role-is-in-its-name/)).
+</Signal>
+
+<Signal by="review">
+  Отчёт `@tactical-ddd/*` в выводе `nx lint`, в тексте которого нет id записи `TD-`.
+
+  Считать это дефектом правила. Каждое сообщение называет запись, говорит, что не так и куда перенести код.
+</Signal>
+
+:::note[Путь — это не имя]
+Правило может прочитать `libs/orders/contracts/…` и узнать, что файл лежит в библиотеке `contracts`. Оно никогда не сообщает, что файл называется `order.ts`, а не `order.dto.ts`. Признаки, которые даёт само имя файла, остаются за ревью.
+:::
+
+## Альтернативные подходы
+
+<details>
+<summary>Почему не экспортировать из плагина общий пресет вроде `recommended` или `strict`?</summary>
+
+Пресет задаёт все строгости одним объектом, который рабочее пространство разворачивает в свою конфигурацию. Новая версия пресета меняет строгости, которые выбрала команда, а отказ от правила превращается в переопределение, которое спорит с пресетом. Ключи, записанные один раз в блок каждой библиотеки, хранят выбор команды там, где она его записала.
+
+</details>
+
+<details>
+<summary>Почему не разрешить правилам читать информацию о типах или граф проектов?</summary>
+
+Таким правилам при каждом запуске линтера нужна программа TypeScript или граф Nx. Линтер становится медленным и привязанным к сборке. Факт, который охватывает два файла, относится к проверке рабочего пространства: она читает граф один раз.
+
+</details>
+
+<details>
+<summary>Почему не добавить правило на имена файлов вроде `unicorn/filename-case` или `check-file/*`?</summary>
+
+Его отклонила [TD-0023](../td-0023-a-files-role-is-in-its-name/): имена — не границы, и рабочее пространство может записать свою схему именования.
+
+</details>
+
+<details>
+<summary>Почему не отказываться от правила через `eslint-disable` в файле?</summary>
+
+На уровне конфигурации такой отказ не виден, и никто не может сказать, какие библиотеки от какого правила отступили. [TD-0006](../td-0006-boundaries-enforced-by-tags/) уже запрещает его для правил границ. Один механизм отказа действует для всех правил линтера.
+
+</details>
+
+<details>
+<summary>Почему не сделать одно общее правило `@tactical-ddd/architecture`?</summary>
+
+Его нельзя было бы отключать по одному признаку, а его сообщение не могло бы назвать одну запись.
+
+</details>
+
+## Связанные записи
+
+<CardGrid>
+  <RecordCard
+    id="TD-0006"
+    title="Границы проверяет линтер по тегам"
+    description="Правила импортов, которые уже принадлежат линтеру, и почему границу никогда не отключают в файле."
+    href="../td-0006-boundaries-enforced-by-tags/"
+  />
+  <RecordCard
+    id="TD-0007"
+    title="Каркас пишут генераторы"
+    description="Генераторы дополняют конфигурацию рабочего пространства и никогда её не переписывают; плагин — пакет времени разработки."
+    href="../td-0007-generators-own-scaffolding/"
+  />
+  <RecordCard
+    id="TD-0023"
+    title="Роль файла видна по имени"
+    description="Почему нет правила на имена файлов."
+    href="../td-0023-a-files-role-is-in-its-name/"
+  />
+  <RecordCard
+    id="TD-0001"
+    title="Контракты содержат только типы"
+    description="Запись, на которую ссылается правило-пример contracts-types-only."
+    href="../td-0001-contracts-contain-types-only/"
+  />
+  <RecordCard
+    id="TD-0017"
+    title="inversify — контейнер"
+    description="Признаки контейнера и модулей, которые правило читает из одного файла."
+    href="../td-0017-inversify-is-the-container/"
+  />
+  <RecordCard
+    id="TD-0022"
+    title="Одна шина событий на Composition Root"
+    description="Признак второй шины, который правило читает из одного файла."
+    href="../td-0022-one-event-bus-per-composition-root/"
+  />
+  <RecordCard
+    id="TD-0027"
+    title="HTTP-граница: интерсепторы и одна HttpError"
+    description="Признаки HTTP-границы, которые правило читает из одного файла."
+    href="../td-0027-the-http-boundary-interceptors-by-multi-binding-and-one-http-error/"
+  />
+</CardGrid>
+
+## Приложение — перечень признаков
+
+В таблице ниже по одной строке на каждый пункт списка признаков нарушения в записях с TD-0001 по TD-0028, в том порядке, в каком их перечисляет запись. Это авторитетный список правил.
+
+Строки сгруппированы по записям. В каждой строке — признак и, для каждой его части, тег проверки, которая её решает, а рядом id правила ESLint или правила Workspace. Тексты признаков в таблице даны на английском: компонент читает их прямо из записи.
+
+Класс строки говорит, кто решает признак:
+
+- <CheckTag check="lint" /> Его решают синтаксис одного файла и его путь. Это правило из `@tactical-ddd/eslint-plugin` или правило, которое сгенерированная конфигурация уже запускает.
+- <CheckTag check="check" /> Ему нужны граф проектов, `tags`, манифест, конфигурация, которую пишут генераторы, или два файла, прочитанные вместе. Это правило Workspace, о нём сообщает `nx g @tactical-ddd/nx:check`.
+- <CheckTag check="review" /> Ему нужно суждение, либо он относится к диффу, коммиту или выводу генератора, а не к коду, который лежит в рабочем пространстве.
+
+Четыре соглашения объясняют строки, которые выглядят необычно.
+
+- **Составной пункт остаётся одной строкой.** У пункта из нескольких частей по одному классу на часть, в порядке пункта, и по одному правилу ESLint или правилу Workspace на каждую часть, которая не относится к ревью. Одна часть никогда не бывает и правилом ESLint, и правилом Workspace; две части одного пункта — могут.
+- **Тег, который только говорит, где действует правило, не делает признак правилом Workspace.** Генератор читает `tags`, когда пишет ключи библиотеки. Правило по-прежнему решает по одному файлу. Поэтому «`new Container(` вне Composition Root» — правило линтера.
+- **Признак по имени — всегда ревью, не линтер.** Такой признак даёт само имя файла, его суффикс или папка, названная по нему ([TD-0023](../td-0023-a-files-role-is-in-its-name/)). Путь, который говорит только о слое, спецификатор импорта и идентификатор — не имена файлов, поэтому правило может их читать.
+- **По id видно, что сообщает о признаке.** `@tactical-ddd/<rule>` — правило плагина. Правило, которое сгенерированная конфигурация уже запускает, сохраняет свой id, например `@nx/enforce-module-boundaries` или `no-restricted-imports`. Id в kebab-case без префикса — правило Workspace. У строки ревью id нет. Id правила Workspace никогда не совпадает с id правила ESLint.
+
+<SignalInventory />

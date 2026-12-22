@@ -1,0 +1,515 @@
+---
+title: "The HTTP boundary: interceptors and one HttpError"
+description: Every HTTP transport rejects with one kernel error, HttpError. Interceptors are bound on one shared token and run in binding order, and a resolver turns the error into a failure its port declares.
+record: TD-0027-the-http-boundary-interceptors-by-multi-binding-and-one-http-error.md
+sidebar:
+  label: "The HTTP boundary: interceptors and one HttpError"
+  attrs:
+    data-record: TD-0027
+---
+
+import { CardGrid, FileTree } from '@astrojs/starlight/components';
+import RecordCard from '../../../components/RecordCard.astro';
+import RecordMeta from '../../../components/RecordMeta.astro';
+import Signal from '../../../components/Signal.astro';
+
+<RecordMeta enforced={['lint', 'review']}>
+  The HTTP part of `@tactical-ddd/core`, the interceptor type and token in `shared/contracts`, every `HttpTransport` adapter, and where an interceptor lives and who binds it
+</RecordMeta>
+
+:::tip[In short]
+Every transport rejects with **one error**, `HttpError` from `@tactical-ddd/core`. A resolver turns it into a failure its port declares, so a use case reads no status code. An interceptor is a class **bound on `HttpInterceptor.$`**: by its domain's core module, or by the composition root when it knows no domain. Binding order is the order of the chain.
+:::
+
+## The problem
+
+[TD-0016](../td-0016-one-resolver-per-endpoint/) puts the policy common to every request (credentials, retries, refresh on 401) in the transport, not in each resolver. Two questions follow, and the obvious answer to each breaks another record.
+
+**Where does an interceptor attach?** The kernel's `HttpTransport` has one method, `send`. An attach point on the adapter is reachable only through the adapter's class, and only the composition root may name that class ([TD-0018](../td-0018-only-the-composition-root-depends-on-core-and-infrastructure/)). The interceptor that adds a session token needs the session, and the session lives in a domain's `core`.
+
+```ts
+// ✗ a start hook in core reaches for the adapter class to attach a policy
+export const startAuth = (container: Container): (() => void) => {
+  const transport = container.get(HttpTransport.$) as FetchHttpTransport;
+
+  return transport.addInterceptor(container.get(SessionInterceptor));
+};
+```
+
+**What does a failure look like?** An error class exported by the adapter's library cannot be imported by `core`, so neither the resolver nor the use case could name it. A use case left to read a status code, to tell "wrong password" (401) from "try later" (503), carries transport knowledge into `application`.
+
+## The decision
+
+**One error for every transport.** `@tactical-ddd/core` ships `HttpError`. It carries the `status` and `body` of the response and the `method` and `url` of the request, and optionally a `cause`. It carries no query and no headers: they may hold a token or a personal value that would then reach a log.
+
+**An interceptor is one method over the next step of the chain.**
+
+```ts
+export type HttpNext = <TResponse>(request: HttpRequest) => Promise<TResponse>;
+
+export interface HttpInterceptor {
+  intercept<TResponse>(
+    request: HttpRequest,
+    next: HttpNext,
+  ): Promise<TResponse>;
+}
+```
+
+An interceptor may change the request it passes on, call `next` again, or reject with an `HttpError` of its own. It keeps the response type the resolver asked for. The kernel function `interceptTransport(transport, interceptors)` composes the chain: the first interceptor in the array is the outermost, so it sees the request first and the response last.
+
+**Every `HttpTransport` adapter follows the same contract**, whatever client it wraps:
+
+- It rejects with `HttpError` for a non-2xx response and for a 2xx body it cannot parse as what it claims to be, and with nothing else of its own.
+- Its constructor receives every `HttpInterceptor.$` binding, and `send` runs through `interceptTransport`.
+- `meta` of a request reaches every interceptor and is never sent.
+
+**A resolver translates the failure.** `HttpResolver` passes a rejected `send` through `protected failure(error, input)` and throws what it returns. The default returns the error unchanged. `map` is not called for a failure.
+
+**An interceptor has one of two homes**, and its home decides who binds it:
+
+| Interceptor | File | Bound on `HttpInterceptor.$` by | Position in the chain |
+| --- | --- | --- | --- |
+| Knows no domain: a language header, a correlation id, a retry on 503 | `libs/shared/infrastructure/src/lib/<x>.interceptor.ts` | The composition root, before it loads the domain modules | Outermost, in binding order |
+| Needs a domain's state: a session token, a refresh | `libs/<domain>/core/src/lib/infrastructure/interceptors/<x>.interceptor.ts` | `<name>CoreModule` | After the shared ones, in the order the root loads the modules |
+
+<FileTree>
+
+- libs
+  - shared
+    - contracts/src/lib/interfaces
+      - **http-transport.interface.ts** the `HttpInterceptor` type and its `$` token
+    - infrastructure/src/lib
+      - **retry.interceptor.ts** knows no domain
+  - auth/core/src
+    - index.ts does not export the interceptor
+    - lib
+      - **auth-core.module.ts** binds `SessionInterceptor`
+      - infrastructure/interceptors
+        - **session.interceptor.ts** reads the session through a port
+- apps/shop/src
+  - **composition-root.ts** binds `RetryInterceptor`, then loads the modules
+
+</FileTree>
+
+`HttpError`, interceptors and `failure` are parts of the resolver concept, not new primitives ([TD-0011](../td-0011-one-primitive-per-concept/)).
+
+## In code
+
+### What an `HttpError` carries
+
+```ts
+import { HttpError, HttpMethod } from '@tactical-ddd/core';
+
+const error = new HttpError({
+  status: 401,
+  body: { code: 'invalid_credentials' },
+  method: HttpMethod.Post,
+  url: 'https://api.acme.test/auth/sign-in?device=42',
+});
+
+error.url; // 'https://api.acme.test/auth/sign-in': the class cuts the query
+```
+
+The class cuts everything from the first `?` or `#` itself. When a 2xx body is not the JSON it claims to be, the adapter passes the parse error in the second argument, `{ cause: error }`.
+
+:::note[A network failure is not an `HttpError`]
+What the client throws before any response (no network, an aborted request) passes through as it was thrown.
+:::
+
+### The resolver translates, the use case reads the port's failure
+
+A resolver whose callers must tell failures apart declares them in its port file, next to `Resolver<In, Out>`:
+
+```ts title="libs/auth/core/src/lib/application/ports/sign-in.port.ts"
+// beside the `SignInPort` type and its token
+export enum SignInFailure {
+  WrongCredentials = 'wrong-credentials',
+  Unavailable = 'unavailable',
+}
+export class SignInRejected extends Error {
+  constructor(readonly reason: SignInFailure) {
+    super(reason);
+  }
+}
+```
+
+The resolver overrides `failure`. Which status means what is decided here, once. `map` stays the mapping of a successful response.
+
+```ts title="libs/auth/core/src/lib/infrastructure/resolvers/sign-in.resolver.ts"
+// inside SignInResolver; HttpError is imported from '@tactical-ddd/core'
+protected override map(dto: SessionDto): Session {
+  return { token: dto.access_token };
+}
+
+protected override failure(error: unknown): unknown {
+  if (error instanceof HttpError && error.status === 401) {
+    return new SignInRejected(SignInFailure.WrongCredentials);
+  }
+  if (error instanceof HttpError && error.status >= 500) {
+    return new SignInRejected(SignInFailure.Unavailable);
+  }
+  return error;
+}
+```
+
+The use case catches the port's failure and turns it into an `Outcome` ([TD-0010](../td-0010-commands-return-no-data/)). It names no status code and no `HttpError`:
+
+```ts title="libs/auth/core/src/lib/application/use-cases/sign-in.use-case.ts" del={5-7} ins={8-12}
+try {
+  this.session.set(await this.signIn.resolve(credentials));
+  return outcome(SignInStatus.SignedIn);
+} catch (error) {
+  if (error instanceof HttpError && error.status === 401) {
+    return outcome(SignInStatus.Rejected);
+  }
+  if (error instanceof SignInRejected) {
+    return error.reason === SignInFailure.WrongCredentials
+      ? outcome(SignInStatus.Rejected)
+      : outcome(SignInStatus.Unavailable);
+  }
+  throw error;
+}
+```
+
+### `shared/contracts` publishes the type and the token
+
+The `shared-kernel` generator writes the interceptor type and its token beside `HttpTransport`. The file holds types and tokens only ([TD-0001](../td-0001-contracts-contain-types-only/)):
+
+```ts title="libs/shared/contracts/src/lib/interfaces/http-transport.interface.ts"
+import type {
+  HttpError,
+  HttpInterceptor as KernelHttpInterceptor,
+  HttpNext,
+  ServiceToken,
+} from '@tactical-ddd/core';
+
+export type { HttpError, HttpNext };
+export type HttpInterceptor = KernelHttpInterceptor;
+export const HttpInterceptor = {
+  $: Symbol.for('shared/HttpInterceptor') as ServiceToken<HttpInterceptor>,
+};
+```
+
+`HttpError` leaves this file as a type. Code that tests `instanceof HttpError` imports the class from `@tactical-ddd/core`.
+
+### An adapter takes its interceptors from the container
+
+The adapter that `shared-kernel` writes ([TD-0026](../td-0026-the-shared-kernel-scaffolds-a-fetch-http-transport/)) follows the contract:
+
+```ts title="libs/shared/infrastructure/src/lib/fetch-http-transport.adapter.ts"
+@injectable()
+export class FetchHttpTransport implements HttpTransport {
+  private readonly chain: HttpTransport;
+
+  constructor(
+    @inject(FetchHttpTransportConfigPort.$)
+    private readonly config: FetchHttpTransportConfigPort,
+    // optional: a workspace that binds no interceptor still resolves it
+    @multiInject(HttpInterceptor.$)
+    @optional()
+    interceptors: readonly HttpInterceptor[] = [],
+  ) {
+    this.chain = interceptTransport(
+      {
+        send: <TResponse>(request: HttpRequest) =>
+          this.fetchOnce<TResponse>(request),
+      },
+      interceptors,
+    );
+  }
+
+  // send(request) calls this.chain.send(request).
+  // fetchOnce(request) is the one fetch call. It never reads request.meta.
+}
+```
+
+`@multiInject` with `@optional()` hands over every binding of the token, in binding order, or an empty array. The adapter's library declares `@tactical-ddd/core` in its `package.json`, because it imports `HttpError` and `interceptTransport` as values.
+
+### A domain interceptor
+
+An interceptor that needs a domain's state lives in that domain's `core`. Write the file by hand or generate the skeleton:
+
+```sh
+npx nx g @tactical-ddd/nx:interceptor session --domain=auth
+```
+
+The generated `intercept` only calls `next`. The team writes the policy:
+
+```ts title="libs/auth/core/src/lib/infrastructure/interceptors/session.interceptor.ts"
+/** Outermost among the domains' interceptors: it refreshes the session and retries. */
+@injectable()
+export class SessionInterceptor implements HttpInterceptor {
+  constructor(@inject(SessionPort.$) private readonly session: SessionPort) {}
+
+  async intercept<TResponse>(
+    request: HttpRequest,
+    next: HttpNext,
+  ): Promise<TResponse> {
+    if (request.meta?.['skipAuth'] === true) {
+      return next<TResponse>(request);
+    }
+
+    try {
+      return await next<TResponse>(this.signed(request));
+    } catch (error) {
+      if (!(error instanceof HttpError) || error.status !== 401) {
+        throw error;
+      }
+      await this.session.refresh();
+
+      return next<TResponse>(this.signed(request));
+    }
+  }
+
+  // the token is read on every request and never kept on the class
+  private signed(request: HttpRequest): HttpRequest {
+    const authorization = `Bearer ${this.session.token()}`;
+
+    return {
+      ...request,
+      headers: { ...request.headers, Authorization: authorization },
+    };
+  }
+}
+```
+
+The domain's module binds the class on the shared token. The class stays out of `core/src/index.ts`, and `startAuth` attaches nothing ([TD-0017](../td-0017-inversify-is-the-container/)).
+
+```ts title="libs/auth/core/src/lib/auth-core.module.ts" ins={4}
+export const authCoreModule = new ContainerModule(
+  (options: ContainerModuleLoadOptions) => {
+    options.bind(SessionPort.$).to(SessionStore).inSingletonScope();
+    options.bind(HttpInterceptor.$).to(SessionInterceptor).inSingletonScope();
+  },
+);
+```
+
+:::caution[An interceptor is a singleton shared by every request]
+It holds no session state of its own: no token, no session, no "refreshing" flag in a field. It reads that state through a port on each request.
+:::
+
+### A shared interceptor, and the order of the chain
+
+An interceptor that knows no domain lives in `shared/infrastructure` ([TD-0005](../td-0005-shared-kernel-stays-business-agnostic/)). Without `--domain` the generator writes it there:
+
+```sh
+npx nx g @tactical-ddd/nx:interceptor retry
+```
+
+`RetryInterceptor` injects no domain port. The composition root binds it before it loads the domain modules:
+
+```ts title="apps/shop/src/composition-root.ts"
+container.bind(HttpTransport.$).to(FetchHttpTransport).inSingletonScope();
+
+// shared interceptors first: they are outermost, in binding order
+container.bind(HttpInterceptor.$).to(RetryInterceptor).inSingletonScope();
+
+// then the domain modules: load order is interceptor order
+container.load(authCoreModule, ordersCoreModule);
+```
+
+Multi-injection returns the bindings in the order they were made. A request passes `RetryInterceptor`, then `SessionInterceptor`, then any interceptor of `orders`, then `fetch`.
+
+A generated root loads the `core` modules by context name. To change the chain, reorder the bindings and the module loads in the root. An interceptor that must be outermost among the domains' says so in a comment on its class, and the root loads its domain's module first.
+
+## Signals of a violation
+
+Violations come in four kinds. An interceptor is wired in the wrong place: attached by a start hook, bound outside its module, exported from the barrel, or ordered by a field. Transport knowledge leaves `failure`: a use case reads a status, or `map` and `resolve` handle the error. An adapter breaks its contract with its own error class, a sent `meta`, or headers and a query on the error. An interceptor keeps session state in its fields.
+
+<Signal
+  by="lint"
+  rule={{
+    id: '@tactical-ddd/no-http-in-start-hook',
+    message:
+      'TD-0027: the start hook startAuth names HttpInterceptor, so it attaches a transport policy the container should compose — bind the interceptor on HttpInterceptor.$ in authCoreModule and start only long-lived actors in the hook',
+  }}
+>
+  `HttpInterceptor`, `addInterceptor(`, `.use(` or `interceptTransport(` inside a start hook or its disposer.
+
+  Bind the interceptor on `HttpInterceptor.$` in `<name>CoreModule`. The start hook starts long-lived actors only.
+</Signal>
+
+<Signal
+  by="lint"
+  rule={{
+    id: '@tactical-ddd/interceptors-bound-by-the-module',
+    message:
+      'TD-0027: HttpInterceptor.$ is bound outside a core module and a composition root — bind a domain interceptor in its <name>-core.module.ts and a shared one in composition-root.ts',
+  }}
+>
+  `bind(HttpInterceptor.$)` outside `libs/*/core/src/lib/*-core.module.ts` and an application's composition root.
+
+  Move the binding: a domain interceptor to its `<name>-core.module.ts`, a shared one to `composition-root.ts`.
+</Signal>
+
+<Signal
+  by="lint"
+  rule={{
+    id: '@tactical-ddd/core-barrel-exports-the-module',
+    message:
+      "TD-0027: the core barrel exports the interceptor './lib/infrastructure/interceptors/session.interceptor' — keep it inside the library and bind it with bind(HttpInterceptor.$) in <name>-core.module.ts",
+  }}
+>
+  `.interceptor` in `libs/*/core/src/index.ts`.
+
+  Remove the export. The module binds the interceptor, and nothing outside `core` names its class.
+</Signal>
+
+<Signal
+  by="lint"
+  rule={{
+    id: '@tactical-ddd/no-http-error-in-application',
+    message:
+      'TD-0027: a use case reads the status of an HttpError — translate it in the failure() of the resolver into a failure the port declares, and map that failure to an outcome',
+  }}
+>
+  `HttpError`, `.status ===`, `status >=` or a numeric status literal (`401`, `404`, `503`) under `libs/*/core/src/lib/application/**`.
+
+  Translate the status in the resolver's `failure` into a failure declared in the port file. The use case catches that failure.
+</Signal>
+
+<Signal by="review">
+  An error class of its own thrown by an `HttpTransport` adapter for a non-2xx response.
+
+  Throw the kernel's `HttpError`. A parse error or another underlying error goes into `cause`.
+</Signal>
+
+<Signal by="review">
+  A mutable field holding a token, a session or a "refreshing" flag on a class in a `*.interceptor.ts`.
+
+  Move the state behind a port and read it on each request.
+</Signal>
+
+<Signal by="review">
+  `meta` passed into a client call's url, headers or body in an `HttpTransport` adapter.
+
+  Build the client call from the method, url, query, headers and body. Leave `meta` to the interceptors.
+</Signal>
+
+<Signal by="review">
+  `headers` or `query` among the fields of a thrown `HttpError`.
+
+  Pass the status, the body, the method and the url without its query, and nothing else of the request.
+</Signal>
+
+<Signal by="review">
+  A `priority` or `order` field on an interceptor class.
+
+  Remove the field. Change the order of the bindings and of the module loads in the composition root.
+</Signal>
+
+<Signal by="review">
+  A `map` override that takes or branches on an error, or a `catch` inside `resolve` of a resolver subclass.
+
+  Override `failure` for the error and keep `map` for the successful response.
+</Signal>
+
+## Alternative approaches
+
+<details>
+<summary>Why not keep a registry on the adapter that a start hook attaches to and detaches from?</summary>
+
+The hook would reach the registry only through the concrete adapter class, which `core` may not name (TD-0018). Attach and detach would also make teardown part of every domain's lifecycle, for something the container already composes.
+
+</details>
+
+<details>
+<summary>Why not let each adapter export its own error class?</summary>
+
+`core` cannot import `shared/infrastructure`, so no resolver could name the class. A workspace that replaced the adapter would change the error every resolver reads.
+
+</details>
+
+<details>
+<summary>Why not let the use case read `status`?</summary>
+
+It spreads transport knowledge into `application`. The use case would change when an endpoint moves from 401 to 403.
+
+</details>
+
+<details>
+<summary>Why not pass the error to `map`?</summary>
+
+One method would then mix the success shape with the failure, and every `map` would need a branch it rarely uses.
+
+</details>
+
+<details>
+<summary>Why not list the interceptors on the adapter's config port?</summary>
+
+Configuration would carry behaviour. A domain also could not add to a list that only the application builds.
+
+</details>
+
+<details>
+<summary>Why not give interceptors a priority field?</summary>
+
+It would be a second ordering beside the one the composition root already writes down.
+
+</details>
+
+<details>
+<summary>Why not generate an interceptor that already carries a policy?</summary>
+
+No template could implement a real policy. A generated interceptor is a skeleton whose `intercept` the team writes, and it is bound like any other.
+
+</details>
+
+## Related records
+
+<CardGrid>
+  <RecordCard
+    id="TD-0016"
+    title="One resolver per endpoint"
+    description="The resolver, and why policy lives in the transport."
+    href="../td-0016-one-resolver-per-endpoint/"
+  />
+  <RecordCard
+    id="TD-0017"
+    title="inversify is the container"
+    description="The core module, the start hook and the composition root."
+    href="../td-0017-inversify-is-the-container/"
+  />
+  <RecordCard
+    id="TD-0026"
+    title="The shared kernel scaffolds a fetch HTTP transport"
+    description="The generated adapter that follows this contract."
+    href="../td-0026-the-shared-kernel-scaffolds-a-fetch-http-transport/"
+  />
+  <RecordCard
+    id="TD-0001"
+    title="Contracts contain types only"
+    description="The type re-exports and the token in shared/contracts."
+    href="../td-0001-contracts-contain-types-only/"
+  />
+  <RecordCard
+    id="TD-0005"
+    title="The shared kernel stays business-agnostic"
+    description="Why an interceptor with domain state cannot live in shared/infrastructure."
+    href="../td-0005-shared-kernel-stays-business-agnostic/"
+  />
+  <RecordCard
+    id="TD-0010"
+    title="Commands return no data"
+    description="The outcome a use case makes of the port's failure."
+    href="../td-0010-commands-return-no-data/"
+  />
+  <RecordCard
+    id="TD-0011"
+    title="One kernel primitive per concept"
+    description="HttpError, interceptors and failure belong to the resolver concept."
+    href="../td-0011-one-primitive-per-concept/"
+  />
+  <RecordCard
+    id="TD-0018"
+    title="Only the composition root depends on core and infrastructure"
+    description="Why core cannot name an adapter's class or error."
+    href="../td-0018-only-the-composition-root-depends-on-core-and-infrastructure/"
+  />
+  <RecordCard
+    id="TD-0025"
+    title="One placement table for a port and its adapter"
+    description="Row 8, the port file a failure type is declared in."
+    href="../td-0025-a-port-and-its-adapter-have-one-placement-table/"
+  />
+</CardGrid>

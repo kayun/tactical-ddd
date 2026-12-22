@@ -1,0 +1,421 @@
+---
+title: Шина переносит только факты
+description: Шина событий переносит факты, в ней нет запроса, ответа и тайм-аута. Гарантии доставки входят в контракт — сбой подписчика не задевает остальных, доставка синхронна, а в тестах работает тот же класс, что и в продакшене.
+record: TD-0014-the-bus-carries-facts-only.md
+sidebar:
+  label: Шина переносит только факты
+  attrs:
+    data-record: TD-0014
+---
+
+import { CardGrid } from '@astrojs/starlight/components';
+import RecordCard from '../../../../components/RecordCard.astro';
+import RecordMeta from '../../../../components/RecordMeta.astro';
+import Signal from '../../../../components/Signal.astro';
+
+<RecordMeta enforced={['review']}>
+  Шина событий в `@tactical-ddd/core`, а также каждый издатель и подписчик в рабочем пространстве
+</RecordMeta>
+
+:::tip[Коротко]
+Шина переносит **факты**: то, что уже произошло, уходит всем, кто слушает, и ответа не предполагает. Кому нужен ответ, тот вызывает фасад. Гарантии доставки записаны в контракте: сбой подписчика не задевает остальных, доставка синхронна и упорядочена, любую подписку можно завершить, а тесты запускают тот же класс, что и продакшен.
+:::
+
+## Проблема
+
+[TD-0009](../td-0009-notifications-go-to-the-bus/) говорит, что относится к шине, а [TD-0013](../td-0013-aggregate-is-the-unit-of-change/) обязывает агрегаты записывать факты. О том, как ведёт себя сама шина, не говорит ни одна из записей, и именно в этих неописанных деталях ломается инфраструктура сообщений.
+
+Ревью продакшен-брокера, написанного на RxJS для микрофронтендов, нашло шесть дефектов. Экзотических среди них нет. Каждый следует из контракта, который никто не записал.
+
+- **Ответ терялся из-за гонки.** Запрос уходил раньше, чем вызывающий код подписывался на канал ответов. В продакшене гонку скрывал планировщик внутри транспорта. У синхронного тестового двойника тайминг был другим, и он терял каждый ответ.
+- **`switchMap` в конвейере обработчика.** Следующее сообщение отменяло обработку предыдущего. После двух команд подряд первый вызывающий ждал вечно.
+- **Не было `catchError`.** Первая же ошибка обработчика завершала его поток. До конца сессии обработчик был мёртв, и об этом ничто не сообщало.
+- **Не было отписки.** Обработчики никто не снимал. В микрофронтенде, который выгружается и загружается снова, они накапливаются.
+- **Запрос и ответ внутри шины событий.** Вместе с ними в механизм «отправил и забыл» пришли идентификаторы корреляции, каналы ответов и тайм-ауты.
+- **Ни одного теста** за двадцать четыре релиза.
+
+Первый и пятый дефекты вырастают из такого кода, написанного под тот брокер:
+
+```ts
+// ✗ вопрос задан через шину: он отправлен раньше, чем кто-то слушает ответ
+broker.emit({ type: 'GetOrderTotal', orderId, correlationId });
+
+const total = await firstValueFrom(
+  broker.replies$.pipe(
+    filter((reply) => reply.correlationId === correlationId),
+    timeout(5_000),
+  ),
+);
+```
+
+Шина без записанного контракта ведёт себя так, как сегодня ведёт себя её планировщик. Решение записывает контракт.
+
+## Решение
+
+`@tactical-ddd/core` поставляет порт `EventBus` и одну реализацию в памяти — `DomainEventBus`. Гарантии входят в контракт.
+
+```ts
+export interface EventBus<TEvent extends DomainEvent = DomainEvent> {
+  publish(event: TEvent): void;
+  publishAll(events: readonly TEvent[]): void;
+  on<TType extends string>(
+    type: TType & TEvent['type'],
+    handler: EventHandler<Extract<TEvent, { type: TType }>>,
+  ): Unsubscribe;
+}
+```
+
+В контракте семь пунктов.
+
+1. **Только факты.** В шине нет `send`, ответа, идентификатора корреляции и тайм-аута. Кому нужен ответ, тот задаёт вопрос, а вопросы адресуют фасаду ([TD-0010](../td-0010-commands-return-no-data/)). Запросу с ответом нужны гарантии доставки, повторы и передача ошибок, которых у механизма «отправил и забыл» нет.
+2. **Сбой подписчика не задевает остальных.** Ошибка, которую обработчик бросил, и промис, который он отклонил, попадают в колбэк `onError`. Остальные обработчики выполняются, `publish` не бросает исключение, а **подписка со сбоем остаётся подписанной**. Если `onError` не задан, ошибка перебрасывается в микрозадаче, и среда сообщает о ней как о необработанной. Так же перебрасывается ошибка самого `onError`: она не выходит из `publish`, не пропускает обработчик и не оставляет событие в очереди.
+3. **Доставка синхронна, а публикация из обработчика ставится в очередь.** Обработчики выполняются внутри `publish` в порядке подписки. Событие, которое публикует обработчик, добавляется в очередь и доставляется после текущего. Последовательность остаётся порядком, в котором всё происходило, а цепочка событий не растит стек: тесты ядра проходят 10 000 вложенных публикаций.
+4. **Подписка возвращает `Unsubscribe`.** Вызвать её дважды безопасно. Отписка во время доставки действует сразу. Подписка во время доставки не попадает в текущий круг.
+5. **Тестовый двойник — это продакшен-класс.** В тестах работает `DomainEventBus` поверх транспорта в памяти. Тайминг ничем не отличается, поэтому «в продакшене работает, в тестах нет» невозможно.
+6. **Дальность — это транспорт, а не ещё одна шина.** У `EventTransport` два метода: `send` и `receive`. Шина общается с подписчиками только через него, включая собственные публикации. Чтобы выйти за пределы одного контекста JavaScript, подставляют другой адаптер, и ни один подписчик не меняется.
+7. **Обработчики регистрируются явным вызовом.** Без декораторов, без `reflect-metadata`, без метаданных на прототипах. Им нужен полифил в React Native, они ломают tree-shaking, прячут регистрацию от читателя и привязывают класс к одному каналу.
+
+Метод `on` типизирован так, что неизвестный тип события отклоняется, а обработчик получает суженное событие. При этом `EventBus<AppEvent>` присваивается обычному `EventBus`, поэтому шину над объединением привязывают к общему токену без приведения типов. Где лежит токен и кто создаёт единственный экземпляр, описывает [TD-0022](../td-0022-one-event-bus-per-composition-root/). Весь путь события разобран в [руководстве по шине событий](../../concepts/event-bus/).
+
+## В коде
+
+### Домен публикует факты, которыми владеет
+
+Факт — это `DomainEvent`, объявленный в `contracts` издателя вместе с объединением всего, что этот домен публикует.
+
+```ts title="libs/orders/contracts/src/lib/events/order-placed.event.ts"
+import type { DomainEvent } from '@tactical-ddd/core';
+
+export type OrderPlaced = DomainEvent<
+  'orders.OrderPlaced',
+  { orderId: string; lineCount: number }
+>;
+
+export type OrdersEvent = OrderPlaced;
+```
+
+Use case внедряет шину, типизированную этим объединением. Агрегат записывает факт ([TD-0013](../td-0013-aggregate-is-the-unit-of-change/)), а use case публикует его после записи ([TD-0015](../td-0015-announcing-is-not-part-of-the-write/)).
+
+```ts title="libs/orders/core/src/lib/application/use-cases/place-order.use-case.ts"
+@injectable()
+export class PlaceOrderUseCase implements UseCase<[PlaceOrderDto], Promise<void>> {
+  constructor(
+    @inject(OrderRepositoryPort.$) private readonly orders: OrderRepositoryPort,
+    @inject(EventBus.$) private readonly bus: EventBus<OrdersEvent>,
+  ) {}
+
+  async execute(input: PlaceOrderDto): Promise<void> {
+    const order = Order.place(input); // агрегат записывает OrderPlaced
+    await this.orders.save(order);
+    this.bus.publishAll(order.pullEvents()); // после записи
+  }
+}
+```
+
+Объединение в параметре типа превращает чужой тип события в ошибку компиляции, с обеих сторон:
+
+```ts
+// @ts-expect-error — 'orders.OrderShipped' не входит в OrdersEvent
+this.bus.publish({ type: 'orders.OrderShipped', orderId: order.id });
+// @ts-expect-error — и подписаться на него тоже нельзя
+this.bus.on('orders.OrderShipped', () => undefined);
+```
+
+### У каждой подписки есть владелец
+
+Кто вызывает `on`, тот хранит возвращённую `Unsubscribe` и вызывает её при завершении. Долгоживущий подписчик — это `*EventHandler`, чей метод `start()` подписывается явным вызовом и возвращает `Unsubscribe`.
+
+```ts title="libs/payments/core/src/lib/application/event-handlers/issue-invoice-on-order-placed.event-handler.ts"
+@injectable()
+export class IssueInvoiceOnOrderPlacedEventHandler {
+  constructor(
+    @inject(EventBus.$) private readonly bus: EventBus<OrdersEvent>,
+    @inject(IssueInvoiceUseCase) private readonly issue: IssueInvoiceUseCase,
+  ) {}
+
+  start(): Unsubscribe {
+    // обработчик сужен до OrderPlaced: `orderId` не требует приведения
+    return this.bus.on('orders.OrderPlaced', ({ orderId }) =>
+      this.issue.execute(orderId),
+    );
+  }
+}
+```
+
+Хук запуска домена-подписчика запускает обработчик, а функция, которую хук возвращает, завершает подписку ([TD-0022](../td-0022-one-event-bus-per-composition-root/)).
+
+```ts title="libs/payments/core/src/lib/payments-core.module.ts"
+export const startPayments = (container: Container): (() => void) => {
+  const stop = container.get(IssueInvoiceOnOrderPlacedEventHandler).start();
+  return () => stop();
+};
+```
+
+В обратном случае владельца нет, и подписка живёт столько же, сколько шина:
+
+```ts
+// ✗ Unsubscribe отброшена: завершить эту подписку некому
+@injectable()
+export class IssueInvoiceOnOrderPlacedEventHandler {
+  constructor(
+    @inject(EventBus.$) bus: EventBus<OrdersEvent>,
+    @inject(IssueInvoiceUseCase) issue: IssueInvoiceUseCase,
+  ) {
+    bus.on('orders.OrderPlaced', ({ orderId }) => issue.execute(orderId));
+  }
+}
+```
+
+### Сбой обработчика не задевает остальных
+
+`onError` подключают один раз — там, где создаётся шина. Генератор `composition-root` пишет его с `console.error`; приложение, у которого есть логгер, передаёт те же два поля через него. Если оставить значение по умолчанию, ошибка обработчика попадёт в платформенный отчёт о необработанных ошибках.
+
+```ts title="apps/shop/src/composition-root.ts"
+const bus = new DomainEventBus<AppEvent>({
+  onError: (error: unknown, event: DomainEvent) => {
+    // Заменить на логгер приложения, когда он появится.
+    console.error({ eventType: event.type, error });
+  },
+});
+container.bind(EventBus.$).toConstantValue(bus);
+```
+
+Остальные обработчики выполняются, а обработчик со сбоем получает и следующее событие:
+
+```ts
+const placed = (orderId: string): OrderPlaced => ({
+  type: 'orders.OrderPlaced',
+  orderId,
+  lineCount: 1,
+});
+
+it('keeps delivering when a handler throws', () => {
+  const errors: unknown[] = [];
+  const seen: string[] = [];
+  const bus = new DomainEventBus<OrdersEvent>({
+    onError: (error) => errors.push(error),
+  });
+
+  bus.on('orders.OrderPlaced', () => {
+    throw new Error('subscriber broke');
+  });
+  bus.on('orders.OrderPlaced', ({ orderId }) => void seen.push(orderId));
+
+  bus.publish(placed('o-1')); // не бросает исключение
+  bus.publish(placed('o-2'));
+
+  expect(seen).toEqual(['o-1', 'o-2']); // второй обработчик отработал оба раза
+  expect(errors).toHaveLength(2); // первый всё ещё подписан
+});
+```
+
+Раз `publish` не бросает исключение, `try`/`catch` вокруг него ни от чего не защищает. То же верно для асинхронной работы. `IssueInvoiceOnOrderPlacedEventHandler` возвращает промис своего use case. Шина его не ждёт: `publish` возвращает управление, пока счёт ещё выставляется. Если промис отклонён, ошибка попадает в `onError` и не теряется. Обработчик, который делает медленную работу, планирует её сам.
+
+### Тестам не нужен планировщик
+
+Когда `publish` вернул управление, доставка закончена, и тест использует продакшен-класс. Событие, опубликованное обработчиком, ждёт в очереди, пока текущее событие не дойдёт до каждого обработчика.
+
+```ts
+it('delivers in the order things happened', () => {
+  const seen: string[] = [];
+  const bus = new DomainEventBus<OrdersEvent>();
+
+  bus.on('orders.OrderPlaced', ({ orderId }) => {
+    seen.push(`first:${orderId}`);
+
+    if (orderId === 'o-1') {
+      bus.publish(placed('o-2'));
+      seen.push('after publish'); // выполняется до доставки o-2
+    }
+  });
+  bus.on('orders.OrderPlaced', ({ orderId }) => void seen.push(`second:${orderId}`));
+
+  bus.publish(placed('o-1'));
+
+  // без tick, без flush, без поддельных таймеров
+  expect(seen).toEqual([
+    'first:o-1',
+    'after publish',
+    'second:o-1',
+    'first:o-2',
+    'second:o-2',
+  ]);
+});
+```
+
+### Доставка в другой контекст JavaScript
+
+Доставка в воркер, другую вкладку, микрофронтенд во фрейме или сокет — это адаптер `EventTransport`. Шина, издатели и подписчики остаются прежними. По умолчанию по-прежнему работает `InMemoryEventTransport`.
+
+```ts
+import {
+  InMemoryEventTransport,
+  type DomainEvent,
+  type EventTransport,
+  type Unsubscribe,
+} from '@tactical-ddd/core';
+
+export class BroadcastChannelEventTransport implements EventTransport {
+  private readonly local = new InMemoryEventTransport();
+  private readonly channel: BroadcastChannel;
+
+  constructor(name: string) {
+    this.channel = new BroadcastChannel(name);
+    // события других вкладок идут тем же путём, что и локальные
+    this.channel.onmessage = (message: MessageEvent<DomainEvent>) =>
+      this.local.send(message.data);
+  }
+
+  send(event: DomainEvent): void {
+    this.local.send(event); // возврат отправителю: канал его пропускает
+    this.channel.postMessage(event); // сериализация: только простые данные
+  }
+
+  receive(handler: (event: DomainEvent) => void): Unsubscribe {
+    return this.local.receive(handler);
+  }
+}
+```
+
+Composition Root передаёт адаптер единственной шине: `new DomainEventBus<AppEvent>({ transport, onError })`.
+
+:::caution[Транспорт обязан возвращать событие отправителю]
+До собственных подписчиков шина добирается только через транспорт. Адаптер, который пересылает событие и не доставляет его локально, оставляет всех локальных подписчиков без локальных публикаций.
+:::
+
+Из границы следуют ещё два вывода.
+
+- **Микрофронтенды в одном `window` делят один экземпляр шины**, который им передаёт хост. Второй транспорт — ответ на второй контекст JavaScript, а не на второй бандл.
+- **Событие, которое может пересечь границу, содержит простые данные и развивается только добавлением.** По пути оно сериализуется, а бандл, который уже лежит в браузере пользователя, перекомпилировать нельзя. Новое поле добавляют рядом с существующими; существующее поле сохраняет имя и смысл.
+
+## Признаки нарушения
+
+Нарушения бывают трёх видов. Шиной пользуются как вызовом: что-то в ней возвращает ответ, издатель зависит от того, что обработчик уже отработал, или `try`/`catch` ждёт исключения от `publish`. У подписки нет видимого владельца: её `Unsubscribe` выбрасывают, либо регистрация спрятана за декоратором или сканированием. Записанный контракт обходят: тип события пишут отдельно на каждой стороне, или тесту нужен планировщик, чтобы увидеть доставку.
+
+<Signal by="review">
+  `send`, `request` или что-то ещё в шине, что возвращает ответ.
+
+  Сделать это запросом или командой фасада того домена, который владеет ответом ([TD-0010](../td-0010-commands-return-no-data/)).
+</Signal>
+
+<Signal by="review">
+  `bus.on(...)`, чья возвращённая `Unsubscribe` отброшена.
+
+  Сохранить `Unsubscribe` и вызвать её при завершении. Для долгоживущей подписки — вернуть её из метода `start()` обработчика и вызвать в функции, которую возвращает хук запуска.
+</Signal>
+
+<Signal by="review">
+  `try`/`catch` вокруг `publish` или `publishAll`.
+
+  Убрать: ничто из того, что делает `publish`, не бросает исключение. Ошибка обработчика попадает в `onError`, подключённый там, где создаётся шина.
+</Signal>
+
+<Signal by="review">
+  Тип события одна сторона знает как строковый литерал, а другая — как константу, и они разошлись.
+
+  Объявить факт один раз — как `DomainEvent` в `contracts` издателя — и на обеих сторонах внедрять шину, типизированную объединением издателя. Тогда компилятор отклонит тип, которого нет в объединении.
+</Signal>
+
+<Signal by="review">
+  Обработчик обязан отработать до того, как `publish` вернёт управление, иначе издатель работает неверно.
+
+  Это вызов, а не факт. Вызвать use case или метод фасада напрямую, а шину оставить для реакций, от которых издатель не зависит.
+</Signal>
+
+<Signal by="review">
+  Тесту нужен `tick`, `flush` или поддельный планировщик, чтобы увидеть доставку.
+
+  Использовать в тесте сам `DomainEventBus` и проверять сразу после `publish`: когда он вернул управление, доставка закончена.
+</Signal>
+
+<Signal by="review">
+  Обработчик зарегистрирован через декоратор, аннотацию или сканирование графа модулей.
+
+  Регистрировать явным вызовом `bus.on(...)` в методе `start()` обработчика, который вызывает хук запуска.
+</Signal>
+
+## Альтернативные подходы
+
+<details>
+<summary>Почему не сделать контрактом `Subject` из RxJS?</summary>
+
+Он привязывает каждого потребителя к одной версии одной библиотеки. Вместе с ним приходит семантика операторов, например `switchMap`, отменяющий начатую работу, — там, где она читается как ошибка. Потоковый случай закрывает `Subscribable` из ядра, без этой зависимости.
+
+</details>
+
+<details>
+<summary>Почему не регистрировать обработчики декоратором вроде `@EventPattern`?</summary>
+
+В месте объявления это кратко, во всех остальных — непрозрачно. В разобранном брокере декоратор ещё и привязывал класс обработчика к одному каналу через метаданные на прототипе.
+
+</details>
+
+<details>
+<summary>Почему не доставлять асинхронно — в микрозадаче или через планировщик?</summary>
+
+Это снимает заботу о вложенных публикациях, но каждый тест становится асинхронным, а порядок прячется за планировщиком. Именно из-за этого зазора разобранный брокер вёл себя в тестах иначе.
+
+</details>
+
+<details>
+<summary>Почему не снимать обработчик, который бросил исключение, как это делает поток RxJS?</summary>
+
+Это происходит молча и необратимо: подписчик исчезает до конца сессии.
+
+</details>
+
+<details>
+<summary>Почему не добавить в порт каналы или пространства имён?</summary>
+
+Они помогают изолировать микрофронтенды, но область события уже задаёт его тип. Строка с именем канала подталкивает к устройству «всё есть топик», которого шина должна избегать. Каналы может добавить адаптер; порт остаётся узким.
+
+</details>
+
+<details>
+<summary>Почему не написать вторую шину под каждую дальность: окно, фреймы, сокет?</summary>
+
+Каждой реализации пришлось бы заново формулировать гарантии доставки, и они разошлись бы. Вместо этого отделена дальность: одна шина и `EventTransport` за ней.
+
+</details>
+
+<details>
+<summary>Почему не разрешить подписку на всё сразу, `on('*')`?</summary>
+
+Она удобна для логирования, но хорошо типизировать её невозможно. Вместо неё шину оборачивают в декоратор — класс с тем же интерфейсом, который пишет в лог и передаёт вызов дальше.
+
+</details>
+
+## Связанные записи
+
+<CardGrid>
+  <RecordCard
+    id="TD-0009"
+    title="Уведомления идут в шину событий"
+    description="Что относится к шине, а не к потоку."
+    href="../td-0009-notifications-go-to-the-bus/"
+  />
+  <RecordCard
+    id="TD-0013"
+    title="Агрегат — единица изменения"
+    description="Кто записывает факты и когда их публикуют."
+    href="../td-0013-aggregate-is-the-unit-of-change/"
+  />
+  <RecordCard
+    id="TD-0010"
+    title="Команды не возвращают данных"
+    description="Почему запрос — это вызов фасада, а не сообщение."
+    href="../td-0010-commands-return-no-data/"
+  />
+  <RecordCard
+    id="TD-0015"
+    title="Оповещение не входит в запись"
+    description="Что эти гарантии значат для команды, которая вызвала publishAll."
+    href="../td-0015-announcing-is-not-part-of-the-write/"
+  />
+  <RecordCard
+    id="TD-0022"
+    title="Одна шина событий на Composition Root"
+    description="Токен, единственный экземпляр и владелец долгоживущей подписки."
+    href="../td-0022-one-event-bus-per-composition-root/"
+  />
+</CardGrid>

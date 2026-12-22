@@ -1,0 +1,421 @@
+---
+title: One placement table for a port and its adapter
+description: Every port and its adapter are placed by one table. A row names the library and the file that declare the port, who implements it and where, and which binding connects the two.
+record: TD-0025-a-port-and-its-adapter-have-one-placement-table.md
+sidebar:
+  label: One placement table for a port and its adapter
+  attrs:
+    data-record: TD-0025
+---
+
+import { CardGrid } from '@astrojs/starlight/components';
+import RecordCard from '../../../components/RecordCard.astro';
+import RecordMeta from '../../../components/RecordMeta.astro';
+import Signal from '../../../components/Signal.astro';
+
+<RecordMeta enforced={['lint', 'check', 'review']}>
+  Every port of a workspace and its adapter: a context's `core`, `ports` and `infrastructure-<platform>` libraries, the shared kernel's `contracts` and `infrastructure` libraries, and the application
+</RecordMeta>
+
+:::tip[In short]
+Every port and its adapter are placed by **one table**. A row says which library declares the port, in which file, who implements it, where, and who binds the two. Two tests stay apart: a class **is an adapter** when it holds a detail of the outside world, and its **imports** decide which library it compiles in.
+:::
+
+## The problem
+
+Adding one port raises five questions at once: which library declares it, in which file, who implements it, where the implementation compiles, and which module or file binds the two.
+
+The answers depend on who consumes the port, who implements it and what the implementation imports: a context's own adapter, a platform SDK, the application's configuration, a transport that calls into a domain. Answered case by case, every team derives its own table, and two people who add a storage port in the same week put it in different libraries.
+
+Two questions hide in "where does this adapter go".
+
+- **Is the class an adapter?** That depends on what it knows: a url, a storage layout. [TD-0004](../td-0004-inward-dependencies-inside-core/) answers it.
+- **Which library does it compile in?** That depends on what it imports. A resolver and a repository import nothing platform-specific and stay in `core`. A keychain storage imports a native module and cannot.
+
+Mixing the two questions sends a platform-free resolver out of `core`, or keeps a native import inside it:
+
+```ts title="libs/orders/core/src/lib/infrastructure/repositories/stored-draft.repository.ts"
+// ✗ "a repository is an adapter, so it stays": a native import inside core
+import * as Keychain from 'react-native-keychain';
+```
+
+## The decision
+
+**Every port and its adapter are placed by this table.** `<name>` is the context's name in a module's identifier, as in `ordersCoreModule`. A path that starts with `core/`, `ports/` or `infrastructure-<platform>/` is under `libs/<context>/`. A path that starts with `shared/` is under `libs/`.
+
+| Case | The port is declared in | Implemented by | Bound by |
+| --- | --- | --- | --- |
+| 1. A port `core` needs, whose adapter imports no platform SDK | `core`: `core/src/lib/application/ports/<x>.port.ts` | An adapter of the same `core`: `core/src/lib/infrastructure/adapters/<x>.adapter.ts` | `<name>CoreModule` |
+| 2. A port whose adapter imports a platform SDK | The context's `ports` library: `ports/src/lib/<x>.port.ts` | A platform adapter of the same context: `infrastructure-<platform>/src/lib/<x>.adapter.ts` | `<name><Platform>InfrastructureModule` |
+| 3. A repository over platform storage | `core`, for the repository: `core/src/lib/application/ports/<x>.port.ts`. The storage port under it is row 2 | A repository adapter that injects the storage port: `core/src/lib/infrastructure/repositories/<x>.repository.ts` | `<name>CoreModule` |
+| 4. A context's config port | The context's `ports` library: `ports/src/lib/<x>-config.port.ts` | The application's config service, in `apps/<app>/src/` | The application's composition root |
+| 5. A business-agnostic shared port | `shared/contracts`: `shared/contracts/src/lib/interfaces/<x>.interface.ts` | A shared adapter: `shared/infrastructure/src/lib/<x>.adapter.ts`, or `shared/infrastructure-<platform>/src/lib/<x>.adapter.ts` when it imports a platform SDK | The composition root, for `shared/infrastructure`; `shared<Platform>InfrastructureModule`, for a platform variant |
+| 6. A shared adapter's config port | The library of the adapter it configures: `<x>-config.port.ts` beside the adapter, exported from that library's `src/index.ts` | The application's config service, in `apps/<app>/src/` | The application's composition root |
+| 7. A driving port a transport declares | The transport, in `shared/contracts`: `shared/contracts/src/lib/interfaces/<x>.interface.ts` | The context that answers the call: `core/src/lib/application/`, beside the facade | `<name>CoreModule`, on the transport's token |
+| 8. A remote call | `core`, as `type XPort = Resolver<In, Out>`: `core/src/lib/application/ports/<x>.port.ts` | One resolver per endpoint, `extends HttpResolver`: `core/src/lib/infrastructure/resolvers/<x>.resolver.ts` | `<name>CoreModule` |
+
+### Which library declares the port
+
+The declaring library of each row is the narrowest one that both sides can import.
+
+- A port consumed and implemented inside `core` stays in `core` (rows 1, 3 and 8).
+- A port implemented by a library that cannot import `core`, which is an `infrastructure-<platform>` library or the application, goes to the context's `ports`. Only that context and the application see it (rows 2 and 4; [TD-0024](../td-0024-a-contexts-ports-live-in-its-ports-library/)).
+- A port every context may consume goes to `shared/contracts` (rows 5 and 7; [TD-0005](../td-0005-shared-kernel-stays-business-agnostic/)).
+- The config port of a shared adapter stays beside that adapter (row 6). Its only consumer is the adapter, and its only implementer is the application, which may import an infrastructure library ([TD-0018](../td-0018-only-the-composition-root-depends-on-core-and-infrastructure/)).
+
+### Who binds
+
+- **A class that `<name>CoreModule` binds is never exported from the `core` barrel.** The composition root could not bind it and does not need to ([TD-0017](../td-0017-inversify-is-the-container/)). That is why the implementation of a driving port is bound by the context that owns it, on the token the transport declared.
+- **A library that exports a module binds its own adapters there.** This holds for `<name>CoreModule`, `<name><Platform>InfrastructureModule` and `shared<Platform>InfrastructureModule`. The application only loads the module.
+- **A config port is bound by nobody but the application.** No library knows the values.
+
+### Two tests for an adapter
+
+**Whether a class is an adapter is the test of TD-0004**: it holds a detail of the outside world. **Which library it compiles in is decided by its imports.**
+
+| The adapter imports | It serves one context | It is business-agnostic |
+| --- | --- | --- |
+| A platform SDK: `node:*` or a Node-only package, `react-native` or a native module, a DOM-only package | `libs/<context>/infrastructure-<platform>` | `libs/shared/infrastructure-<platform>` |
+| Only ports, the kernel and pure-JavaScript packages | `libs/<context>/core/src/lib/infrastructure/` | `libs/shared/infrastructure` |
+
+A platform-free adapter is still an adapter, and an SDK import never turns an entry point into one.
+
+## In code
+
+### A port and its adapter inside `core`
+
+Rows 1 and 8 are the common case, and the generators write both:
+
+```sh
+# row 1: a port of core, then its adapter
+npx nx g @tactical-ddd/nx:port receipt-serializer --domain=orders
+npx nx g @tactical-ddd/nx:adapter json-receipt-serializer \
+  --domain=orders --port=receipt-serializer
+
+# row 8: the port and the resolver of one endpoint
+npx nx g @tactical-ddd/nx:resolver find-order --domain=orders
+```
+
+The port of a remote call is a `Resolver` type, and its adapter is one resolver per endpoint ([TD-0016](../td-0016-one-resolver-per-endpoint/)).
+
+```ts title="libs/orders/core/src/lib/application/ports/find-order.port.ts"
+import type { Resolver, ServiceToken } from '@tactical-ddd/core';
+
+export type FindOrderPort = Resolver<string, Order>;
+export const FindOrderPort = {
+  $: Symbol.for('orders/FindOrderPort') as ServiceToken<FindOrderPort>,
+};
+```
+
+`ordersCoreModule` binds each port of `core` to its adapter:
+
+```ts title="libs/orders/core/src/lib/orders-core.module.ts"
+export const ordersCoreModule = new ContainerModule((options) => {
+  options
+    .bind(ReceiptSerializerPort.$)
+    .to(JsonReceiptSerializerAdapter)
+    .inSingletonScope();
+  options.bind(FindOrderPort.$).to(FindOrderResolver).inSingletonScope();
+});
+```
+
+The port of a remote call never moves to `ports` or `contracts`, because no library but `core` implements it.
+
+```ts title="libs/orders/ports/src/lib/find-order.port.ts"
+// ✗ the port of a remote call declared outside core
+export type FindOrderPort = Resolver<string, OrderDto>;
+```
+
+### A platform adapter and the repository over it
+
+Rows 2 and 3 meet in one feature: drafts of an order, kept in the keychain of a phone. The storage imports the keychain module, so it is an adapter in a platform library, behind a port from `ports`:
+
+```ts title="libs/orders/ports/src/lib/draft-storage.port.ts"
+import type { ServiceToken } from '@tactical-ddd/core';
+
+export interface DraftStoragePort {
+  read(key: string): Promise<string | null>;
+  write(key: string, value: string): Promise<void>;
+}
+export const DraftStoragePort = {
+  $: Symbol.for('orders/DraftStoragePort') as ServiceToken<DraftStoragePort>,
+};
+```
+
+`KeychainDraftStorage` implements the port in `libs/orders/infrastructure-native/src/lib/keychain-draft-storage.adapter.ts`. It calls the keychain module and never imports `@acme/orders-core` ([TD-0020](../td-0020-platform-specific-layers-are-separate-libraries/) shows such an adapter in full). The `port` generator writes the port with `--placement=ports`, and the `adapter` generator writes the adapter with `--platform=native`.
+
+The repository holds an outside-world detail too: the key layout and the stored shape of a draft. It imports no SDK, so it is an adapter in `core`. Its port, `DraftRepositoryPort`, is a `.port.ts` in `core/src/lib/application/ports/`. Its adapter is a `.repository.ts` in `core/src/lib/infrastructure/repositories/` and nowhere else. It injects the storage port and never imports the SDK.
+
+```ts title="libs/orders/core/src/lib/infrastructure/repositories/stored-draft.repository.ts"
+@injectable()
+export class StoredDraftRepository implements DraftRepositoryPort {
+  constructor(
+    @inject(DraftStoragePort.$) private readonly storage: DraftStoragePort,
+  ) {}
+
+  async findById(id: string): Promise<Draft | null> {
+    const stored = await this.storage.read(`drafts/${id}`);
+    return stored === null ? null : draftFromStored(stored);
+  }
+
+  async save(draft: Draft): Promise<void> {
+    await this.storage.write(`drafts/${draft.id}`, draftToStored(draft));
+  }
+}
+```
+
+`ordersCoreModule` binds `DraftRepositoryPort.$` to `StoredDraftRepository`, `ordersNativeInfrastructureModule` binds `DraftStoragePort.$` to `KeychainDraftStorage`, and the application of that platform loads both. The repository port speaks `Draft` and therefore cannot leave `core`. The storage port speaks strings and therefore can ([TD-0012](../td-0012-what-a-repository-is/)).
+
+The general rule: a file under `libs/*/core/**` or `libs/shared/infrastructure/**` imports no platform SDK. The file that needs one is in an `infrastructure-<platform>` library.
+
+### A config port
+
+A context's config port is declared in its `ports` library (row 4). The `port` generator writes the file:
+
+```sh
+npx nx g @tactical-ddd/nx:port orders --domain=orders --placement=config
+```
+
+```ts title="libs/orders/ports/src/lib/orders-config.port.ts"
+import type { ServiceToken } from '@tactical-ddd/core';
+
+export type OrdersConfig = Readonly<{ pageSize: number }>;
+
+export type OrdersConfigPort = Readonly<{
+  getOrdersConfig(): OrdersConfig;
+}>;
+export const OrdersConfigPort = {
+  $: Symbol.for('orders/OrdersConfigPort') as ServiceToken<OrdersConfigPort>,
+};
+```
+
+A shared adapter's config port is a `<x>-config.port.ts` in the same folder as the adapter (row 6): `fetch-http-transport-config.port.ts` beside `fetch-http-transport.adapter.ts`. `libs/shared/infrastructure/src/index.ts` re-exports it, because the application imports the port to implement it.
+
+The application implements both ports and binds them in its composition root:
+
+```ts title="apps/shop/src/composition-root.ts"
+// One config service may implement several config ports.
+const config: FetchHttpTransportConfigPort & OrdersConfigPort = {
+  getFetchHttpTransportConfig: () => ({ baseUrl: 'https://api.acme.test/' }),
+  getOrdersConfig: () => ({ pageSize: 20 }),
+};
+
+// Inside initAppContainer(), before container.load(…):
+container.bind(FetchHttpTransportConfigPort.$).toConstantValue(config);
+container.bind(OrdersConfigPort.$).toConstantValue(config);
+```
+
+A library never binds a config port, not even to a default value: `options.bind(OrdersConfigPort.$)` in `orders-core.module.ts` is a violation.
+
+### A business-agnostic port
+
+A port every context may consume is an `.interface.ts` in `shared/contracts` (row 5). Its adapter is in `libs/shared/infrastructure/src/lib/`, or in `libs/shared/infrastructure-<platform>/src/lib/` when it imports a platform SDK.
+
+`HttpTransport` is the usual case. It is declared once in `shared/contracts`, implemented once in `shared/infrastructure` ([TD-0026](../td-0026-the-shared-kernel-scaffolds-a-fetch-http-transport/)) and injected by every resolver of row 8. `EventBus` is the row 5 port with no adapter file in the workspace: its token is in `shared/contracts`, and its implementation is the kernel's `DomainEventBus` ([TD-0022](../td-0022-one-event-bus-per-composition-root/)).
+
+```ts title="apps/shop/src/composition-root.ts"
+// The adapter of shared/infrastructure: the root binds it.
+container.bind(HttpTransport.$).to(FetchHttpTransport).inSingletonScope();
+
+// EventBus: the root creates the one instance.
+const bus = new DomainEventBus<AppEvent>({ onError });
+container.bind(EventBus.$).toConstantValue(bus);
+
+// A platform variant binds its own adapters: the root loads its module.
+container.load(sharedWebInfrastructureModule, ordersCoreModule);
+```
+
+### A driving port a transport declares
+
+A shared WebSocket adapter has to send the current access token when it connects. It cannot import the `auth` context, so it declares `AccessTokenProviderPort` and its token in `libs/shared/contracts/src/lib/interfaces/access-token-provider.interface.ts` (row 7).
+
+The `auth` context answers the call. The implementation is a way into the domain, so it lives in `core/src/lib/application/`, beside the facade. It calls use cases and holds no url, key, wire shape or SDK call.
+
+```ts title="libs/auth/core/src/lib/application/"
+@injectable()
+export class CoreAccessTokenProvider implements AccessTokenProviderPort {
+  constructor(
+    @inject(GetAccessTokenUseCase)
+    private readonly getAccessToken: GetAccessTokenUseCase,
+  ) {}
+
+  accessToken(): Promise<string | null> {
+    return this.getAccessToken.execute();
+  }
+}
+```
+
+The class is not exported from the `core` barrel, so `authCoreModule` binds it, on the transport's token:
+
+```ts title="libs/auth/core/src/lib/auth-core.module.ts"
+options.bind(AccessTokenProviderPort.$).to(CoreAccessTokenProvider).inSingletonScope();
+```
+
+## Signals of a violation
+
+Violations come in three kinds. A file sits in a library the table does not give it: a resolver or a repository outside `core`, a port in `contracts`, the port of a remote call outside `core`, a port in `ports` that only `core` implements. Platform-free code imports a platform SDK. A config port is wired in the wrong place: a library binds it, or the library that declares it does not export it.
+
+<Signal
+  by="lint"
+  rule={{
+    id: '@tactical-ddd/no-resolver-port-outside-core',
+    message:
+      'TD-0025: Resolver<…> in a ports library declares the port of a remote call outside core — declare type XPort = Resolver<In, Out> in libs/<context>/core/src/lib/application/ports/<x>.port.ts, which nx g @tactical-ddd/nx:resolver writes with its resolver',
+  }}
+>
+  `Resolver<` in a file under `libs/*/ports/**` or `libs/*/contracts/**`: the port of a remote call declared outside `core`.
+
+  Move the port to `core/src/lib/application/ports/<x>.port.ts`, beside the `core` that holds its resolver.
+</Signal>
+
+<Signal
+  by="lint"
+  rule={{
+    id: '@tactical-ddd/platform-free-layers',
+    message:
+      'TD-0025: core imports react-native-keychain, a platform SDK — move the adapter to an infrastructure-native library, behind a port of the ports library',
+  }}
+>
+  An import of `node:`, `react-native`, `react-dom` or a driver package in a file under `libs/*/core/**` or `libs/shared/infrastructure/**`.
+
+  Move the code that needs the SDK to an adapter in an `infrastructure-<platform>` library, and inject its port where the import was. The port is in the context's `ports`, or in `shared/contracts` for a shared adapter.
+</Signal>
+
+<Signal
+  by="lint"
+  rule={{
+    id: '@tactical-ddd/config-port-bound-by-root',
+    message:
+      'TD-0025: ordersCoreModule binds OrdersConfigPort.$, a config port whose values no library knows — bind it in the composition root of the application',
+  }}
+>
+  `ConfigPort.$` in a `bind(` call of a `*.module.ts` under `libs/**`: a config port bound by a library, not by the composition root.
+
+  Remove the binding from the module. The application implements the port and binds it in its composition root.
+</Signal>
+
+<Signal by="check" rule="port-implemented-outside-core">
+  A port under `libs/<context>/ports/src/lib/` whose only `implements` is in `libs/<context>/core/**`.
+
+  Move the port to `core/src/lib/application/ports/`. The `ports` library is for what an `infrastructure-<platform>` library or the application implements.
+</Signal>
+
+<Signal by="check" rule="config-port-exported">
+  A `*-config.port.ts` under `libs/shared/infrastructure*/src/lib/` that `src/index.ts` of the same library does not export.
+
+  Export the file from the barrel: the application imports the port to implement it.
+</Signal>
+
+<Signal by="review">
+  A `*.resolver.ts` or a `*.repository.ts` outside `libs/*/core/src/lib/infrastructure/`: under `libs/*/infrastructure-*/**` or `libs/shared/**`.
+
+  Move the file to `resolvers/` or `repositories/` under `core/src/lib/infrastructure/`. The part that needs a platform becomes a storage or transport port, which the class injects.
+</Signal>
+
+<Signal by="review">
+  A `*.port.ts` or a `*-config.port.ts` under `libs/*/contracts/**`.
+
+  Move the port to the context's `ports` library when a platform adapter or the application implements it, and to `core/src/lib/application/ports/` when only `core` does.
+</Signal>
+
+## Alternative approaches
+
+<details>
+<summary>Why not keep the placement rules in the records that need them?</summary>
+
+Each record is right about its own case. A reader who adds one port has to combine several of them, and cannot tell which sentence wins when they disagree.
+
+</details>
+
+<details>
+<summary>Why not use "platform" as the test for an adapter?</summary>
+
+It conflates the two questions. A resolver and a serializer hold no platform, so they would land in `application/`, next to the use cases that must not know a url. A pure forwarder that happens to import an SDK type would count as an adapter.
+
+</details>
+
+<details>
+<summary>Why not declare every port in the `ports` library?</summary>
+
+It gives one place to look, but the application and every `infrastructure-<platform>` library of the context can import `ports`. A port only `core` implements needs none of that visibility, and a repository port speaks domain objects, which `ports` cannot import. "Declared where it is needed" would stop being true for the most common case.
+
+</details>
+
+<details>
+<summary>Why not put a repository or a resolver in an `infrastructure` library?</summary>
+
+Both map a wire or stored shape to domain objects. Domain objects live in `core`, and `type:infrastructure` does not list `type:core` ([TD-0018](../td-0018-only-the-composition-root-depends-on-core-and-infrastructure/)). The part of them that needs a platform is a storage or transport port, which is rows 2 and 5.
+
+</details>
+
+<details>
+<summary>Why not declare config ports in a `contracts` library?</summary>
+
+The shape belongs to what is configured, and a `contracts` library is what every context may import ([TD-0005](../td-0005-shared-kernel-stays-business-agnostic/), [TD-0024](../td-0024-a-contexts-ports-live-in-its-ports-library/)).
+
+</details>
+
+## Related records
+
+<CardGrid>
+  <RecordCard
+    id="TD-0004"
+    title="Inward dependencies inside core"
+    description="The test for whether a class is an adapter, and the folders inside core."
+    href="../td-0004-inward-dependencies-inside-core/"
+  />
+  <RecordCard
+    id="TD-0005"
+    title="The shared kernel stays business-agnostic"
+    description="The shared kernel and the config-port principle."
+    href="../td-0005-shared-kernel-stays-business-agnostic/"
+  />
+  <RecordCard
+    id="TD-0012"
+    title="A repository is identity, not storage"
+    description="Why a repository port speaks domain objects and stays in core."
+    href="../td-0012-what-a-repository-is/"
+  />
+  <RecordCard
+    id="TD-0016"
+    title="One resolver per endpoint"
+    description="The resolver of row 8."
+    href="../td-0016-one-resolver-per-endpoint/"
+  />
+  <RecordCard
+    id="TD-0017"
+    title="inversify is the container"
+    description="The modules, the barrel, and what the composition root binds itself."
+    href="../td-0017-inversify-is-the-container/"
+  />
+  <RecordCard
+    id="TD-0018"
+    title="Only the composition root depends on core and infrastructure"
+    description="Why only the application imports an infrastructure library."
+    href="../td-0018-only-the-composition-root-depends-on-core-and-infrastructure/"
+  />
+  <RecordCard
+    id="TD-0020"
+    title="Platform layers are separate libraries"
+    description="The platform libraries an SDK import sends an adapter to."
+    href="../td-0020-platform-specific-layers-are-separate-libraries/"
+  />
+  <RecordCard
+    id="TD-0022"
+    title="One event bus per composition root"
+    description="EventBus.$, the row 5 port the composition root binds itself."
+    href="../td-0022-one-event-bus-per-composition-root/"
+  />
+  <RecordCard
+    id="TD-0024"
+    title="A context's ports live in its ports library"
+    description="The ports library of rows 2 and 4."
+    href="../td-0024-a-contexts-ports-live-in-its-ports-library/"
+  />
+  <RecordCard
+    id="TD-0026"
+    title="The shared kernel scaffolds a fetch HTTP transport"
+    description="The HttpTransport adapter of row 5."
+    href="../td-0026-the-shared-kernel-scaffolds-a-fetch-http-transport/"
+  />
+</CardGrid>

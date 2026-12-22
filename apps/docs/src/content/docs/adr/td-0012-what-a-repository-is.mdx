@@ -1,0 +1,407 @@
+---
+title: A repository is identity, not storage
+description: A repository is a port that owns access to data by identity. It finds by id, saves whole, removes, and declares only the queries its domain asks for. The kernel types make the role something the compiler checks.
+record: TD-0012-what-a-repository-is.md
+sidebar:
+  label: A repository is identity, not storage
+  attrs:
+    data-record: TD-0012
+---
+
+import { CardGrid } from '@astrojs/starlight/components';
+import RecordCard from '../../../components/RecordCard.astro';
+import RecordMeta from '../../../components/RecordMeta.astro';
+import Signal from '../../../components/Signal.astro';
+
+<RecordMeta enforced={['compiler', 'review']}>
+  Repository ports declared in `<domain>/core`, and their adapters
+</RecordMeta>
+
+:::tip[In short]
+A **repository** is a port that gives access to domain objects **by their identity**: it finds by id, saves the object whole, removes it, and adds only the queries its domain asks for. A port that does something else has another role and another name: a state port, a query port, a gateway or a key-value store. The kernel types `Repository` and `KeyValueStore` let the compiler tell the two storage roles apart.
+:::
+
+## The problem
+
+"Repository" is the most over-applied name in a domain layer. Once one port carries it, every later port that touches persistence gets it too.
+
+```ts
+// ✗ three ports named by habit, with nothing in common
+export interface SessionRepository {
+  get(): SessionDto | null; // one value, no identity, synchronous
+  set(session: SessionDto): void;
+}
+
+export interface IdentityRepository {
+  getCurrentIdentity(): Promise<IdentityDto>; // a question, not a lookup
+}
+
+export interface PaymentsRepository {
+  charge(request: ChargeRequestDto): Promise<ChargeResponseDto>; // someone else's API
+}
+```
+
+The word now means "anything that reads or writes", so it means nothing. The ports under it cannot be compared: one is synchronous, one returns a DTO, one has no identity at all.
+
+The cost is practical. A port named for what it is tells the next reader which rules apply to it:
+
+- whether a use case may call it;
+- whether it can be swapped for a web implementation;
+- whether its result belongs in an entity.
+
+A port named by habit answers none of these.
+
+## The decision
+
+A repository is a port that owns access to data **by identity**. It behaves like a collection held in memory: the caller acts as if the objects are there, and where they physically live is the adapter's business.
+
+The kernel declares the role, so the choice is checked by the compiler and not kept in memory:
+
+```ts
+// @tactical-ddd/core
+export interface FindsById<
+  TEntity extends Entity<TId>,
+  TId extends EntityId = string,
+> {
+  findById(id: TId): Promise<TEntity | null>;
+}
+export interface Saves<TEntity extends Entity<EntityId>> {
+  save(entity: TEntity): Promise<void>;
+}
+export interface Removes<TId extends EntityId = string> {
+  remove(id: TId): Promise<void>;
+}
+export interface Repository<
+  TEntity extends Entity<TId>,
+  TId extends EntityId = string,
+>
+  extends FindsById<TEntity, TId>, Saves<TEntity>, Removes<TId> {}
+
+export interface KeyValueStore<TValue, TKey extends string = string> {
+  get(key: TKey): Promise<TValue | null>;
+  set(key: TKey, value: TValue): Promise<void>;
+  remove(key: TKey): Promise<void>;
+}
+```
+
+The bound `TEntity extends Entity` does the teaching. A repository's object **carries its identity**, so `save` takes one argument. A store's value does not, so the key is passed beside it.
+
+### What a repository may offer
+
+| Method | Rule |
+| --- | --- |
+| `findById(id)` | The method that defines a repository. The name is the kernel's, so every repository is read the same way |
+| `save(entity)` | Takes the object whole. Never a partial `update`: "which columns changed" is a storage term, not a domain one |
+| `remove(id)` | Removes by identity |
+| Queries in the domain's language | `findActiveByCustomer(id)`, `findOverdue()`, `list()`. They return one object or many. Never `find(where)` or `findAll(filter)` |
+| `nextId()` | When the identity must exist before the write reaches a server, which offline-first work needs anyway |
+
+A general-purpose filter turns the repository into a DAO and lets the shape of the storage leak into use cases. `begin` and `commit` are not repository methods either: they are a unit of work. The same goes for UI pagination and for anything that cannot be said in the domain's own words.
+
+:::note[A collection or a read model?]
+A repository is a collection, so returning many objects is its normal business. The line is **who asks**. A set the domain reasons about (every overdue invoice) belongs to the repository. A page of rows sorted and filtered for a screen belongs to a query side that returns projections: loading whole aggregates to render a table is wasteful and the wrong shape.
+:::
+
+### What is not a repository
+
+| The port | Its role |
+| --- | --- |
+| Holds one value with no identity: a session, the active account | A **state port** |
+| Answers a question about the present: `getCurrentIdentity()` | A **query port** |
+| Calls someone else's API | A **gateway**, since it owns nothing |
+| Feeds a screen with DTOs | A **read model**: a query side of its own, which may return whatever shape the screen needs |
+| Keeps a value under a key the caller supplies | A `KeyValueStore` |
+
+### Implementable on every target
+
+A repository port must be implementable on every target the workspace ships to. Two rules follow.
+
+- **Nothing platform-specific in the signatures.** No `Buffer`, no `File`, no keychain options, no driver types.
+- **Every method returns a `Promise`**, even when today's implementation is synchronous. Otherwise a web implementation over asynchronous storage cannot satisfy the contract without a change in the port and in all its callers.
+
+## In code
+
+### A repository port
+
+The port extends `Repository` and adds the queries the domain asks for, in the domain's words. `npx nx g @tactical-ddd/nx:port order-repository --domain=orders` writes the file with a placeholder type and the token.
+
+```ts title="libs/orders/core/src/lib/application/ports/order-repository.port.ts"
+import type { Repository, ServiceToken } from '@tactical-ddd/core';
+
+import type { Order } from '../../domain/aggregates/order.aggregate';
+
+export interface OrderRepositoryPort extends Repository<Order> {
+  findActiveByCustomer(customerId: string): Promise<Order[]>;
+  findOverdue(): Promise<Order[]>;
+}
+
+export const OrderRepositoryPort = {
+  $: Symbol.for('orders/OrderRepositoryPort') as ServiceToken<OrderRepositoryPort>,
+};
+```
+
+A port that must not offer every operation composes the parts. An audit log is written and read, never deleted, so it has no `remove`:
+
+```ts title="libs/orders/core/src/lib/application/ports/order-audit-repository.port.ts"
+import type { FindsById, Saves } from '@tactical-ddd/core';
+
+export interface OrderAuditRepositoryPort
+  extends FindsById<AuditEntry>, Saves<AuditEntry> {}
+```
+
+### A keyed value is a store
+
+A token set is a DTO. It does not know which one it is, so the key has to come from outside. The compiler refuses to treat it as a repository, and the store is the only shape that builds.
+
+```ts
+import type {
+  FindsById,
+  KeyValueStore,
+  Repository,
+  Saves,
+} from '@tactical-ddd/core';
+
+type TokenSetDto = Readonly<{ accessToken: string; refreshToken: string }>;
+
+// @ts-expect-error — a DTO has no identity, so it cannot be kept in a repository
+export type TokenRepositoryPort = Repository<TokenSetDto>;
+
+// @ts-expect-error — nor found by one
+export type TokenLookup = FindsById<TokenSetDto>;
+
+// @ts-expect-error — nor saved as one: `save(id, value)` belongs to a store
+export type TokenSave = Saves<TokenSetDto>;
+
+// ✓ the same data is at home in a store
+export type TokenStorePort = KeyValueStore<TokenSetDto>;
+```
+
+### The role is named before the port is written
+
+A new port gets its role first: repository, state port, query port or gateway. The three ports from the top of the page become:
+
+```ts
+// ✓ a state port: one value, no identity
+export interface SessionStatePort {
+  observe(): Watch<Session | null>;
+  replace(session: Session | null): Promise<void>;
+}
+
+// ✓ a query port: a question about the present
+export interface CurrentIdentityQueryPort {
+  getCurrentIdentity(): Promise<Identity>;
+}
+
+// ✓ a gateway: a client for someone else's API, which owns nothing
+export type ChargeCardPort = Resolver<ChargeRequest, ChargeResult>;
+```
+
+The role answers the next two questions. The port's direction decides which layer implements it ([TD-0004](../td-0004-inward-dependencies-inside-core/)). The placement table gives the file of the port and of its adapter ([TD-0025](../td-0025-a-port-and-its-adapter-have-one-placement-table/)).
+
+### The adapter keeps the storage details
+
+The methods of the port speak the domain's language. The key format, the table, the serialisation and the access policy stay inside the adapter. So does the mapping between the stored snapshot and the object: the domain sees reconstituted objects, and the snapshot type never leaves the adapter's file.
+
+```ts title="libs/orders/core/src/lib/infrastructure/repositories/stored-order.repository.ts"
+// The stored shape. It does not leave this file.
+type OrderSnapshot = Readonly<{
+  customer_id: string;
+  total: number;
+  due_at: string;
+}>;
+
+const toSnapshot = (order: Order): OrderSnapshot => ({
+  customer_id: order.customerId,
+  total: order.total,
+  due_at: order.dueAt.toISOString(),
+});
+
+const toOrder = (id: string, snapshot: OrderSnapshot): Order =>
+  Order.restore(id, snapshot.customer_id, snapshot.total, new Date(snapshot.due_at));
+
+@injectable()
+export class StoredOrderRepository implements OrderRepositoryPort {
+  constructor(
+    @inject(OrderStoragePort.$) private readonly storage: OrderStoragePort,
+  ) {}
+
+  async findById(id: string): Promise<Order | null> {
+    const stored = await this.storage.get(`orders/${id}`);
+
+    return stored === null ? null : toOrder(id, JSON.parse(stored));
+  }
+
+  async save(order: Order): Promise<void> {
+    await this.storage.set(`orders/${order.id}`, JSON.stringify(toSnapshot(order)));
+  }
+
+  // remove, findActiveByCustomer and findOverdue use the same keys and mapping
+}
+```
+
+`OrderStoragePort` is a `KeyValueStore<string>`. The repository knows the key layout and the stored shape, and the store under it knows the platform. When the store needs a platform SDK, its port is declared in the context's `ports` library and a platform adapter implements it ([TD-0025](../td-0025-a-port-and-its-adapter-have-one-placement-table/)).
+
+:::caution[Asynchronous from the first day]
+An adapter over a `Map` could answer at once. The port still returns a `Promise`, and the adapter wraps its result in `Promise.resolve()`. A port that starts synchronous has to change, with every caller, on the day the data moves behind asynchronous storage.
+:::
+
+### A repository is injected into use cases
+
+A use case loads the object by identity, lets the object change itself and saves it whole.
+
+```ts title="libs/orders/core/src/lib/application/use-cases/cancel-order.use-case.ts"
+@injectable()
+export class CancelOrderUseCase implements UseCase<[string], Promise<void>> {
+  constructor(
+    @inject(OrderRepositoryPort.$) private readonly orders: OrderRepositoryPort,
+  ) {}
+
+  async execute(orderId: string): Promise<void> {
+    const order = await this.orders.findById(orderId);
+
+    if (order === null) {
+      throw new OrderNotFoundError(orderId);
+    }
+
+    order.cancel();
+    await this.orders.save(order); // whole, never `update({ status })`
+  }
+}
+```
+
+Code of another domain never injects the repository. It reaches the data through the facade ([TD-0003](../td-0003-cross-domain-through-contracts/)):
+
+```ts title="libs/payments/core/src/lib/application/use-cases/pay-order.use-case.ts" del={4} ins={5}
+@injectable()
+export class PayOrderUseCase implements UseCase<[string], Promise<void>> {
+  constructor(
+    @inject(OrderRepositoryPort.$) private readonly orders: OrderRepositoryPort,
+    @inject(OrdersFacade.$) private readonly orders: OrdersFacade,
+  ) {}
+}
+```
+
+### A repository that emits changes
+
+A repository over a local database can report every later write. Such a method returns `Subscribable` of domain values. It never returns a `Watch`, which is a stream of `Loadable` states.
+
+```ts title="libs/orders/core/src/lib/application/ports/order-repository.port.ts" del={3} ins={4}
+export interface OrderRepositoryPort extends Repository<Order> {
+  findOverdue(): Promise<Order[]>;
+  observeOverdue(): Watch<Order[]>;
+  observeOverdue(): Subscribable<Order[]>;
+}
+```
+
+`Loadable` adds freshness to a value, and freshness is known at the reading edge of the domain. The adapter of the state port or the query port that reads the repository builds it with `loading()`, `ready()` and `failed()`. The repository and its port never do ([TD-0008](../td-0008-value-and-freshness-are-one-state/)).
+
+## Signals of a violation
+
+Violations come in three kinds. A port carries the name without the role: it has no identity in its signatures and extends none of the kernel types. Storage leaks through the port: a general-purpose filter, a partial update, a DTO or a snapshot, a synchronous signature. The repository is reached from the wrong place: a screen or another domain injects it, or two repositories write the same records.
+
+<Signal by={['compiler', 'review']}>
+  A DTO or a persistence snapshot returned to a use case.
+
+  The compiler rejects a port that extends `Repository`, `FindsById` or `Saves` over a type that is not an `Entity`. A hand-written method that returns a DTO or a snapshot is left to review. Return the reconstituted object and keep the mapping inside the adapter.
+</Signal>
+
+<Signal by="review">
+  A port called `*Repository` with no id in any signature, or one that extends none of `Repository`, `FindsById`, `Saves`, `Removes`.
+
+  Name the port for its role: a state port, a query port, a gateway or a `KeyValueStore`. If it does keep objects by identity, extend the kernel types.
+</Signal>
+
+<Signal by="review">
+  `find(where)`, `query(sql)`, or a filter object crossing the port.
+
+  Declare a query named in the domain's words. A page of rows for a screen goes to a read model.
+</Signal>
+
+<Signal by="review">
+  A synchronous method on a port whose data could live behind asynchronous storage.
+
+  Return a `Promise` and await it in the callers.
+</Signal>
+
+<Signal by="review">
+  Two repositories writing the same records.
+
+  The aggregate boundary is drawn in the wrong place. Redraw it so that one aggregate owns the records, and keep one repository for that aggregate ([TD-0013](../td-0013-aggregate-is-the-unit-of-change/)).
+</Signal>
+
+<Signal by="review">
+  `update`, `patch`, or a partial-save method next to `save`.
+
+  Load the object, change it through its own methods and save it whole.
+</Signal>
+
+<Signal by="review">
+  A repository injected into a screen, a component, or another domain.
+
+  Inject the facade of the domain. The repository stays behind it, in the use cases.
+</Signal>
+
+## Alternative approaches
+
+<details>
+<summary>Why not make every repository extend one base type with all three operations?</summary>
+
+A single base type that every repository must extend whole forces `remove` on a log that must never lose a record. `Repository` is the common case. The parts it is made of (`FindsById`, `Saves`, `Removes`) are exported for the ports that need fewer.
+
+</details>
+
+<details>
+<summary>Why not use a generic `Store<TValue>` keyed by string?</summary>
+
+It was tried in a real workspace. The result was four stores that differed only in their type parameter. The thing that did distinguish them was the storage policy, for example requiring the device passcode for one entry, and the port could not express it at all.
+
+</details>
+
+<details>
+<summary>Why not leave both roles undeclared and describe them in prose?</summary>
+
+A shared type cannot describe the methods that give a repository its value, because they are named in the domain's language (`findOverdue`). But the value of the base types is not reuse. It is refusal: with `TEntity extends Entity`, a repository over a DTO stops compiling, and the store is left as the only thing that builds. Prose cannot do that.
+
+</details>
+
+<details>
+<summary>Why not rename every port that is not a repository?</summary>
+
+A rename is worth its cost only where the name actively misleads: a port with neither identity nor a collection. Elsewhere it changes every call site and buys a word.
+
+</details>
+
+## Related records
+
+<CardGrid>
+  <RecordCard
+    id="TD-0011"
+    title="One kernel primitive per concept"
+    description="Which primitives a repository deals in."
+    href="../td-0011-one-primitive-per-concept/"
+  />
+  <RecordCard
+    id="TD-0004"
+    title="Inward dependencies inside core"
+    description="Why the port is declared inward and the adapter outward."
+    href="../td-0004-inward-dependencies-inside-core/"
+  />
+  <RecordCard
+    id="TD-0025"
+    title="One placement table for a port and its adapter"
+    description="The file and the library of a repository port and its adapter."
+    href="../td-0025-a-port-and-its-adapter-have-one-placement-table/"
+  />
+  <RecordCard
+    id="TD-0003"
+    title="Cross-domain through contracts"
+    description="Why another domain reaches the data through the facade."
+    href="../td-0003-cross-domain-through-contracts/"
+  />
+  <RecordCard
+    id="TD-0008"
+    title="Value and freshness are one state"
+    description="The adapter of a state or query port builds Loadable when a repository streams."
+    href="../td-0008-value-and-freshness-are-one-state/"
+  />
+</CardGrid>

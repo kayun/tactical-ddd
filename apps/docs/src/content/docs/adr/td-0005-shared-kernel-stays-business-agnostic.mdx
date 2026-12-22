@@ -1,0 +1,402 @@
+---
+title: The shared kernel stays business-agnostic
+description: The shared kernel is three libraries — contracts, utils and infrastructure — and none of them holds business language. An adapter declares its own config port beside itself, and the application implements it.
+record: TD-0005-shared-kernel-stays-business-agnostic.md
+sidebar:
+  label: The shared kernel stays business-agnostic
+  attrs:
+    data-record: TD-0005
+---
+
+import { CardGrid, FileTree } from '@astrojs/starlight/components';
+import RecordCard from '../../../components/RecordCard.astro';
+import RecordMeta from '../../../components/RecordMeta.astro';
+import Signal from '../../../components/Signal.astro';
+
+<RecordMeta enforced={['lint', 'check', 'review']}>
+  `libs/shared/contracts`, `libs/shared/utils`, `libs/shared/infrastructure` and their platform variants; where an adapter's config port is declared
+</RecordMeta>
+
+:::tip[In short]
+The shared kernel is **three libraries**: `shared/contracts` for types and tokens, `shared/utils` for pure helpers, `shared/infrastructure` for adapters. **None of them contains business language.** An adapter that needs configuration declares its own **config port** beside itself, and the application implements that port at the composition root.
+:::
+
+## The problem
+
+Every workspace grows a place for "things used everywhere". It usually starts as one library:
+
+```ts title="libs/shared/src/index.ts"
+// ✗ one library for everything that is "used everywhere"
+export * from './lib/types';
+export * from './lib/http-client';
+export * from './lib/format-date';
+export * from './lib/order-status';
+```
+
+Types sit next to an HTTP client next to date helpers, and then the library starts to learn the business. Two things follow.
+
+- **One import pulls in everything.** A file that needs `formatDate` now depends on the HTTP client and on every package the client depends on.
+- **The library becomes a hub.** Every domain depends on it, so any change to it puts the whole workspace at risk.
+
+Splitting the library raises one more question: where the configuration of an adapter lives. A base url is not a global type. Its shape belongs to the adapter that reads it.
+
+## The decision
+
+The shared kernel is three libraries. Each has one responsibility and its own rule.
+
+| Library | Holds | Never holds |
+| --- | --- | --- |
+| `shared/contracts` | Global interfaces and DI tokens, shared DTOs, global type aliases | Implementations, imports of workspace libraries |
+| `shared/utils` | Pure helpers without side effects | I/O, framework code, business rules |
+| `shared/infrastructure` | Concrete adapters for cross-cutting technology, and their **config ports** | Type-only declarations other than its adapters' config ports, domain logic |
+
+**None of the three contains business language.** A name such as `Order`, `Invoice` or `Beneficiary` belongs to a domain.
+
+<FileTree>
+
+- libs/shared
+  - contracts/src
+    - index.ts
+    - lib/interfaces
+      - http-transport.interface.ts `HttpTransport` and its `$` token
+      - event-bus.interface.ts `EventBus` and its `$` token
+  - utils/src
+    - index.ts
+    - lib/ pure helpers
+  - infrastructure/src
+    - index.ts exports the adapter and its config port
+    - lib
+      - fetch-http-transport.adapter.ts `FetchHttpTransport`
+      - **fetch-http-transport-config.port.ts** the adapter's config port
+  - infrastructure-web/ optional, one per platform
+  - ui-web/ optional, a design system
+
+</FileTree>
+
+The `shared-kernel` generator creates these libraries, the HTTP transport and its config port included:
+
+```sh
+npx nx g @tactical-ddd/nx:shared-kernel --platforms=web
+```
+
+**Config is owned by what is configured.** An adapter that needs configuration declares its own config port next to itself: the shape of the config and a `$` token. The port is not in `shared/contracts`, because the shape is the adapter's. The application implements the port at the composition root, and typically one config service implements several of them.
+
+A context's own config port follows the same principle. It is declared in that context's `ports` library ([TD-0024](../td-0024-a-contexts-ports-live-in-its-ports-library/)). The placement table of [TD-0025](../td-0025-a-port-and-its-adapter-have-one-placement-table/) says where each kind of config port lives, in its rows 4 and 6.
+
+**Platform variants follow the same rule.** The kernel may gain `shared/infrastructure-<platform>` for business-agnostic adapters over a platform SDK, and `shared/ui-<platform>` for a design system ([TD-0020](../td-0020-platform-specific-layers-are-separate-libraries/)). They contain no business language either. Their ports live in `shared/contracts`, and the barrel of the platform-agnostic `shared/infrastructure` never re-exports a variant.
+
+## In code
+
+### A shared port is declared once
+
+`shared/contracts` declares the port and its token. The file below is written by the generator:
+
+```ts title="libs/shared/contracts/src/lib/interfaces/http-transport.interface.ts"
+import type {
+  HttpTransport as KernelHttpTransport,
+  ServiceToken,
+} from '@tactical-ddd/core';
+
+export type HttpTransport = KernelHttpTransport;
+
+export const HttpTransport = {
+  $: Symbol.for('shared/HttpTransport') as ServiceToken<HttpTransport>,
+};
+```
+
+`shared/infrastructure` implements that interface. It never declares the interface again. The adapter below is a shortened version of the generated one:
+
+```ts title="libs/shared/infrastructure/src/lib/fetch-http-transport.adapter.ts" del={1-3} ins={4}
+export interface HttpTransport {
+  send<TResponse>(request: HttpRequest): Promise<TResponse>;
+}
+import type { HttpRequest, HttpTransport } from '@acme/shared-contracts';
+
+@injectable()
+export class FetchHttpTransport implements HttpTransport {
+  constructor(
+    @inject(FetchHttpTransportConfigPort.$)
+    private readonly config: FetchHttpTransportConfigPort,
+  ) {}
+
+  async send<TResponse>(request: HttpRequest): Promise<TResponse> {
+    const { baseUrl, headers } = this.config.getFetchHttpTransportConfig();
+    const response = await fetch(new URL(request.url, baseUrl), {
+      method: request.method,
+      headers,
+    });
+
+    return (await response.json()) as TResponse;
+  }
+}
+```
+
+A second declaration would give the workspace two types under one name, and the token in `shared/contracts` would no longer describe what the adapter implements.
+
+### A config port stands beside its adapter
+
+The adapter above needs a base url. It declares what it needs in its own library, in a file named `<x>-config.port.ts`:
+
+```ts title="libs/shared/infrastructure/src/lib/fetch-http-transport-config.port.ts"
+import type { ServiceToken } from '@tactical-ddd/core';
+
+export type FetchHttpTransportConfig = Readonly<{
+  baseUrl: string;
+  headers?: Readonly<Record<string, string>>;
+}>;
+
+export type FetchHttpTransportConfigPort = Readonly<{
+  getFetchHttpTransportConfig(): FetchHttpTransportConfig;
+}>;
+
+export const FetchHttpTransportConfigPort = {
+  $: Symbol.for(
+    'shared/FetchHttpTransportConfigPort',
+  ) as ServiceToken<FetchHttpTransportConfigPort>,
+};
+```
+
+Every config port has this shape: a type `XConfigPort` with one method `getXConfig()`, and a token `XConfigPort.$`. The library's barrel exports the file, because the application has to import the port to implement it:
+
+```ts title="libs/shared/infrastructure/src/index.ts"
+export * from './lib/fetch-http-transport.adapter';
+export * from './lib/fetch-http-transport-config.port';
+```
+
+:::note[The one type-only file in `shared/infrastructure`]
+`shared/infrastructure` holds adapters, not declarations. A config port is the exception, because its only consumer is the adapter beside it. Every other port of the kernel goes to `shared/contracts`.
+:::
+
+### The application binds the config port
+
+No library knows the values of a config. The application does, so it implements the port over its own config service and binds the token in the composition root. One config service can implement several config ports:
+
+```ts title="apps/shop/src/composition-root.ts"
+import { OrdersConfigPort } from '@acme/orders-ports';
+import { HttpTransport } from '@acme/shared-contracts';
+import {
+  FetchHttpTransport,
+  FetchHttpTransportConfigPort,
+} from '@acme/shared-infrastructure';
+
+// One config service for every config port the application binds.
+const config: FetchHttpTransportConfigPort & OrdersConfigPort = {
+  getFetchHttpTransportConfig: () => ({
+    baseUrl: import.meta.env.VITE_API_URL,
+  }),
+  getOrdersConfig: () => ({ pageSize: 20 }),
+};
+
+// Inside initAppContainer(), before container.load(…):
+container.bind(HttpTransport.$).to(FetchHttpTransport).inSingletonScope();
+container.bind(FetchHttpTransportConfigPort.$).toConstantValue(config);
+container.bind(OrdersConfigPort.$).toConstantValue(config);
+```
+
+`OrdersConfigPort` is a context's config port; its config here holds one value, `pageSize`. The port lives in `libs/orders/ports/src/lib/orders-config.port.ts`, and `npx nx g @tactical-ddd/nx:port orders --domain=orders --placement=config` writes it.
+
+A library's module never binds a config port, not even to a default value:
+
+```ts title="libs/orders/core/src/lib/orders-core.module.ts" del={3-5}
+export const ordersCoreModule = new ContainerModule((options) => {
+  options.bind(OrdersFacade.$).to(CoreOrdersFacade).inSingletonScope();
+  options.bind(OrdersConfigPort.$).toConstantValue({
+    getOrdersConfig: () => ({ pageSize: 20 }),
+  });
+});
+```
+
+### A helper in `shared/utils` is pure
+
+A helper returns the same result for the same arguments. It performs no I/O and does not read a clock: the caller passes the current time in.
+
+```ts title="libs/shared/utils/src/lib/is-expired.ts" del={3-5} ins={6-8}
+import type { IsoDateString } from '@acme/shared-contracts';
+
+export function isExpired(expiresAt: IsoDateString): boolean {
+  return Date.parse(expiresAt) <= Date.now();
+}
+export function isExpired(expiresAt: IsoDateString, now: number): boolean {
+  return Date.parse(expiresAt) <= now;
+}
+```
+
+`shared/utils` may import `shared/contracts` and nothing else. An import of `@acme/shared-infrastructure` here is reported by `@nx/enforce-module-boundaries`: a `type:utils` library depends only on `type:contracts` and `type:utils`.
+
+### Business vocabulary moves to a domain
+
+A candidate for `shared/*` that carries a business term belongs to a domain, however many contexts read it.
+
+```ts title="libs/shared/contracts/src/lib/enums/order-status.enum.ts"
+// ✗ a business term in the shared kernel
+export enum OrderStatus {
+  Placed = 'placed',
+  Paid = 'paid',
+}
+```
+
+The enum moves to the contracts of the context that owns it, `libs/orders/contracts/src/lib/enums/order-status.enum.ts`. Another context reads it from there:
+
+```ts title="libs/payments/core/src/lib/application/use-cases/pay-order.use-case.ts"
+// ✓ the owner's contracts, not the shared kernel
+import { OrderStatus } from '@acme/orders-contracts';
+```
+
+When no existing domain owns the term, that is a missing context, not a reason to extend the kernel. See [TD-0003](../td-0003-cross-domain-through-contracts/).
+
+### A platform variant keeps its port in `shared/contracts`
+
+An adapter that imports a platform SDK goes to `shared/infrastructure-<platform>`. Its port stays in `shared/contracts`, so code on every platform injects the same token.
+
+```ts title="libs/shared/contracts/src/lib/interfaces/key-value-storage.interface.ts"
+import type { ServiceToken } from '@tactical-ddd/core';
+
+export interface KeyValueStorage {
+  read(key: string): Promise<string | null>;
+  write(key: string, value: string): Promise<void>;
+}
+
+export const KeyValueStorage = {
+  $: Symbol.for('shared/KeyValueStorage') as ServiceToken<KeyValueStorage>,
+};
+```
+
+```ts title="libs/shared/infrastructure-web/src/lib/local-storage-key-value-storage.adapter.ts"
+import type { KeyValueStorage } from '@acme/shared-contracts';
+import { injectable } from 'inversify';
+
+@injectable()
+export class LocalStorageKeyValueStorage implements KeyValueStorage {
+  async read(key: string): Promise<string | null> {
+    return localStorage.getItem(key);
+  }
+
+  async write(key: string, value: string): Promise<void> {
+    localStorage.setItem(key, value);
+  }
+}
+```
+
+The names stay technical: `KeyValueStorage`, not `CartStorage`. The platform-agnostic barrel does not re-export the variant, otherwise every application would load the browser adapter:
+
+```ts title="libs/shared/infrastructure/src/index.ts" del={3}
+export * from './lib/fetch-http-transport.adapter';
+export * from './lib/fetch-http-transport-config.port';
+export * from '@acme/shared-infrastructure-web';
+```
+
+## Signals of a violation
+
+Violations come in three kinds. The kernel learns the business: a shared library imports a domain library, or a shared type carries a business name. A library takes on another library's job: `shared/utils` performs I/O or reads a clock, or `shared/contracts` holds the config type of an adapter. A config port is wired in the wrong place: its library does not export it, or a library's module binds it.
+
+<Signal
+  by="lint"
+  rule={{
+    id: '@nx/enforce-module-boundaries',
+    message:
+      'A project tagged with "scope:shared" can only depend on libs tagged with "scope:shared"',
+  }}
+>
+  A `shared/*` library imports a `scope:domain` library: `from '@acme/orders-contracts'` in a file under `libs/shared/`.
+
+  Remove the import. Shared code that needs a domain's type has learned the business: move it to that domain.
+</Signal>
+
+<Signal
+  by="lint"
+  rule={{
+    id: '@tactical-ddd/config-port-bound-by-root',
+    message:
+      'TD-0005: ordersCoreModule binds OrdersConfigPort.$, a config port whose values no library knows — bind it in the composition root of the application',
+  }}
+>
+  A config port bound by a library's module: `bind(OrdersConfigPort.$)` in a `*.module.ts` under `libs/`.
+
+  Remove the binding from the module. The application binds the port to its config service in the composition root.
+</Signal>
+
+<Signal by="check" rule="config-port-exported">
+  A `*-config.port.ts` that the `src/index.ts` of its library does not export.
+
+  Add the export to the barrel. The application cannot implement a port it cannot import.
+</Signal>
+
+<Signal by="review">
+  `shared/utils` performs I/O or reads a clock: a helper calls `fetch`, reads storage, or calls `Date.now()`.
+
+  Pass the value or the current time in as a parameter. An operation that has to perform I/O is an adapter in `shared/infrastructure`, behind a port in `shared/contracts`.
+</Signal>
+
+<Signal by="review">
+  A business term in the name of a shared type: `OrderStatus`, `InvoiceDto` or `BeneficiaryId` under `libs/shared/`.
+
+  Move the type to the `contracts` of the domain that owns it. When no domain owns it, create that domain ([TD-0003](../td-0003-cross-domain-through-contracts/)).
+</Signal>
+
+<Signal by="review">
+  The config type of an adapter sits in `shared/contracts`: `FetchHttpTransportConfig`, or one `AppConfig` for every adapter.
+
+  Declare the shape and its config port in `<x>-config.port.ts` beside the adapter, and export the file from that library's barrel.
+</Signal>
+
+:::caution[Valid tags do not make a library business-agnostic]
+A library tagged `scope:shared` that names an endpoint or a business DTO passes lint: its imports are allowed. Only review sees the vocabulary, so every new name under `libs/shared/` is read for it.
+:::
+
+## Alternative approaches
+
+<details>
+<summary>Why not keep a single `shared` library?</summary>
+
+It mixes pure types with I/O. Every consumer of a type inherits the adapters and their dependencies.
+
+</details>
+
+<details>
+<summary>Why not do without a shared kernel?</summary>
+
+Each domain would write its own HTTP client, storage adapter and logger. The copies drift apart, and a fix in one never reaches the others.
+
+</details>
+
+<details>
+<summary>Why not keep config types in `shared/contracts`?</summary>
+
+The most general library would have to describe the configuration of things it knows nothing about. Every change of a config would also go through the library that the most code depends on.
+
+</details>
+
+## Related records
+
+<CardGrid>
+  <RecordCard
+    id="TD-0001"
+    title="Contracts contain types only"
+    description="The rule for the contracts part of the kernel."
+    href="../td-0001-contracts-contain-types-only/"
+  />
+  <RecordCard
+    id="TD-0003"
+    title="Cross-domain through contracts"
+    description="The pressure this record resists: shared code that learns the business."
+    href="../td-0003-cross-domain-through-contracts/"
+  />
+  <RecordCard
+    id="TD-0020"
+    title="Platform layers are separate libraries"
+    description="The platform variants of the kernel."
+    href="../td-0020-platform-specific-layers-are-separate-libraries/"
+  />
+  <RecordCard
+    id="TD-0024"
+    title="A context's ports live in its ports library"
+    description="Where a context's own config port is declared."
+    href="../td-0024-a-contexts-ports-live-in-its-ports-library/"
+  />
+  <RecordCard
+    id="TD-0025"
+    title="One placement table for a port and its adapter"
+    description="The placement table: rows 4 and 6 hold the config ports."
+    href="../td-0025-a-port-and-its-adapter-have-one-placement-table/"
+  />
+</CardGrid>

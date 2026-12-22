@@ -1,0 +1,500 @@
+---
+title: Один резолвер на эндпоинт
+description: Удалённый вызов делает резолвер — один класс на эндпоинт с единственным публичным методом resolve. Резолвер не хранит ни состояния, ни кэша; свежесть принадлежит порту, который читает значение, а общая политика — транспорту.
+record: TD-0016-one-resolver-per-endpoint.md
+sidebar:
+  label: Один резолвер на эндпоинт
+  attrs:
+    data-record: TD-0016
+---
+
+import { CardGrid, FileTree } from '@astrojs/starlight/components';
+import RecordCard from '../../../../components/RecordCard.astro';
+import RecordMeta from '../../../../components/RecordMeta.astro';
+import Signal from '../../../../components/Signal.astro';
+
+<RecordMeta enforced={['lint', 'review']}>
+  Удалённые вызовы из `<domain>/core` (их порты в `application`, их адаптеры в `infrastructure`) и порт `HttpTransport` в `shared/contracts`, через который они уходят
+</RecordMeta>
+
+:::tip[Коротко]
+Удалённый вызов делает **резолвер**: один класс на эндпоинт, и `resolve` — его единственный публичный метод. Резолвер **не хранит ни состояния, ни кэша**: он каждый раз возвращает то, что ответил сервер. Свежесть принадлежит порту, который публикует значение как поток, кэш — это декоратор над резолвером, а всё, что относится к каждому запросу, принадлежит транспорту.
+:::
+
+## Проблема
+
+Код, который общается с сервером, постепенно собирается в один класс на домен: метод на каждый эндпоинт и HTTP-клиент в конструкторе.
+
+```ts
+// ✗ один класс на домен: все эндпоинты, HTTP-клиент и кэш
+export class AuthApi {
+  private readonly profiles = new Map<string, { at: number; value: Profile }>();
+
+  constructor(private readonly http: HttpClient) {}
+
+  signIn(credentials: Credentials): Promise<TokenSet> {
+    return this.http.post('/auth/signin', credentials);
+  }
+
+  async profile(id: string, force = false): Promise<Profile> {
+    const hit = this.profiles.get(id);
+    if (hit && !force && Date.now() - hit.at < 5_000) return hit.value;
+
+    const value = await this.http.get<Profile>(`/profiles/${id}`);
+    this.profiles.set(id, { at: Date.now(), value });
+    return value;
+  }
+
+  // signOut(), refresh(), resetPassword(), verifyEmail(), sessions()
+}
+```
+
+Такой класс — шлюз, который никто не объявлял.
+
+- **Use case, которому нужен один вызов, зависит от всех.**
+- **Тест одного метода подменяет семь.**
+- **Имя есть только у класса.** Когда поджимает срок, в экран внедряют именно `AuthApi`.
+- **Здесь же первым появляется кэш**, потому что этот класс видит каждый запрос. Свежесть значения тогда живёт рядом с транспортом, который его получил, далеко от потока, который его отображает. Поток не знает, что ему отдают вчерашний ответ, и `Loadable.stale` ([TD-0008](../td-0008-value-and-freshness-are-one-state/)) нечего сообщить.
+
+## Решение
+
+Удалённый вызов делает **резолвер**. Одна реализация — один эндпоинт, и `resolve` — её единственный публичный метод. Интерфейс лежит в `@tactical-ddd/core`:
+
+```ts
+export interface Resolver<TInput, TOutput> {
+  resolve(input: TInput): Promise<TOutput>;
+}
+```
+
+Порт объявляют в `application`: он назван по вызову и типизирован как резолвер. Адаптер лежит в `infrastructure` и наследует `HttpResolver` из ядра. Он объявляет только то, чем его эндпоинт отличается от других: метод HTTP, url, тело и отображение формата сервера в форму домена.
+
+<FileTree>
+
+- libs
+  - shared
+    - contracts/src/lib/interfaces
+      - **http-transport.interface.ts** `HttpTransport` и `HttpTransport.$`, объявлены один раз
+    - infrastructure/src/lib
+      - fetch-http-transport.adapter.ts единственная реализация
+  - auth/core/src/lib
+    - auth-core.module.ts привязывает `SignInPort.$` к `SignInResolver`
+    - application
+      - ports
+        - **sign-in.port.ts** `type SignInPort = Resolver<Credentials, TokenSet>`
+      - use-cases
+        - sign-in.use-case.ts внедряет `SignInPort.$`
+    - infrastructure/resolvers
+      - **sign-in.resolver.ts** `class SignInResolver extends HttpResolver`
+
+</FileTree>
+
+Резолвер не хранит ни состояния, ни кэша. У всего, что `AuthApi` делал помимо отправки одного запроса, есть своё место:
+
+| Задача | Где она живёт |
+| --- | --- |
+| Свежо ли значение | Порт состояния или порт запроса, который владеет значением и служит источником истины для его потока. Его адаптер собирает `Loadable` (TD-0008) и может вызывать резолвер, чтобы наполнить себя. |
+| Кэш одного эндпоинта | Декоратор, который реализует тот же `resolve` поверх другого резолвера и привязан в `<name>CoreModule` рядом с резолвером, который он оборачивает. Вызывающий код разницы не видит. |
+| То, что относится к каждому запросу: учётные данные, повторы, обновление сессии по 401 | Интерсепторы адаптера `HttpTransport` ([TD-0027](../td-0027-the-http-boundary-interceptors-by-multi-binding-and-one-http-error/)). |
+| Какой статус что означает | Метод `failure` резолвера, один раз. Use case не называет кодов статуса. |
+
+## В коде
+
+### Один эндпоинт: порт и резолвер
+
+Генератор `resolver` пишет оба файла и их привязку:
+
+```sh
+npx nx g @tactical-ddd/nx:resolver sign-in --domain=auth
+```
+
+Ему нужен Shared Kernel, в котором объявлен `HttpTransport`. Сгенерированные типы входа и выхода, метод HTTP и url — заглушки. После замены порт — это тип и токен под одним именем:
+
+```ts title="libs/auth/core/src/lib/application/ports/sign-in.port.ts"
+import type { Resolver, ServiceToken } from '@tactical-ddd/core';
+
+export type SignInPort = Resolver<Credentials, TokenSet>;
+
+export const SignInPort = {
+  $: Symbol.for('auth/SignInPort') as ServiceToken<SignInPort>,
+};
+```
+
+Резолвер объявляет эндпоинт и больше ничего:
+
+```ts title="libs/auth/core/src/lib/infrastructure/resolvers/sign-in.resolver.ts"
+import { HttpMethod, HttpResolver } from '@tactical-ddd/core';
+import { HttpTransport } from '@acme/shared-contracts';
+import { inject, injectable } from 'inversify';
+
+@injectable()
+export class SignInResolver extends HttpResolver<Credentials, TokenSet> {
+  protected readonly method = HttpMethod.Post;
+
+  constructor(@inject(HttpTransport.$) transport: HttpTransport) {
+    super(transport);
+  }
+
+  protected url(): string {
+    return '/auth/signin';
+  }
+
+  protected override body(credentials: Credentials): unknown {
+    return credentials;
+  }
+}
+```
+
+Класс помечен `@injectable()`, а его конструктор называет транспорт через `@inject(HttpTransport.$)` и передаёт его в `super` ([TD-0017](../td-0017-inversify-is-the-container/)). `HttpTransport.$` — токен порта из `shared/contracts`. Класс из `shared/infrastructure`, который этот порт реализует, резолвер не называет никогда ([TD-0018](../td-0018-only-the-composition-root-depends-on-core-and-infrastructure/)).
+
+Модуль домена привязывает порт к резолверу ([TD-0025](../td-0025-a-port-and-its-adapter-have-one-placement-table/), строка 8):
+
+```ts title="libs/auth/core/src/lib/auth-core.module.ts"
+export const authCoreModule = new ContainerModule(
+  (options: ContainerModuleLoadOptions) => {
+    options.bind(SignInPort.$).to(SignInResolver).inSingletonScope();
+    options.bind(SignInUseCase).toSelf().inSingletonScope();
+    options.bind(AuthFacade.$).to(CoreAuthFacade).inSingletonScope();
+  },
+);
+```
+
+### Use case вызывает порт и не называет кодов статуса
+
+Use case зависит от резолверов, которые вызывает, — от каждого через его порт.
+
+Любой транспорт отклоняет промис с `HttpError` из ядра. Если вызывающему коду нужно различать отказы, порт объявляет их рядом с типом резолвера:
+
+```ts title="libs/auth/core/src/lib/application/ports/sign-in.port.ts"
+export enum SignInFailure {
+  WrongCredentials = 'wrong-credentials',
+  Unavailable = 'unavailable',
+}
+
+export class SignInRejected extends Error {
+  constructor(readonly reason: SignInFailure) {
+    super(reason);
+  }
+}
+```
+
+Резолвер переопределяет `failure` и превращает `HttpError` в отказ порта. Какой статус что означает, решается здесь, один раз:
+
+```ts title="libs/auth/core/src/lib/infrastructure/resolvers/sign-in.resolver.ts"
+// внутри SignInResolver; HttpError импортируется из '@tactical-ddd/core'
+protected override failure(error: unknown): unknown {
+  if (error instanceof HttpError && error.status === 401) {
+    return new SignInRejected(SignInFailure.WrongCredentials);
+  }
+  if (error instanceof HttpError && error.status >= 500) {
+    return new SignInRejected(SignInFailure.Unavailable);
+  }
+  return error;
+}
+```
+
+Use case превращает отказ порта в исход ([TD-0010](../td-0010-commands-return-no-data/)):
+
+```ts title="libs/auth/core/src/lib/application/use-cases/sign-in.use-case.ts" del={15-17} ins={18-22}
+@injectable()
+export class SignInUseCase
+  implements UseCase<[Credentials], Promise<SignInOutcome>>
+{
+  constructor(
+    @inject(SignInPort.$) private readonly signIn: SignInPort,
+    @inject(SessionPort.$) private readonly session: SessionPort,
+  ) {}
+
+  async execute(credentials: Credentials): Promise<SignInOutcome> {
+    try {
+      this.session.set(await this.signIn.resolve(credentials));
+      return outcome(SignInStatus.SignedIn);
+    } catch (error) {
+      if (error instanceof HttpError && error.status === 401) {
+        return outcome(SignInStatus.Rejected);
+      }
+      if (error instanceof SignInRejected) {
+        return error.reason === SignInFailure.WrongCredentials
+          ? outcome(SignInStatus.Rejected)
+          : outcome(SignInStatus.Unavailable);
+      }
+      throw error;
+    }
+  }
+}
+```
+
+За пределами `infrastructure` никто не называет HTTP-клиент, url или код статуса. Когда эндпоинт переходит с 401 на 403, меняется только резолвер.
+
+### Транспорт объявлен один раз и несёт общую политику
+
+`HttpTransport` объявлен один раз на рабочее пространство — как тип и токен `HttpTransport.$` в `libs/shared/contracts/src/lib/interfaces/http-transport.interface.ts`. Реализован он тоже один раз, в `shared/infrastructure`, а Composition Root привязывает токен к этому адаптеру (TD-0025, строка 5; [TD-0026](../td-0026-the-shared-kernel-scaffolds-a-fetch-http-transport/)):
+
+```ts title="apps/shop/src/composition-root.ts"
+container.bind(HttpTransport.$).to(FetchHttpTransport).inSingletonScope();
+```
+
+Учётные данные, повторы и обновление сессии по 401 одинаково относятся к каждому запросу, поэтому это интерсепторы адаптера. Резолвер объявляет только то, что касается его эндпоинта: метод HTTP, путь, строку запроса, тело и заголовок, который нужен только ему, например `Idempotency-Key`.
+
+```ts title="libs/auth/core/src/lib/infrastructure/resolvers/find-profile.resolver.ts" del={7,15-17}
+@injectable()
+export class FindProfileResolver extends HttpResolver<void, Profile, ProfileDto> {
+  protected readonly method = HttpMethod.Get;
+
+  constructor(
+    @inject(HttpTransport.$) transport: HttpTransport,
+    @inject(SessionPort.$) private readonly session: SessionPort,
+  ) {
+    super(transport);
+  }
+
+  protected url(): string {
+    return '/auth/profile';
+  }
+  protected override headers(): Readonly<Record<string, string>> {
+    return { Authorization: `Bearer ${this.session.token()}` };
+  }
+
+  protected override map(dto: ProfileDto): Profile {
+    return { id: dto.id, displayName: dto.display_name };
+  }
+}
+```
+
+От политики транспорта эндпоинт отказывается флагами `meta`, которые читают интерсепторы. Саму политику он не реализует заново никогда.
+
+```ts title="libs/auth/core/src/lib/infrastructure/resolvers/sign-in.resolver.ts"
+// внутри SignInResolver: сессии ещё нет, поэтому интерсептор сессии
+// этот запрос не трогает
+protected override meta(): Readonly<Record<string, unknown>> {
+  return { skipAuth: true };
+}
+```
+
+### Значением, которое должно оставаться свежим, владеет порт состояния или запроса
+
+Значением, которое отображают или на изменения которого реагируют, владеет порт состояния или порт запроса: он публикует его как поток. Адаптер порта в `core/src/lib/infrastructure/` вызывает резолвер, чтобы наполнить себя, и собирает `Loadable` конструкторами ядра. В примере используется rxjs: его `Observable` подходит под тип `Watch`.
+
+```ts title="libs/auth/core/src/lib/infrastructure/adapters/profile-state.adapter.ts"
+@injectable()
+export class ProfileStateAdapter implements ProfileStatePort {
+  readonly profile$: Watch<Profile>;
+
+  private readonly refresh$ = new BehaviorSubject<void>(undefined);
+  private last: Profile | undefined;
+
+  // FindProfilePort = Resolver<void, Profile>
+  constructor(@inject(FindProfilePort.$) findProfile: FindProfilePort) {
+    this.profile$ = this.refresh$.pipe(
+      switchMap(() =>
+        from(findProfile.resolve()).pipe(
+          map((value) => ready((this.last = value))),
+          // `loading` — только первое чтение; при обновлении значение остаётся
+          startWith(
+            this.last === undefined
+              ? loading<Profile>()
+              : ready(this.last, true),
+          ),
+          // ловим на каждом чтении, поэтому сбой не завершает поток
+          catchError((cause: unknown) => of(failed(unavailable(cause), this.last))),
+        ),
+      ),
+      shareReplay({ bufferSize: 1, refCount: true }),
+    );
+  }
+
+  refresh(): void {
+    this.refresh$.next();
+  }
+}
+
+const unavailable = (cause: unknown): LoadFailure => ({
+  kind: LoadFailureKind.Unavailable,
+  message: 'The profile is unavailable',
+  cause,
+});
+```
+
+Последнее значение, флаг `stale` и решение прочитать заново живут здесь, рядом с потоком. Резолвер не знает, что его кэшируют.
+
+### Кэш — это декоратор
+
+Адаптер, который нужно кэшировать, оборачивают вторым классом. Запись называет эту форму `CachedResolver<TInput, TOutput>`: он реализует тот же `resolve` поверх другого резолвера. Это класс рабочего пространства, а не ядра. В примере он написан для одного эндпоинта:
+
+```ts title="libs/auth/core/src/lib/infrastructure/resolvers/cached-password-policy.resolver.ts"
+// PasswordPolicyPort = Resolver<void, PasswordPolicy>
+@injectable()
+export class CachedPasswordPolicyResolver implements PasswordPolicyPort {
+  private answer: Promise<PasswordPolicy> | undefined;
+
+  constructor(
+    @inject(PasswordPolicyResolver) private readonly inner: PasswordPolicyPort,
+  ) {}
+
+  resolve(): Promise<PasswordPolicy> {
+    this.answer ??= this.inner.resolve().catch((error: unknown) => {
+      this.answer = undefined; // неудачный ответ не храним
+      throw error;
+    });
+
+    return this.answer;
+  }
+}
+```
+
+Модуль привязывает класс эндпоинта к самому себе, а порт — к декоратору:
+
+```ts title="libs/auth/core/src/lib/auth-core.module.ts"
+options.bind(PasswordPolicyResolver).toSelf().inSingletonScope();
+options
+  .bind(PasswordPolicyPort.$)
+  .to(CachedPasswordPolicyResolver)
+  .inSingletonScope();
+```
+
+Use case по-прежнему внедряет `PasswordPolicyPort.$` и не может отличить, какой класс отвечает. `PasswordPolicyResolver` остаётся одним эндпоинтом, без кэша и без ключа кэша.
+
+:::note[Почему модуль, а не Composition Root]
+Composition Root не может привязать декоратор, потому что barrel-файл `core` не экспортирует ни одного резолвера (TD-0017).
+:::
+
+## Признаки нарушения
+
+Нарушения бывают четырёх видов. Класс — больше чем один эндпоинт: несколько удалённых вызовов, второй публичный метод, флаг у `resolve`. Резолвер хранит состояние: кэш, метку времени, ключ кэша. Знание об HTTP лежит не на своём месте: url или код статуса за пределами `infrastructure`, политика каждого запроса внутри одного резолвера. Связи идут в обход порта: резолвер внедрён туда, где должен быть use case, или называет класс транспорта.
+
+<Signal
+  by={['lint', 'review']}
+  rule={{
+    id: '@tactical-ddd/no-http-error-in-application',
+    message:
+      'TD-0016: a use case reads the status of an HttpError — translate it in the failure() of the resolver into a failure the port declares, and map that failure to an outcome',
+  }}
+>
+  Url, код статуса или имя HTTP-клиента за пределами `infrastructure`: `error.status === 401` в use case, строка пути в фасаде.
+
+  Правило сообщает о `HttpError` и проверке статуса в `application/`; url остаётся ревью. Перенести url в резолвер, статус перевести в его методе `failure`, а в use case читать отказ порта.
+</Signal>
+
+<Signal by="review">
+  Класс с именем на `Api`, `Client` или `Service` содержит больше одного удалённого вызова и внедрён в use case.
+
+  Разделить его на резолверы, по одному на эндпоинт, каждый за своим портом. Внедрять только те порты, которые use case вызывает.
+</Signal>
+
+<Signal by="review">
+  У резолвера есть второй публичный метод, или его `resolve` принимает флаг вроде `force` или `skipCache`.
+
+  Второй метод — это второй эндпоинт: дать ему свой порт и свой резолвер. Флаг убрать: когда читать заново, решает порт состояния или запроса, который владеет значением.
+</Signal>
+
+<Signal by="review">
+  `Map`, метка времени или TTL внутри резолвера.
+
+  Перенести значение в порт состояния или запроса, который публикует поток, либо обернуть резолвер декоратором с кэшем, привязанным в `<name>CoreModule`.
+</Signal>
+
+<Signal by="review">
+  Резолвер выставляет заголовок `Authorization` или `Accept-Language`: политика, которая относится к каждому запросу, написана по разу на эндпоинт.
+
+  Написать политику один раз — интерсептором транспорта. В резолвере остаются только заголовки, нужные его эндпоинту.
+</Signal>
+
+<Signal by="review">
+  Резолвер внедрён в экран, компонент или фасад.
+
+  Добавить между ними use case. Фасад вызывает use case, а use case вызывает резолвер через его порт.
+</Signal>
+
+<Signal by="review">
+  Ключ кэша объявлен в классе эндпоинта.
+
+  Убрать его из эндпоинта. Ключ принадлежит декоратору, который кэширует этот эндпоинт.
+</Signal>
+
+<Signal by="review">
+  В конструкторе резолвера нет `@inject(HttpTransport.$)`, либо он называет класс транспорта из `shared/infrastructure` вместо порта.
+
+  Получать транспорт через `@inject(HttpTransport.$)` с типом `HttpTransport` из `shared/contracts` и передавать его в `super`.
+</Signal>
+
+## Альтернативные подходы
+
+<details>
+<summary>Почему не оставить один класс `*Api` на домен?</summary>
+
+Он привычен, и именно такую форму подсказывает большинство HTTP-клиентов. Но это шлюз ко всему сразу: use case не может объявить, какой вызов ему нужен, тест не может подменить один вызов, и в компонент в итоге внедряют именно этот класс. Резолвер на каждый вызов делает зависимость точной.
+
+</details>
+
+<details>
+<summary>Почему не кэшировать внутри резолвера?</summary>
+
+Место очевидное: резолвер видит каждый запрос. Но тогда свежесть не видна потоку, который отображает значение. Инвалидации по событию домена ([TD-0003](../td-0003-cross-domain-through-contracts/)) приходится лезть в класс транспорта, а каждый эндпоинт несёт политику, которая ему не нужна. Декоратор даёт тот же эффект одному эндпоинту, которому он нужен.
+
+</details>
+
+<details>
+<summary>Почему не сделать контрактом клиент библиотеки кэширования?</summary>
+
+Это `queryClient.fetchQuery`, `useQuery` или фабрика ключей в `shared/*`. Причину даёт TD-0008: тип результата библиотеки становится фактическим API домена, а её ключи — общим модулем, который правят два домена.
+
+</details>
+
+<details>
+<summary>Почему не добавить в `Resolver` метод `key()` для кэша?</summary>
+
+Эндпоинт объявлял бы ключ кэша, которым сам не пользуется, и каждый подкласс платил бы за тот единственный, который кэшируют.
+
+</details>
+
+## Связанные записи
+
+<CardGrid>
+  <RecordCard
+    id="TD-0003"
+    title="Между доменами — через contracts"
+    description="Инвалидация по событию другого домена."
+    href="../td-0003-cross-domain-through-contracts/"
+  />
+  <RecordCard
+    id="TD-0008"
+    title="Значение и свежесть — единое состояние"
+    description="Где живёт свежесть и кто собирает Loadable."
+    href="../td-0008-value-and-freshness-are-one-state/"
+  />
+  <RecordCard
+    id="TD-0010"
+    title="Команды не возвращают данных"
+    description="Исход, который use case делает из отказа."
+    href="../td-0010-commands-return-no-data/"
+  />
+  <RecordCard
+    id="TD-0017"
+    title="inversify — контейнер"
+    description="@injectable(), @inject(Token.$) и почему barrel-файл не экспортирует резолверы."
+    href="../td-0017-inversify-is-the-container/"
+  />
+  <RecordCard
+    id="TD-0018"
+    title="От core и инфраструктуры зависит только Composition Root"
+    description="Почему резолвер внедряет порт и никогда не импортирует shared/infrastructure."
+    href="../td-0018-only-the-composition-root-depends-on-core-and-infrastructure/"
+  />
+  <RecordCard
+    id="TD-0025"
+    title="Одна таблица размещения порта и адаптера"
+    description="Где объявлены, реализованы и привязаны резолвер, его порт и транспорт."
+    href="../td-0025-a-port-and-its-adapter-have-one-placement-table/"
+  />
+  <RecordCard
+    id="TD-0026"
+    title="Shared Kernel генерирует HTTP-транспорт на fetch"
+    description="Сгенерированный адаптер HttpTransport."
+    href="../td-0026-the-shared-kernel-scaffolds-a-fetch-http-transport/"
+  />
+  <RecordCard
+    id="TD-0027"
+    title="HTTP-граница: интерсепторы и одна HttpError"
+    description="HttpError, failure и интерсепторы транспорта."
+    href="../td-0027-the-http-boundary-interceptors-by-multi-binding-and-one-http-error/"
+  />
+</CardGrid>

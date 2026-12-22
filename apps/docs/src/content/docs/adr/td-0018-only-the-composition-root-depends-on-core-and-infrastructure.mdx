@@ -1,0 +1,367 @@
+---
+title: Only the composition root depends on core and infrastructure
+description: Only the application that owns the composition root, and testing libraries, may import a domain's core library or an infrastructure adapter. The type:app tag and the rows of the boundary table make lint enforce it.
+record: TD-0018-only-the-composition-root-depends-on-core-and-infrastructure.md
+sidebar:
+  label: Only the composition root depends on core and infrastructure
+  attrs:
+    data-record: TD-0018
+---
+
+import { CardGrid } from '@astrojs/starlight/components';
+import RecordCard from '../../../components/RecordCard.astro';
+import RecordMeta from '../../../components/RecordMeta.astro';
+import Signal from '../../../components/Signal.astro';
+
+<RecordMeta enforced={['lint', 'check', 'review']}>
+  The `type:app` tag of an application, the rows of the boundary table that decide who may depend on `type:core` and `type:infrastructure`, and the 0.6.0 migration that tags existing applications
+</RecordMeta>
+
+:::tip[In short]
+An application that owns a composition root carries the tag **`type:app`**. Only `type:app` and `type:testing` projects may depend on a `core` library or on an infrastructure library. A `features` library gets its domain through the facade token, and a `core` library gets a shared adapter through the port the adapter implements. The rule is a row in the lint config, not a convention.
+:::
+
+## The problem
+
+[TD-0017](../td-0017-inversify-is-the-container/) makes the application's composition root the one place that loads a domain's `<name>CoreModule`, calls `start<Name>` and binds the shared infrastructure adapters. Written as "only `src/composition-root.ts` imports those symbols", the rule can be checked only by a reviewer. [TD-0006](../td-0006-boundaries-enforced-by-tags/) rejects review as the mechanism for a boundary between projects.
+
+When the lint rows allow more than the rule says, two openings appear.
+
+```ts title="libs/orders/core/src/lib/infrastructure/resolvers/get-orders.resolver.ts"
+// ✗ core imports the adapter instead of the port the adapter implements
+import { FetchHttpTransport } from '@acme/shared-infrastructure';
+```
+
+```tsx title="libs/orders/features/src/lib/orders-list.tsx"
+// ✗ a features library loads the domain into a container of its own
+import { Container } from 'inversify';
+import { ordersCoreModule, startOrders } from '@acme/orders-core';
+
+const container = new Container();
+container.load(ordersCoreModule);
+startOrders(container);
+```
+
+Both compile. The first ties business logic to one implementation of a port. The second turns a `features` library into a second composition root.
+
+The application is a third problem. It is a project too, and `@nx/enforce-module-boundaries` reports that "a project without tags matching at least one constraint cannot depend on any libraries". An application the generators do not tag has to be tagged by hand, each workspace with a tag and a constraint of its own. The one project that is meant to consume `core` would be the project the generated rules know nothing about.
+
+## The decision
+
+**An application that owns a composition root carries `type:app`.** The `composition-root` generator adds the tag next to the tags the application already has and never removes one. No library carries it. The application carries no `scope:*` and no `domain:<name>` tag, so neither the scope rules nor the per-domain rule apply to it: it is the project that sees every domain at once.
+
+**Only `type:app` and `type:testing` reach `type:core` and `type:infrastructure`.** These are the rows of the boundary table from TD-0006 that this record reasons about:
+
+| Source tag | May depend on | `core` and infrastructure |
+| --- | --- | --- |
+| `type:app` | `type:contracts`, `type:utils`, `type:ports`, `type:infrastructure`, `type:core`, `type:ui`, `type:features`, `type:testing` | Both. Never `type:app`: an application does not depend on another application |
+| `type:testing` | `type:contracts`, `type:utils`, `type:ports`, `type:infrastructure`, `type:core`, `type:ui`, `type:testing` | Both. A testing library is a test-time composition root |
+| `type:features` | `type:contracts`, `type:utils`, `type:ui`, `type:testing`, `type:features` | Neither |
+| `type:core` | `type:contracts`, `type:utils`, `type:ports`, `type:core` | No infrastructure. `type:core` is there for the library's own imports only |
+
+How each library gets what the rows keep away from it:
+
+- **`features`** takes its domain from the facade token in `contracts` and a shared adapter from its port in `shared/contracts`. Both are resolved from the container the application provides.
+- **`core`** keeps its own adapters that import no platform SDK inside the library, under `src/lib/infrastructure/` ([TD-0004](../td-0004-inward-dependencies-inside-core/)). A shared adapter is injected by the port it implements and bound to that port by the composition root. The per-domain row keeps one context's `core` away from another's.
+- **A testing library** builds a fresh container per spec and loads the module under test. It never re-exports `core`: TD-0006 rules out a barrel that forwards what its consumer could not import itself.
+
+:::note[Lint sees the project, not the file]
+Tags describe projects. They can say "only the application", not "only `src/composition-root.ts`". Which file inside the application imports a `core` module stays a signal of [TD-0017](../td-0017-inversify-is-the-container/).
+:::
+
+## In code
+
+### The generator tags the application
+
+```sh
+npx nx g @tactical-ddd/nx:composition-root shop --preset=react
+```
+
+The run writes `apps/shop/src/composition-root.ts` and adds the tag:
+
+```json title="apps/shop/project.json" ins={5}
+{
+  "name": "shop",
+  "projectType": "application",
+  "sourceRoot": "apps/shop/src",
+  "tags": ["type:app", "platform:web"]
+}
+```
+
+- The tag goes where the workspace keeps its tags: `project.json`, or `package.json` under `nx.tags`.
+- A second run adds no duplicate.
+- The same run adds the `type:app` row to the root ESLint config. When the row exists, it adds only the tags the row lacks, so a tag or a key the workspace wrote on it survives.
+
+`platform:web` comes from the same run and belongs to [TD-0021](../td-0021-platform-boundaries-are-tag-rules/).
+
+### The composition root binds adapters and config ports
+
+The application is the only place where a `core` module, an adapter and a port meet. The file below is what the generator writes, shortened, plus one config port the application added:
+
+```ts title="apps/shop/src/composition-root.ts"
+import { Container } from 'inversify';
+import { HttpTransport } from '@acme/shared-contracts';
+import {
+  FetchHttpTransport,
+  FetchHttpTransportConfigPort,
+} from '@acme/shared-infrastructure';
+import { ordersCoreModule, startOrders } from '@acme/orders-core';
+import { ordersFeaturesModule } from '@acme/orders-features';
+import { OrdersConfigPort } from '@acme/orders-ports';
+
+export const initAppContainer = () => {
+  const container = new Container();
+  // the event bus is bound here first (TD-0022)
+
+  // a shared adapter, bound to the port it implements
+  container.bind(HttpTransport.$).to(FetchHttpTransport).inSingletonScope();
+
+  // config ports: the application implements them
+  container.bind(FetchHttpTransportConfigPort.$).toConstantValue({
+    getFetchHttpTransportConfig: () => ({ baseUrl: 'https://api.acme.test/' }),
+  });
+  container.bind(OrdersConfigPort.$).toConstantValue({
+    getOrdersConfig: () => ({ pageSize: 20 }),
+  });
+
+  container.load(ordersCoreModule, ordersFeaturesModule);
+  const disposers: Array<() => void> = [startOrders(container)];
+
+  return {
+    container,
+    dispose: () => [...disposers].reverse().forEach((dispose) => dispose()),
+  };
+};
+```
+
+A config port is implemented by the application, which imports it from where it is declared ([TD-0025](../td-0025-a-port-and-its-adapter-have-one-placement-table/), rows 4 and 6). A context's config port lives in its `ports` library. The config port of a shared adapter lives beside that adapter, here in `@acme/shared-infrastructure`. The application may import both because its row lists `type:ports` and `type:infrastructure`.
+
+### `core` injects a shared adapter by its port
+
+A resolver in `core` asks for `HttpTransport.$` from `shared/contracts`. It never learns which class answers.
+
+```ts title="libs/orders/core/src/lib/infrastructure/resolvers/get-orders.resolver.ts"
+// ✓ the port and its token; the adapter is bound by the composition root
+import { HttpMethod, HttpResolver } from '@tactical-ddd/core';
+import { HttpTransport } from '@acme/shared-contracts';
+import { inject, injectable } from 'inversify';
+
+import type {
+  GetOrdersInput,
+  GetOrdersOutput,
+} from '../../application/ports/get-orders.port';
+
+@injectable()
+export class GetOrdersResolver extends HttpResolver<
+  GetOrdersInput,
+  GetOrdersOutput
+> {
+  protected readonly method = HttpMethod.Get;
+
+  constructor(@inject(HttpTransport.$) transport: HttpTransport) {
+    super(transport);
+  }
+
+  protected url(): string {
+    return '/orders';
+  }
+}
+```
+
+The `core` templates of the `domain` generator import no `type:infrastructure` library.
+
+### `features` resolves the facade token
+
+The `features` templates import no `core` and no infrastructure library. The generated library resolves `<Name>Facade.$`:
+
+```ts title="libs/orders/features/src/lib/hooks/use-orders-facade.ts"
+// ✓ the token comes from contracts, the implementation from the container
+import { useInjection } from '@tactical-ddd/react';
+
+import { OrdersFacade } from '@acme/orders-contracts';
+
+export const useOrdersFacade = (): OrdersFacade =>
+  useInjection(OrdersFacade.$);
+```
+
+The container is the one the application created and mounted. A port from `shared/contracts` is resolved the same way, by its token.
+
+### A testing library loads the module, and forwards nothing
+
+A `type:testing` library may import `core` and infrastructure, because a spec needs a container with the module under test in it.
+
+```ts title="libs/orders/testing/src/lib/orders-container.testing.ts"
+import { Container } from 'inversify';
+import { ordersCoreModule } from '@acme/orders-core';
+import { HttpTransport } from '@acme/shared-contracts';
+
+/** A fresh container per spec, with the module under test loaded. */
+export const createOrdersContainer = (transport: HttpTransport): Container => {
+  const container = new Container();
+  container.bind(HttpTransport.$).toConstantValue(transport);
+  container.load(ordersCoreModule);
+  return container;
+};
+```
+
+A `features` library may import a testing library. A testing barrel that re-exports `core` would therefore hand `core` to every `features` library that imports it:
+
+```ts title="libs/orders/testing/src/index.ts" del={2}
+export * from './lib/orders-container.testing';
+export * from '@acme/orders-core';
+```
+
+### An existing workspace: the 0.6.0 migration
+
+A workspace initialised before this record has wider rows and an untagged application. The migration brings it to the same state and moves no code.
+
+| What | The edit |
+| --- | --- |
+| The `type:core` list | Loses `type:infrastructure` |
+| The `type:features` list | Loses `type:core` and `type:infrastructure` |
+| The `type:app` row | Added when the config has none |
+| Any other tag a workspace added to these lists | Kept |
+| An application with `composition-root.ts` in its source root | Tagged `type:app` |
+| Any other application: an e2e project, a second entry point | Not tagged, so it gets no access to `core` |
+
+The migration logs what it did and tells the user to lint. These are its lines for this record:
+
+```text wrap
+INFO [TD-0018] The constraint for "app:shell" lists type:core but is not written by the generators; retire it in favour of type:app.
+INFO [TD-0018] Tagged type:app: shop.
+INFO [TD-0018] Not tagged (no composition-root.ts in the source root): shop-e2e.
+INFO Run "nx run-many -t lint" to list the imports the new constraints reject.
+```
+
+The first line appears for every constraint the generators do not write that lists `type:core`. It is typically an application tag made by hand, and the workspace can retire it. A workspace with no root ESLint config, or with no `@nx/enforce-module-boundaries` rule, is skipped with a warning.
+
+:::caution[The new rows are errors from the first run]
+The migration does not rewrite the imports the narrowed rows reject, and it does not downgrade the rows to warnings. `nx run-many -t lint` lists each import to fix: a feature that imported `core`, a `core` that imported an adapter.
+:::
+
+## Signals of a violation
+
+Violations come in four kinds. The boundary table is loosened: a row lets a library other than `core` itself, a testing library or the application reach `core` or infrastructure. The `type:app` tag stands on a project that owns no composition root. Code in a `features` or a `core` library imports what only the composition root may import. And a text describes the boundary as wider than lint makes it.
+
+<Signal
+  by="lint"
+  rule={{
+    id: '@nx/enforce-module-boundaries',
+    message:
+      'A project tagged with "type:features" can only depend on libs tagged with "type:contracts", "type:utils", "type:ui", "type:testing", "type:features"',
+  }}
+>
+  An import of `<name>CoreModule`, `start<Name>` or a `shared/infrastructure` adapter in a file under `libs/*/features/**` or `libs/*/core/**`. The rule reports it under the message id `onlyTagsConstraintViolation`.
+
+  In `features`, resolve `<Name>Facade.$`. In `core`, inject the port from `shared/contracts`. Leave the import to the composition root.
+</Signal>
+
+<Signal by="check" rule="boundary-table-rows">
+  A `type:features` or `type:core` row whose list contains `type:infrastructure`, or a `type:features` row whose list contains `type:core`.
+
+  Remove the tag from the list, then run `nx run-many -t lint` and fix the imports the row was letting through.
+</Signal>
+
+<Signal by="check" rule="app-has-composition-root">
+  `type:app` in the `tags` of a library, or of an application that has no composition root.
+
+  Remove the tag. An application that is meant to wire the domains gets it from the `composition-root` generator, together with the file.
+</Signal>
+
+<Signal by="check" rule="boundary-table-rows">
+  A source tag other than `type:app`, `type:testing` or `type:core` itself whose list names `type:core`.
+
+  Remove `type:core` from that list. When the row is an application tag made by hand, retire it in favour of `type:app`.
+</Signal>
+
+<Signal by="review">
+  A comment or a document that says the lint boundary permits a `features` library to import `core`.
+
+  Correct the text: a feature reaches its domain through `<Name>Facade.$`, and the `type:features` row lists no `type:core`.
+</Signal>
+
+## Alternative approaches
+
+<details>
+<summary>Why not keep the rule as a review signal only?</summary>
+
+It is what TD-0006 rejects. A `features` library that imports `<name>CoreModule` compiles, and the reviewer who knows TD-0017 is not on every diff.
+
+</details>
+
+<details>
+<summary>Why not add a path rule inside the application?</summary>
+
+Such a rule would be a `no-restricted-imports` entry for every `core` import path outside `src/composition-root.ts`. The application's layout belongs to its framework generator. A composition root that grows is split into files. The list of `core` paths changes with every domain, so the generator would rewrite the application's lint config on each `domain` run. Tags already close the boundary that matters: no library can reach `core`.
+
+</details>
+
+<details>
+<summary>Why not name the tag `scope:app`?</summary>
+
+The scope rules decide what a project may see. The type rules decide which layer it is. The application is a layer, the outermost one. On the scope axis it would need a second constraint to say what it may import.
+
+</details>
+
+<details>
+<summary>Why not tag every project of type application?</summary>
+
+E2E projects and tooling applications are applications too. Giving each of them access to `core` reopens the boundary for projects that never load a module.
+
+</details>
+
+<details>
+<summary>Why not let `type:features` keep `type:core` and rely on the narrow barrel?</summary>
+
+The `core` barrel exports the module and the start hook, and those are exactly what a feature must not import. A narrow barrel makes the import less useful, not impossible.
+
+</details>
+
+<details>
+<summary>Why not rewrite whole constraint rows in the migration?</summary>
+
+It would drop the tags a workspace added on purpose. The migration edits only the lists this record changes.
+
+</details>
+
+<details>
+<summary>Why not report the new constraints as warnings for one release?</summary>
+
+TD-0006 makes lint the authority. A warning period teaches that the rule is optional, and the migration log already names what to fix.
+
+</details>
+
+## Related records
+
+<CardGrid>
+  <RecordCard
+    id="TD-0006"
+    title="Boundaries are enforced by tags"
+    description="The constraint table, including the rows this record reasons about."
+    href="../td-0006-boundaries-enforced-by-tags/"
+  />
+  <RecordCard
+    id="TD-0017"
+    title="inversify is the container"
+    description="The composition root whose exclusivity this record moves from review into lint."
+    href="../td-0017-inversify-is-the-container/"
+  />
+  <RecordCard
+    id="TD-0004"
+    title="Inward dependencies inside core"
+    description="Why a domain's own adapters stay inside core."
+    href="../td-0004-inward-dependencies-inside-core/"
+  />
+  <RecordCard
+    id="TD-0005"
+    title="The shared kernel stays business-agnostic"
+    description="The port in shared/contracts that core uses instead of the adapter."
+    href="../td-0005-shared-kernel-stays-business-agnostic/"
+  />
+  <RecordCard
+    id="TD-0025"
+    title="One placement table for a port and its adapter"
+    description="Where the config ports the application implements are declared."
+    href="../td-0025-a-port-and-its-adapter-have-one-placement-table/"
+  />
+</CardGrid>

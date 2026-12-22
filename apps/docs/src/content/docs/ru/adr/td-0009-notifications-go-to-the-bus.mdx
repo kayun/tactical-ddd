@@ -1,0 +1,358 @@
+---
+title: Уведомления идут в шину событий
+description: Событие сообщает о свершившемся факте и идёт по шине событий к коду, который должен на него отреагировать. Поток публикует текущее состояние с фасада для кода, который его показывает. Одно не подменяет другое.
+record: TD-0009-notifications-go-to-the-bus.md
+sidebar:
+  label: Уведомления идут в шину событий
+  attrs:
+    data-record: TD-0009
+---
+
+import { CardGrid } from '@astrojs/starlight/components';
+import RecordCard from '../../../../components/RecordCard.astro';
+import RecordMeta from '../../../../components/RecordMeta.astro';
+import Signal from '../../../../components/Signal.astro';
+
+<RecordMeta enforced={['review']}>
+  Доменные события, публикуемые между доменами, и потоки фасадов
+</RecordMeta>
+
+:::tip[Коротко]
+Домен отдаёт информацию наружу по двум каналам. **Событие** сообщает о свершившемся факте: это тип в `contracts`, его публикуют в шину, а получает его код, который должен **действовать**. **Поток** публикует текущее состояние: это член фасада, он возвращает `Watch<T>`, а получает его код, который должен это состояние **показать** или **пересчитать** что-то по нему. Ни один канал не используют вместо другого.
+:::
+
+## Проблема
+
+В рабочем пространстве с доменными событиями и потоками есть два канала, по которым данные приходят сами. Оба доставляют асинхронно, оба называют «реактивными», и про оба можно сказать «сообщает кому-то, что что-то изменилось». Без правила, какой из них для чего, они начинают подменять друг друга, и каждая подмена вредит.
+
+- **Событие без факта.** `BeneficiariesChanged` с пустой полезной нагрузкой — это замаскированный поток. Каждому подписчику приходится идти и перечитывать данные.
+- **Домен, который собирает состояние из событий другого домена.** Он заново строит проекцию, которая нужна и всем остальным подписчикам, и у него нет начального значения.
+- **Экран, подписанный на шину.** Он восстанавливает список из фактов и попадает в гонку с собственным монтированием.
+
+```ts
+// ✗ в имени нет факта, полезная нагрузка пуста: подписчик перечитывает список
+export type BeneficiariesChanged = DomainEvent<
+  'beneficiaries.BeneficiariesChanged'
+>;
+```
+
+Каналы различаются не транспортом. Они различаются тем, что означает сообщение и что с ним делает получатель.
+
+## Решение
+
+**Событие** сообщает о свершившемся факте. Оно входит в опубликованный язык своего домена: это тип, объявленный в `contracts`, его публикуют в [шину событий](../../concepts/event-bus/), а получает его тот, кто должен в ответ _действовать_.
+
+**Поток** публикует текущее состояние. Это член фасада, он возвращает `Watch<T>` ([TD-0008](../td-0008-value-and-freshness-are-one-state/)), а получает его тот, кто должен это состояние _показать_ или _пересчитать_ что-то по нему.
+
+| | Поток | Событие в шине |
+| --- | --- | --- |
+| Отвечает на вопрос | «как обстоят дела сейчас» | «что произошло» |
+| Новый подписчик получает | текущее состояние сразу (`loading`, затем `ready`) | только то, что произойдёт после подписки |
+| Параметры | есть: `observeOne(id)`, своя выборка на каждый вызов | нет, одно событие для всех подписчиков |
+| Несёт | значение и его свежесть | факт, который уже верен |
+| Связность | получатель знает, чьи данные ему нужны | издатель не знает, кто слушает |
+| Получатель | рисует или пересчитывает по состоянию | выполняет действие в ответ |
+
+В терминах CQRS каналы стоят по разные стороны и столкнуться не могут. **Шина соединяет командные стороны доменов. Потоки публикуют наружу сторону запросов.** Событие обновляет модель чтения; поток отдаёт эту модель чтения получателю.
+
+Канал выбирают по трём вопросам:
+
+1. Нужен ли получателю ответ сразу, до того как что-то изменится? Тогда ему нужен поток.
+2. Что ему важно: «что изменилось» или «как обстоят дела сейчас»? «Что изменилось» — это событие.
+3. Он выполняет действие или показывает и пересчитывает? Действие запускает событие.
+
+У каждой части одно место:
+
+| Часть | Где лежит |
+| --- | --- |
+| Факт, тип `DomainEvent` | `libs/<publisher>/contracts/src/lib/events/<name>.event.ts` |
+| Поток | Группа `watches` типа `<Name>Facade` в `contracts` домена |
+| Подписка на шину | `libs/<subscriber>/core/src/lib/application/` или Composition Root |
+| Компонент, хук, экран | Подписываются только на потоки, на шину — никогда |
+
+## В коде
+
+### Факт называют в прошедшем времени и объявляют в `contracts`
+
+В имени события стоит бизнес-факт: `BeneficiaryRemoved`, `PinReset`. Оно никогда не оканчивается на `Changed` или `Updated`. Если бизнес-факт в имя не помещается, получателю, скорее всего, нужно было состояние, а состояние — это поток.
+
+```ts title="libs/beneficiaries/contracts/src/lib/events/beneficiary-removed.event.ts"
+import type { DomainEvent } from '@tactical-ddd/core';
+
+export type BeneficiaryRemoved = DomainEvent<
+  'beneficiaries.BeneficiaryRemoved',
+  { beneficiaryId: string }
+>;
+
+export type BeneficiariesEvent = BeneficiaryRemoved;
+```
+
+Издатель отправляет факт через шину и не знает, кто слушает:
+
+```ts title="libs/beneficiaries/core/src/lib/application/use-cases/remove-beneficiary.use-case.ts"
+@injectable()
+export class RemoveBeneficiaryUseCase implements UseCase<[string], Promise<void>> {
+  constructor(
+    @inject(BeneficiaryRepositoryPort.$)
+    private readonly beneficiaries: BeneficiaryRepositoryPort,
+    @inject(EventBus.$) private readonly bus: EventBus<BeneficiariesEvent>,
+  ) {}
+
+  async execute(beneficiaryId: string): Promise<void> {
+    await this.beneficiaries.remove(beneficiaryId);
+    this.bus.publish({ type: 'beneficiaries.BeneficiaryRemoved', beneficiaryId });
+  }
+}
+```
+
+Методов для событий у фасада не появляется. У типа `Facade` есть группы `queries`, `watches` и `commands`, а придуманная четвёртая группа — ошибка компиляции:
+
+```ts
+// @ts-expect-error — `events` не группа фасада: уведомления идут в шину
+export type BeneficiariesFacade = Facade<{
+  watches: { readonly beneficiaries$: Watch<BeneficiaryDto[]> };
+  events: { onRemoved(): Watch<BeneficiaryDto> };
+}>;
+```
+
+### Поток несёт значение и читает его из собственного источника истины домена
+
+`Watch<T>` — это `Subscribable<Loadable<T>>`. Новый подписчик сразу получает текущее состояние: сначала `loading`, затем `ready` со значением. Поток без значения, например `Subscribable<void>`, — это уведомление не в том типе.
+
+```ts title="libs/beneficiaries/contracts/src/lib/interfaces/beneficiaries-facade.interface.ts" del={3} ins={4}
+export type BeneficiariesFacade = Facade<{
+  watches: {
+    readonly changed$: Subscribable<void>;
+    readonly beneficiaries$: Watch<BeneficiaryDto[]>;
+  };
+  commands: { removeBeneficiary(id: string): Command };
+}>;
+```
+
+Если получателям достаточно знать, что что-то произошло, такой поток становится событием. Если им нужны данные, данные публикуют потоком.
+
+Поток строят над собственным источником истины домена: его кэшем, его базой данных, его живым запросом. Над шиной поток не строят никогда.
+
+```ts title="libs/beneficiaries/core/src/lib/application/beneficiaries.facade.ts"
+@injectable()
+export class CoreBeneficiariesFacade implements BeneficiariesFacade {
+  readonly beneficiaries$: Watch<BeneficiaryDto[]>;
+
+  constructor(
+    // адаптер этого порта наблюдает за кэшем или базой данных домена
+    @inject(BeneficiaryListPort.$) list: BeneficiaryListPort,
+    @inject(RemoveBeneficiaryUseCase)
+    private readonly remove: RemoveBeneficiaryUseCase,
+  ) {
+    this.beneficiaries$ = list.observeAll();
+  }
+
+  removeBeneficiary(id: string): Command {
+    return this.remove.execute(id);
+  }
+}
+```
+
+Use case из предыдущего примера удалил запись из этого источника, поэтому `beneficiaries$` выдаёт новый список. Говорить экрану «перечитай» никому не нужно.
+
+### В один канал вошло, из другого вышло
+
+Домен платежей хранит черновики платежей. Когда получателя удаляют, адресованные ему черновики нужно отменить. Это действие в ответ на факт, поэтому платежи подписываются на событие. Генератор `event` объявляет факт и пишет подписчика:
+
+```sh
+npx nx g @tactical-ddd/nx:event beneficiary-removed \
+  --domain=beneficiaries --subscriber=payments --handler=cancel-drafts
+```
+
+```ts title="libs/payments/core/src/lib/application/event-handlers/cancel-drafts-on-beneficiary-removed.event-handler.ts"
+@injectable()
+export class CancelDraftsOnBeneficiaryRemovedEventHandler {
+  constructor(
+    @inject(EventBus.$) private readonly bus: EventBus<BeneficiariesEvent>,
+    @inject(CancelDraftsUseCase) private readonly cancelDrafts: CancelDraftsUseCase,
+  ) {}
+
+  start(): Unsubscribe {
+    return this.bus.on('beneficiaries.BeneficiaryRemoved', ({ beneficiaryId }) =>
+      this.cancelDrafts.execute(beneficiaryId),
+    );
+  }
+}
+```
+
+`CancelDraftsUseCase` удаляет черновики в хранилище платежей. Поток `drafts$` фасада `PaymentsFacade` наблюдает за этим хранилищем, поэтому выдаёт новый список. Факт пришёл по шине, а состояние уходит через поток.
+
+:::note[Эта цепочка — не дублирование]
+Домен может слушать событие другого домена, обновлять собственный источник истины и отдавать новое состояние через свой поток. Событие и поток несут разное разным получателям. Дублирование начинается, когда один получатель узнаёт одни и те же данные по обоим каналам.
+:::
+
+### Обработчик связывает факт с use case и ничего не решает
+
+То, что подписывается, называют `*EventHandler` — по факту, который оно обрабатывает: `BeneficiaryRemovedEventHandler`. Если один домен обрабатывает один и тот же факт дважды, в имя добавляют действие: `CancelDraftsOnBeneficiaryRemovedEventHandler`. Обработчик только передаёт факт в use case. Своих правил в нём нет, поэтому он не относится к доменному коду.
+
+Две роли поначалу похожи на обработчик, но ими не являются. Домен берёт их на себя осознанно, а не выращивает из обработчика:
+
+| Роль | Чем отличается |
+| --- | --- |
+| Менеджер процесса (process manager) | Несёт состояние и время: ждёт нескольких фактов, ставит тайм-ауты, выполняет компенсацию |
+| Проектор (projector) | Ведёт модель чтения по событиям, а не вызывает use case |
+
+### Временем жизни подписки владеет тот, кто её создал
+
+Обработчик уровня приложения запускает хук запуска его домена, а функция, которую хук возвращает, завершает подписку. Строку, которая запускает обработчик, добавляет генератор `event`:
+
+```ts title="libs/payments/core/src/lib/payments-core.module.ts"
+export const startPayments = (container: Container): (() => void) => {
+  container.get(PaymentsFacade.$);
+
+  const stops: Array<() => void> = [];
+  stops.push(container.get(CancelDraftsOnBeneficiaryRemovedEventHandler).start());
+
+  return () => {
+    stops
+      .splice(0)
+      .reverse()
+      .forEach((stop) => stop());
+  };
+};
+```
+
+Подписке, которой нечего внедрять, класс не нужен. Composition Root создаёт её на своей шине и завершает вместе с остальными функциями остановки:
+
+```ts title="apps/web/src/composition-root.ts"
+export type AppEvent = AuthEvent | BeneficiariesEvent;
+
+// внутри initAppContainer(), после container.load(…)
+const disposers: Array<() => void> = [
+  startAuth(container),
+  startBeneficiaries(container),
+  startPayments(container),
+  bus.on('auth.SessionEnded', () => window.location.assign('/login')),
+];
+```
+
+Подписку, которая живёт одну сессию, запускает и завершает тот, кто владеет сессией: `entry` и `exit` машины состояний или область сессии. Use case, который завершает сессию, публикует `auth.SessionEnded` и ничего не знает о слушателях. Как запускают и завершают долгоживущую подписку, описано в [TD-0022](../td-0022-one-event-bus-per-composition-root/).
+
+### Экран подписывается только на потоки
+
+Подписки на шину живут в `core/src/lib/application/` подписывающегося домена или в Composition Root, и никогда — в `ui` или `features`.
+
+```tsx title="libs/beneficiaries/features/src/lib/beneficiary-list.tsx" del={2-3,6-12} ins={4}
+const facade = useBeneficiariesFacade();
+const bus = useInjection(EventBus.$) as EventBus<BeneficiariesEvent>;
+const [items, setItems] = useState<BeneficiaryDto[]>([]);
+const state = useWatch(facade.beneficiaries$);
+
+useEffect(
+  () =>
+    bus.on('beneficiaries.BeneficiaryRemoved', ({ beneficiaryId }) =>
+      setItems((list) => list.filter((item) => item.id !== beneficiaryId)),
+    ),
+  [bus],
+);
+```
+
+Удалённому коду нечего показать, пока не придёт первый факт: шина не повторяет новому подписчику текущее состояние. Поток сразу отдаёт компоненту текущий список, а затем каждый следующий.
+
+:::caution[Шина не закрыта от `features` тегом]
+`EventBus.$` лежит в `shared/contracts`, а эту библиотеку может импортировать любая другая. Ни компилятор, ни правило границ не мешают компоненту внедрить шину. Это правило держится на ревью.
+:::
+
+## Признаки нарушения
+
+Нарушения бывают трёх видов. Уведомление оказалось на стороне состояния: поток фасада, в котором нет состояния, или событие, которое не называет факта и только велит подписчикам перечитать данные. Состояние идёт по стороне событий: домен накапливает факты в состояние, или полезная нагрузка разрастается, пока сама не станет состоянием. Получатель выбрал не тот канал: компонент подписывается на шину, или один получатель узнаёт одни и те же данные по обоим каналам.
+
+<Signal by="review">
+  Событие, имя которого оканчивается на `Changed`, `Updated` или `Invalidated`, а полезная нагрузка пуста.
+
+  Найти бизнес-факт и назвать событие по нему, в прошедшем времени, с идентификаторами в полезной нагрузке. Если факта нет, получателям нужно было состояние: опубликовать поток и удалить событие.
+</Signal>
+
+<Signal by="review">
+  Репозиторий или use case строит состояние, накапливая события шины.
+
+  Брать это состояние из потока домена, которому оно принадлежит. Факт по-прежнему может запускать use case, который обновляет собственный источник истины домена.
+</Signal>
+
+<Signal by="review">
+  Компонент, хук или экран подписывается на шину.
+
+  Подписать его на поток фасада. Реакцию на факт перенести в `*EventHandler` в `core` подписывающегося домена или в Composition Root.
+</Signal>
+
+<Signal by="review">
+  Метод фасада возвращает `Subscribable<void>` или `Subscribable<SomeEvent>`.
+
+  Объявить уведомление событием и публиковать его в шину. Если получателям нужны данные, вернуть `Watch<T>`, который эти данные несёт.
+</Signal>
+
+<Signal by="review">
+  Одни и те же данные доступны одному получателю обоими путями: он подписан на поток и вдобавок обрабатывает событие о них.
+
+  Оставить один канал. Код, который показывает или пересчитывает, оставляет поток; код, который выполняет действие, оставляет событие.
+</Signal>
+
+<Signal by="review">
+  Полезная нагрузка события выросла настолько, что подписчики перестали делать запросы.
+
+  Сократить полезную нагрузку до идентификаторов и нескольких значений, без которых факт теряет смысл. Остальное подписчики читают через фасад издателя.
+</Signal>
+
+## Альтернативные подходы
+
+<details>
+<summary>Почему не оставить один канал — только шину?</summary>
+
+Шина не повторяет новому подписчику текущее состояние, поэтому экрану нечего показать, пока не придёт первое изменение. Каждый получатель тогда заново пишет одну и ту же связку: один раз загрузить, затем править по событиям. Копии расходятся друг с другом.
+
+</details>
+
+<details>
+<summary>Почему не оставить один канал — только потоки?</summary>
+
+Получателю, которому нужно лишь отреагировать на факт, пришлось бы подписываться на состояние и сравнивать его версии, чтобы понять, что произошло. Издатель больше не мог бы уведомить несколько доменов без того, чтобы каждый из них называл его по имени.
+
+</details>
+
+<details>
+<summary>Почему не передавать в событии всё новое состояние?</summary>
+
+Перенос состояния в событии (event-carried state transfer) — настоящий интеграционный паттерн. Но здесь он превращает шину в канал данных: полезная нагрузка растёт, подписчики привязываются к форме данных чужого домена, а у подписчика, который стартовал поздно, текущего значения по-прежнему нет.
+
+</details>
+
+<details>
+<summary>Почему не добавить поток, который повторяет поток событий?</summary>
+
+Поток вроде `observeLastEvent()` отказывается от единственного, ради чего поток существует, — от текущего значения. При этом он не сохраняет и слабой связности, ради которой существует шина: получателю всё равно приходится называть фасад издателя.
+
+</details>
+
+## Связанные записи
+
+<CardGrid>
+  <RecordCard
+    id="TD-0003"
+    title="Между доменами — через contracts"
+    description="Почему обмен между доменами ограничен опубликованным языком."
+    href="../td-0003-cross-domain-through-contracts/"
+  />
+  <RecordCard
+    id="TD-0008"
+    title="Значение и свежесть — единое состояние"
+    description="Что несёт поток и почему."
+    href="../td-0008-value-and-freshness-are-one-state/"
+  />
+  <RecordCard
+    id="TD-0002"
+    title="Фасад — единственная публичная поверхность"
+    description="Поверхность, которой принадлежит поток."
+    href="../td-0002-facade-is-the-only-public-surface/"
+  />
+  <RecordCard
+    id="TD-0022"
+    title="Одна шина событий на Composition Root"
+    description="Где объявляют факт и кто запускает и завершает долгоживущую подписку."
+    href="../td-0022-one-event-bus-per-composition-root/"
+  />
+</CardGrid>

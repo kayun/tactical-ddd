@@ -1,0 +1,467 @@
+---
+title: The shared kernel scaffolds a fetch HTTP transport
+description: The shared-kernel generator writes FetchHttpTransport, the one HttpTransport of the workspace over the global fetch, into a shared/infrastructure library it creates. The composition root binds it together with its config port.
+record: TD-0026-the-shared-kernel-scaffolds-a-fetch-http-transport.md
+sidebar:
+  label: The shared kernel scaffolds a fetch HTTP transport
+  attrs:
+    data-record: TD-0026
+---
+
+import { CardGrid, FileTree } from '@astrojs/starlight/components';
+import RecordCard from '../../../components/RecordCard.astro';
+import RecordMeta from '../../../components/RecordMeta.astro';
+import Signal from '../../../components/Signal.astro';
+
+<RecordMeta enforced={['lint', 'check', 'review']}>
+  The one implementation of `HttpTransport` in `libs/shared/infrastructure`: the files the `shared-kernel` generator writes, its config port, how it builds an address, and what the `composition-root` generator binds
+</RecordMeta>
+
+:::tip[In short]
+A new workspace gets a working HTTP transport: **`FetchHttpTransport`**, written by the `shared-kernel` generator over the global `fetch`. Its `baseUrl` comes from a **config port** that the application implements, and every request address is built with `new URL` and stays under that base. The composition root binds both. A `shared/infrastructure` library that already exists is never written to.
+:::
+
+## The problem
+
+[TD-0016](../td-0016-one-resolver-per-endpoint/) declares the `HttpTransport` port once per workspace, in `shared/contracts`. Every resolver injects its token, `@inject(HttpTransport.$)`, and sends its request through it.
+
+A port is not an implementation. A workspace that has the port and nothing bound to `HttpTransport.$` fails at the first resolution.
+
+A team that is left to write the transport also decides three things on its own: how a url is joined, how a query is encoded and how a non-2xx answer is reported. Each team decides them differently. The joining is the dangerous part:
+
+```ts
+// ✗ the base and the request url are joined as strings
+const address = `${baseUrl}${request.url}`;
+// 'https://api.acme.test/v1' + '/../admin' is sent to /admin, outside /v1
+```
+
+Joined this way, a request url with `..` segments, or a `//host` url, leaves the configured server.
+
+## The decision
+
+The `shared-kernel` generator writes one `HttpTransport` adapter, `FetchHttpTransport`, into a `shared/infrastructure` library **it creates**. The generator runs for every preset that `init` sets up.
+
+<FileTree>
+
+- libs/shared
+  - contracts/src/lib/interfaces
+    - http-transport.interface.ts the port, `HttpTransport.$`, `HttpInterceptor.$`
+  - infrastructure
+    - package.json declares the three packages the files import
+    - src
+      - **index.ts** exports the adapter and its config port
+      - lib
+        - **fetch-http-transport.adapter.ts** `FetchHttpTransport`
+        - **fetch-http-transport-config.port.ts** `FetchHttpTransportConfigPort`
+        - **fetch-http-transport.adapter.spec.ts** only when the library has a test runner
+- apps/shop/src
+  - composition-root.ts binds the adapter and its config port
+
+</FileTree>
+
+Five rules describe the adapter.
+
+- **It is written over the global `fetch`.** `fetch`, `Headers`, `URL` and `URLSearchParams` exist in every browser, in React Native and in Node 18+. The file imports no platform SDK and no `node:*` module, so it stays in the platform-free library ([TD-0020](../td-0020-platform-specific-layers-are-separate-libraries/), [TD-0021](../td-0021-platform-boundaries-are-tag-rules/)).
+- **It is a default, not a choice made for the team.** A workspace that already has a client replaces the body of `FetchHttpTransport`, or replaces the file with its own adapter of the same port. Either way the workspace keeps one implementation.
+- **It follows the HTTP boundary.** It receives every `HttpInterceptor.$` binding, sends through the chain, never sends `meta` and rejects with the kernel's `HttpError`, as [TD-0027](../td-0027-the-http-boundary-interceptors-by-multi-binding-and-one-http-error/) requires of every adapter.
+- **Its configuration is a config port beside it.** The application implements the port. Nothing in `shared/infrastructure` binds itself.
+- **Every address is built with `new URL` against `baseUrl` and stays under it.** An address that leaves the base is refused before any request.
+
+An existing `shared/infrastructure` is not written to. The `composition-root` generator binds the adapter and its config port in a root it creates.
+
+## In code
+
+### What the generator writes
+
+```sh
+npx nx g @tactical-ddd/nx:shared-kernel
+```
+
+The adapter is an `@injectable()` class. It takes its config port and every interceptor from the container:
+
+```ts title="libs/shared/infrastructure/src/lib/fetch-http-transport.adapter.ts"
+import type { HttpQuery, HttpRequest, HttpTransport } from '@acme/shared-contracts';
+import { HttpInterceptor } from '@acme/shared-contracts';
+import { HttpError, interceptTransport } from '@tactical-ddd/core';
+import { inject, injectable, multiInject, optional } from 'inversify';
+
+import { FetchHttpTransportConfigPort } from './fetch-http-transport-config.port';
+
+@injectable()
+export class FetchHttpTransport implements HttpTransport {
+  private readonly chain: HttpTransport;
+
+  constructor(
+    @inject(FetchHttpTransportConfigPort.$)
+    private readonly config: FetchHttpTransportConfigPort,
+    @multiInject(HttpInterceptor.$)
+    @optional()
+    interceptors: readonly HttpInterceptor[] = [],
+  ) {
+    this.chain = interceptTransport(
+      {
+        send: <TResponse>(request: HttpRequest) =>
+          this.fetchOnce<TResponse>(request),
+      },
+      interceptors,
+    );
+  }
+
+  async send<TResponse>(request: HttpRequest): Promise<TResponse> {
+    // A url that leaves the base is refused before any interceptor sees it.
+    resolveUrl(this.config.getFetchHttpTransportConfig().baseUrl, request.url);
+
+    return this.chain.send<TResponse>(request);
+  }
+
+  // fetchOnce(request): one request over `fetch`, after every interceptor.
+}
+```
+
+The imports are the whole dependency list of the file. The library's `package.json` declares exactly these three packages, the first through the workspace protocol ([TD-0017](../td-0017-inversify-is-the-container/)), and nothing the generated files do not import.
+
+The generator also gives the library the compiler and test-runner settings that TD-0017 asks of a project with `@injectable()` classes. Its jest config compiles the kernel as well, because the adapter imports it as a value.
+
+What `send` settles with:
+
+| What happened | Result |
+| --- | --- |
+| A 2xx response | Resolves to the body, parsed when it is JSON |
+| A non-2xx response | Rejects with `HttpError` |
+| A 2xx body that is not the JSON it claims to be | Rejects with `HttpError`, the parse error as its `cause` |
+| `fetch` itself failed: no network, an aborted request | Rejects with what `fetch` threw |
+| The address leaves `baseUrl` | Rejects with a `TypeError`, before any request |
+
+### The config port
+
+The adapter does not know the server it speaks to. It asks a port that lives beside it and is exported from the same barrel:
+
+```ts title="libs/shared/infrastructure/src/lib/fetch-http-transport-config.port.ts"
+import type { ServiceToken } from '@tactical-ddd/core';
+
+export type FetchHttpTransportConfig = Readonly<{
+  baseUrl: string;
+  headers?: Readonly<Record<string, string>>;
+}>;
+
+export type FetchHttpTransportConfigPort = Readonly<{
+  getFetchHttpTransportConfig(): FetchHttpTransportConfig;
+}>;
+
+export const FetchHttpTransportConfigPort = {
+  $: Symbol.for(
+    'shared/FetchHttpTransportConfigPort',
+  ) as ServiceToken<FetchHttpTransportConfigPort>,
+};
+```
+
+The adapter calls `getFetchHttpTransportConfig()` on **every request**. A value the application changes at run time, such as a language header, is picked up without rebinding. The `headers` go out with each request, and a request's own header of the same name wins.
+
+No library knows the values; only the application does. A `baseUrl` literal or a `process.env` read inside `libs/shared/infrastructure` puts one application's setting into code every application shares:
+
+```ts title="libs/shared/infrastructure/src/lib/fetch-http-transport.adapter.ts" del={1} ins={2}
+const baseUrl = process.env.API_URL ?? 'https://api.acme.test/v1';
+const { baseUrl } = this.config.getFetchHttpTransportConfig();
+const address = resolveUrl(baseUrl, request.url);
+```
+
+### How an address is built
+
+The base is taken as a directory: a trailing `/` is added to its path when it is missing. The request url is then resolved against it with `new URL`, which also resolves `..` and `%2e%2e`. An address on another origin, or with a path that is not under the base path, is refused.
+
+With `baseUrl: 'https://api.acme.test/v1'`:
+
+| `request.url` | Result |
+| --- | --- |
+| `orders` | `https://api.acme.test/v1/orders` |
+| `/orders` | the same address: leading slashes are dropped |
+| `https://evil.test/orders` | `TypeError`: an absolute url |
+| `//evil.test/orders` | `TypeError`: a network-path url |
+| `../admin` | `TypeError`: the path is not under `/v1/` |
+| `projects:list` | `TypeError`: the first segment parses as a scheme |
+| `./projects:list` | `https://api.acme.test/v1/projects:list` |
+
+The check runs twice: in `send`, before any interceptor and before `fetch`, and again after the interceptors, because an interceptor may pass on another url.
+
+A refused address is a caller's mistake found before any request. It is not a remote failure, so it rejects with a `TypeError` and not with an `HttpError`.
+
+:::caution[Two things to know about `baseUrl`]
+`baseUrl` is an absolute url. A relative one (`/api`) is refused by `new URL`, and the adapter does not read `globalThis.location`.
+
+The adapter relies on a spec-compliant WHATWG `URL`: it sets and reads `pathname` and reads `origin`. React Native's built-in `URL` does not implement them, so a React Native application installs a `URL` polyfill (for example `react-native-url-polyfill/auto`) in its entry. The library stays free of it.
+:::
+
+### The composition root binds it
+
+The `composition-root` generator writes the two bindings into a root it creates, after the event bus and before the domain modules are loaded. It does so when `shared/infrastructure` holds `fetch-http-transport.adapter.ts`, its barrel exports the adapter, and the shared contracts library exists.
+
+```sh
+npx nx g @tactical-ddd/nx:composition-root --project=shop --preset=react
+```
+
+```ts title="apps/shop/src/composition-root.ts"
+import { EventBus, HttpTransport } from '@acme/shared-contracts';
+import {
+  FetchHttpTransport,
+  FetchHttpTransportConfigPort,
+} from '@acme/shared-infrastructure';
+
+// Inside initAppContainer(), after the event bus and before container.load(…):
+container.bind(HttpTransport.$).to(FetchHttpTransport).inSingletonScope();
+container.bind(FetchHttpTransportConfigPort.$).toConstantValue({
+  getFetchHttpTransportConfig: () => ({
+    baseUrl: 'https://api.example.com/', // TODO: the application's API url.
+  }),
+});
+```
+
+The `baseUrl` is a placeholder, and the generator logs that it has to be set. The application replaces it with a value from its own config, `appConfig` below:
+
+```ts title="apps/shop/src/composition-root.ts" del={3} ins={4-5}
+container.bind(FetchHttpTransportConfigPort.$).toConstantValue({
+  getFetchHttpTransportConfig: () => ({
+    baseUrl: 'https://api.example.com/', // TODO: the application's API url.
+    baseUrl: appConfig.apiUrl,
+    headers: { 'Accept-Language': appConfig.language },
+  }),
+});
+```
+
+The generator also declares `@acme/shared-infrastructure` in the application's `package.json`, through the workspace protocol. Without the adapter, or without the shared contracts, the two bindings are written as comments. A root that then loads a domain module with a resolver fails at the first resolution until the application binds a transport.
+
+The composition root is the only code outside `libs/shared/infrastructure` that imports `FetchHttpTransport`, and the only place that binds the two tokens ([TD-0018](../td-0018-only-the-composition-root-depends-on-core-and-infrastructure/)). Domain code names the port and its token only.
+
+```ts title="libs/orders/core/src/lib/orders-core.module.ts"
+// ✗ a domain module imports the adapter and binds the workspace's transport
+import { HttpTransport } from '@acme/shared-contracts';
+import { FetchHttpTransport } from '@acme/shared-infrastructure';
+
+export const ordersCoreModule = new ContainerModule((options) => {
+  options.bind(HttpTransport.$).to(FetchHttpTransport).inSingletonScope();
+});
+```
+
+### A workspace whose library already exists
+
+The generator does not write into an existing `shared/infrastructure`. The library may already hold the workspace's one transport, and a second implementation of `HttpTransport` is what TD-0016 forbids.
+
+When the library exists and has no `fetch-http-transport.adapter.ts`, the run logs one `Optional: add … by hand` line. The line names the two files, the barrel and the three packages. The workspace then has two valid choices:
+
+- add the two files by hand, as the hint says;
+- keep the transport it has.
+
+Re-running the generator overwrites neither.
+
+When a run writes the adapter and `shared/contracts` lacks `http-transport.interface.ts`, or has one without `HttpInterceptor`, the generator warns that the adapter will not compile until the missing port and token are added.
+
+### Moving to another client
+
+The team owns the scaffolded file ([TD-0007](../td-0007-generators-own-scaffolding/)). A workspace that moves to another client changes the class, or replaces its file with its own adapter of the same port. The file `fetch-http-transport.adapter.ts` itself stays on the global `fetch`:
+
+```ts title="libs/shared/infrastructure/src/lib/fetch-http-transport.adapter.ts" del={1}
+import axios from 'axios';
+import { HttpError, interceptTransport } from '@tactical-ddd/core';
+```
+
+What the workspace does not do is add a second adapter of the port, in `shared/infrastructure` or in a domain:
+
+```ts title="libs/orders/infrastructure-web/src/lib/orders-http-transport.adapter.ts"
+// ✗ a second implementation of the workspace's one transport, in a domain
+@injectable()
+export class OrdersHttpTransport implements HttpTransport {
+  async send<TResponse>(request: HttpRequest): Promise<TResponse> {
+    const response = await fetch(`https://orders.acme.test${request.url}`);
+
+    return (await response.json()) as TResponse;
+  }
+}
+```
+
+An adapter that replaces the file lives in `libs/shared/infrastructure` and keeps what TD-0027 asks of every adapter: the interceptor chain, `meta` that is never sent and `HttpError` for a failed answer.
+
+## Signals of a violation
+
+Violations come in four kinds. The transport spreads beyond its place: a second class implements `HttpTransport`, domain code imports `FetchHttpTransport`, or a library binds the transport's tokens. The adapter takes in what does not belong to it: a client library, a Node module, or a `baseUrl` that does not come from its config port. An address is built by hand, without `new URL` against `baseUrl`. A composition root loads a resolver and binds no transport.
+
+<Signal
+  by="lint"
+  rule={{
+    id: '@tactical-ddd/platform-free-layers',
+    message:
+      'TD-0026: fetch-http-transport.adapter.ts imports axios, a client library — keep the fetch transport on the global fetch, Headers, URL and URLSearchParams',
+  }}
+>
+  A `node:` module, `axios` or another client import in `fetch-http-transport.adapter.ts`.
+
+  Use the global `fetch`, `Headers`, `URL` and `URLSearchParams` in this file. A workspace that moves to another client replaces the file with its own adapter of the same port.
+</Signal>
+
+<Signal
+  by="lint"
+  rule={{
+    id: '@nx/enforce-module-boundaries',
+    message:
+      'A project tagged with "type:core" can only depend on libs tagged with "type:contracts", "type:utils", "type:ports", "type:core"',
+  }}
+>
+  `FetchHttpTransport` in a file under `libs/*/core/**` or `libs/*/features/**`.
+
+  Inject `HttpTransport.$` from the shared contracts. Only the composition root imports the adapter.
+</Signal>
+
+<Signal
+  by="lint"
+  rule={{
+    id: '@tactical-ddd/transport-bound-by-root',
+    message:
+      'TD-0026: ordersCoreModule binds HttpTransport.$, the token of the one transport of the workspace — bind it in the composition root of the application, apps/<app>/src/composition-root.ts',
+  }}
+>
+  `bind(FetchHttpTransportConfigPort.$)` or `bind(HttpTransport.$)` outside an application's composition root.
+
+  Move the binding to `apps/<app>/src/composition-root.ts`. A `toConstantValue` double in a `*.module.spec.ts` is the exception.
+</Signal>
+
+<Signal
+  by={['lint', 'check']}
+  rule={[
+    {
+      id: '@tactical-ddd/http-transport-in-shared-infrastructure',
+      message:
+        'TD-0026: OrdersHttpTransport implements HttpTransport in an infrastructure-web library — keep the one transport in libs/shared/infrastructure and change that class or replace its file',
+    },
+    'one-http-transport',
+  ]}
+>
+  A second `implements HttpTransport` under `libs/shared/infrastructure/**`, or one under `libs/*/core/**` or `libs/*/infrastructure-*/**`.
+
+  Keep one class in `libs/shared/infrastructure`: change it, or replace its file. Domain code injects `HttpTransport.$`.
+</Signal>
+
+<Signal by="check" rule="http-transport-bound">
+  A composition root that loads a domain module with a resolver but binds nothing on `HttpTransport.$`.
+
+  Bind `HttpTransport.$` to the adapter and `FetchHttpTransportConfigPort.$` to the application's config, before `container.load(…)`.
+</Signal>
+
+<Signal by="review">
+  `baseUrl` read from `process.env` or written as a literal inside `libs/shared/infrastructure/**`.
+
+  Read it through `FetchHttpTransportConfigPort`. The application supplies the value in its composition root.
+</Signal>
+
+<Signal by="review">
+  `baseUrl` and `request.url` concatenated into one string, or `fetch(` given an address not built by `new URL` against `baseUrl`.
+
+  Resolve the address with `new URL` against the base and reject one that leaves it, before any interceptor and before `fetch`.
+</Signal>
+
+## Alternative approaches
+
+<details>
+<summary>Why not leave the transport to the team?</summary>
+
+A new workspace then has a port every resolver injects and nothing bound to it. The first remote call fails at resolution.
+
+</details>
+
+<details>
+<summary>Why not write the adapter over a client library such as axios or ky?</summary>
+
+It adds an external dependency that the generator installs for every workspace. `fetch` is available on every platform the presets target.
+
+</details>
+
+<details>
+<summary>Why not ship the transport inside `@tactical-ddd/core`?</summary>
+
+A team that changes the transport would edit or fork a package it does not own. Scaffolded code is the team's to change ([TD-0007](../td-0007-generators-own-scaffolding/)).
+
+</details>
+
+<details>
+<summary>Why not write the adapter into an existing library?</summary>
+
+The library may already hold the workspace's one transport. A second implementation of `HttpTransport` is what TD-0016 forbids.
+
+</details>
+
+<details>
+<summary>Why not pass the config as constructor arguments, or let the adapter read environment variables?</summary>
+
+No library knows the values. Only the application does, and it supplies them through the config port ([TD-0005](../td-0005-shared-kernel-stays-business-agnostic/), row 6 of [TD-0025](../td-0025-a-port-and-its-adapter-have-one-placement-table/)).
+
+</details>
+
+<details>
+<summary>Why not join `baseUrl` and the request url as strings?</summary>
+
+`..` segments and a `//host` url then leave the configured server.
+
+</details>
+
+<details>
+<summary>Why not leave the bindings to the application as comments?</summary>
+
+The first resolver then fails at resolution in every new application, until someone reads the comment.
+
+</details>
+
+## Related records
+
+<CardGrid>
+  <RecordCard
+    id="TD-0016"
+    title="One resolver per endpoint"
+    description="The HttpTransport port this adapter implements."
+    href="../td-0016-one-resolver-per-endpoint/"
+  />
+  <RecordCard
+    id="TD-0027"
+    title="The HTTP boundary: interceptors and one HttpError"
+    description="HttpError, the interceptor chain and meta."
+    href="../td-0027-the-http-boundary-interceptors-by-multi-binding-and-one-http-error/"
+  />
+  <RecordCard
+    id="TD-0005"
+    title="The shared kernel stays business-agnostic"
+    description="A config port sits beside its shared adapter."
+    href="../td-0005-shared-kernel-stays-business-agnostic/"
+  />
+  <RecordCard
+    id="TD-0025"
+    title="One placement table for a port and its adapter"
+    description="Rows 5 and 6: where the port, the adapter and its config port live."
+    href="../td-0025-a-port-and-its-adapter-have-one-placement-table/"
+  />
+  <RecordCard
+    id="TD-0017"
+    title="inversify is the container"
+    description="The composition root and the workspace protocol."
+    href="../td-0017-inversify-is-the-container/"
+  />
+  <RecordCard
+    id="TD-0018"
+    title="Only the composition root depends on core and infrastructure"
+    description="Why only the application imports the adapter."
+    href="../td-0018-only-the-composition-root-depends-on-core-and-infrastructure/"
+  />
+  <RecordCard
+    id="TD-0020"
+    title="Platform layers are separate libraries"
+    description="Why a fetch adapter stays in the platform-free library."
+    href="../td-0020-platform-specific-layers-are-separate-libraries/"
+  />
+  <RecordCard
+    id="TD-0021"
+    title="Platform boundaries are tag rules"
+    description="The node:* block the adapter stays clear of."
+    href="../td-0021-platform-boundaries-are-tag-rules/"
+  />
+  <RecordCard
+    id="TD-0007"
+    title="Generators own scaffolding"
+    description="The generator writes the adapter; the team owns it afterwards."
+    href="../td-0007-generators-own-scaffolding/"
+  />
+</CardGrid>

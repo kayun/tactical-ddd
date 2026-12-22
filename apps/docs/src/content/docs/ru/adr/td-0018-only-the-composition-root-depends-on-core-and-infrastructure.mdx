@@ -1,0 +1,367 @@
+---
+title: От core и инфраструктуры зависит только Composition Root
+description: Импортировать библиотеку core домена или инфраструктурный адаптер могут только приложение, которому принадлежит Composition Root, и тестовые библиотеки. Тег type:app и строки таблицы границ делают это правилом линтера.
+record: TD-0018-only-the-composition-root-depends-on-core-and-infrastructure.md
+sidebar:
+  label: От core и инфраструктуры зависит только Composition Root
+  attrs:
+    data-record: TD-0018
+---
+
+import { CardGrid } from '@astrojs/starlight/components';
+import RecordCard from '../../../../components/RecordCard.astro';
+import RecordMeta from '../../../../components/RecordMeta.astro';
+import Signal from '../../../../components/Signal.astro';
+
+<RecordMeta enforced={['lint', 'check', 'review']}>
+  Тег `type:app` приложения, строки таблицы границ, которые решают, кто может зависеть от `type:core` и `type:infrastructure`, и миграция 0.6.0, которая ставит тег существующим приложениям
+</RecordMeta>
+
+:::tip[Коротко]
+Приложение, которому принадлежит Composition Root, несёт тег **`type:app`**. Зависеть от библиотеки `core` или от инфраструктурной библиотеки могут только проекты `type:app` и `type:testing`. Библиотека `features` получает свой домен через токен фасада, а библиотека `core` получает общий адаптер через порт, который этот адаптер реализует. Правило записано строкой в конфиге линтера, а не держится на договорённости.
+:::
+
+## Проблема
+
+[TD-0017](../td-0017-inversify-is-the-container/) делает Composition Root приложения единственным местом, которое загружает `<name>CoreModule` домена, вызывает `start<Name>` и привязывает общие инфраструктурные адаптеры. В формулировке «эти символы импортирует только `src/composition-root.ts`» правило может проверить только ревьюер. А [TD-0006](../td-0006-boundaries-enforced-by-tags/) не принимает ревью как механизм границы между проектами.
+
+Если строки линтера разрешают больше, чем говорит правило, открываются две лазейки.
+
+```ts title="libs/orders/core/src/lib/infrastructure/resolvers/get-orders.resolver.ts"
+// ✗ core импортирует адаптер вместо порта, который этот адаптер реализует
+import { FetchHttpTransport } from '@acme/shared-infrastructure';
+```
+
+```tsx title="libs/orders/features/src/lib/orders-list.tsx"
+// ✗ библиотека features загружает домен в собственный контейнер
+import { Container } from 'inversify';
+import { ordersCoreModule, startOrders } from '@acme/orders-core';
+
+const container = new Container();
+container.load(ordersCoreModule);
+startOrders(container);
+```
+
+Оба примера компилируются. Первый привязывает бизнес-логику к одной реализации порта. Второй превращает библиотеку `features` во второй Composition Root.
+
+Третья проблема — само приложение. Оно тоже проект, а `@nx/enforce-module-boundaries` сообщает, что «a project without tags matching at least one constraint cannot depend on any libraries»: проект без тегов, подходящих хотя бы под одно ограничение, не может зависеть ни от одной библиотеки. Приложение, которому генераторы не ставят тег, приходится размечать вручную, и в каждом рабочем пространстве появляются свой тег и своё ограничение. Единственный проект, который должен потреблять `core`, оказался бы проектом, о котором сгенерированные правила ничего не знают.
+
+## Решение
+
+**Приложение, которому принадлежит Composition Root, несёт тег `type:app`.** Генератор `composition-root` добавляет тег к тем, что у приложения уже есть, и никогда не удаляет ни одного. Ни одна библиотека этот тег не несёт. У приложения нет ни тега `scope:*`, ни тега `domain:<name>`, поэтому к нему не применяются ни правила scope, ни ограничение отдельного домена: это проект, который видит все домены сразу.
+
+**До `type:core` и `type:infrastructure` дотягиваются только `type:app` и `type:testing`.** Вот строки таблицы границ из TD-0006, о которых идёт речь в этой записи:
+
+| Исходный тег | От чего может зависеть | `core` и инфраструктура |
+| --- | --- | --- |
+| `type:app` | `type:contracts`, `type:utils`, `type:ports`, `type:infrastructure`, `type:core`, `type:ui`, `type:features`, `type:testing` | И то, и другое. `type:app` в списке нет: приложение не зависит от другого приложения |
+| `type:testing` | `type:contracts`, `type:utils`, `type:ports`, `type:infrastructure`, `type:core`, `type:ui`, `type:testing` | И то, и другое. Тестовая библиотека — это Composition Root на время теста |
+| `type:features` | `type:contracts`, `type:utils`, `type:ui`, `type:testing`, `type:features` | Ни то, ни другое |
+| `type:core` | `type:contracts`, `type:utils`, `type:ports`, `type:core` | Инфраструктуры нет. `type:core` стоит в списке только для собственных импортов библиотеки |
+
+Как каждая библиотека получает то, от чего её отделяют строки:
+
+- **`features`** берёт свой домен по токену фасада из `contracts`, а общий адаптер — по его порту из `shared/contracts`. И то, и другое разрешается из контейнера, который предоставляет приложение.
+- **`core`** держит собственные адаптеры, не импортирующие платформенный SDK, внутри библиотеки, в `src/lib/infrastructure/` ([TD-0004](../td-0004-inward-dependencies-inside-core/)). Общий адаптер внедряется по порту, который он реализует, а к этому порту его привязывает Composition Root. От `core` другого контекста библиотеку отделяет ограничение её домена.
+- **Тестовая библиотека** собирает новый контейнер на каждый spec и загружает в него тестируемый модуль. Она никогда не реэкспортирует `core`: TD-0006 запрещает barrel-файл, который передаёт потребителю то, что тот не мог бы импортировать сам.
+
+:::note[Линтер видит проект, а не файл]
+Теги описывают проекты. Ими можно сказать «только приложение», но нельзя сказать «только `src/composition-root.ts`». Какой именно файл внутри приложения импортирует модуль `core`, остаётся признаком из [TD-0017](../td-0017-inversify-is-the-container/).
+:::
+
+## В коде
+
+### Генератор ставит тег приложению
+
+```sh
+npx nx g @tactical-ddd/nx:composition-root shop --preset=react
+```
+
+Запуск пишет `apps/shop/src/composition-root.ts` и добавляет тег:
+
+```json title="apps/shop/project.json" ins={5}
+{
+  "name": "shop",
+  "projectType": "application",
+  "sourceRoot": "apps/shop/src",
+  "tags": ["type:app", "platform:web"]
+}
+```
+
+- Тег попадает туда, где рабочее пространство хранит теги: в `project.json` или в `package.json` в поле `nx.tags`.
+- Повторный запуск не создаёт дубликата.
+- Тот же запуск добавляет строку `type:app` в корневой конфиг ESLint. Если строка уже есть, он дописывает только те теги, которых в ней не хватает, поэтому тег или ключ, который рабочее пространство записало в неё само, сохраняется.
+
+`platform:web` появляется в том же запуске и относится к [TD-0021](../td-0021-platform-boundaries-are-tag-rules/).
+
+### Composition Root привязывает адаптеры и конфигурационные порты
+
+Приложение — единственное место, где встречаются модуль `core`, адаптер и порт. Файл ниже — то, что пишет генератор, в сокращённом виде, плюс один конфигурационный порт, который добавило приложение:
+
+```ts title="apps/shop/src/composition-root.ts"
+import { Container } from 'inversify';
+import { HttpTransport } from '@acme/shared-contracts';
+import {
+  FetchHttpTransport,
+  FetchHttpTransportConfigPort,
+} from '@acme/shared-infrastructure';
+import { ordersCoreModule, startOrders } from '@acme/orders-core';
+import { ordersFeaturesModule } from '@acme/orders-features';
+import { OrdersConfigPort } from '@acme/orders-ports';
+
+export const initAppContainer = () => {
+  const container = new Container();
+  // сначала здесь привязывается шина событий (TD-0022)
+
+  // общий адаптер, привязанный к порту, который он реализует
+  container.bind(HttpTransport.$).to(FetchHttpTransport).inSingletonScope();
+
+  // конфигурационные порты: их реализует приложение
+  container.bind(FetchHttpTransportConfigPort.$).toConstantValue({
+    getFetchHttpTransportConfig: () => ({ baseUrl: 'https://api.acme.test/' }),
+  });
+  container.bind(OrdersConfigPort.$).toConstantValue({
+    getOrdersConfig: () => ({ pageSize: 20 }),
+  });
+
+  container.load(ordersCoreModule, ordersFeaturesModule);
+  const disposers: Array<() => void> = [startOrders(container)];
+
+  return {
+    container,
+    dispose: () => [...disposers].reverse().forEach((dispose) => dispose()),
+  };
+};
+```
+
+Конфигурационный порт реализует приложение, и импортирует оно его оттуда, где порт объявлен ([TD-0025](../td-0025-a-port-and-its-adapter-have-one-placement-table/), строки 4 и 6). Конфигурационный порт контекста лежит в его библиотеке `ports`. Конфигурационный порт общего адаптера лежит рядом с этим адаптером, здесь — в `@acme/shared-infrastructure`. Приложению можно импортировать оба, потому что его строка перечисляет `type:ports` и `type:infrastructure`.
+
+### `core` внедряет общий адаптер по его порту
+
+Резолвер в `core` запрашивает `HttpTransport.$` из `shared/contracts`. Какой класс ему ответит, он не знает.
+
+```ts title="libs/orders/core/src/lib/infrastructure/resolvers/get-orders.resolver.ts"
+// ✓ порт и его токен; адаптер привязывает Composition Root
+import { HttpMethod, HttpResolver } from '@tactical-ddd/core';
+import { HttpTransport } from '@acme/shared-contracts';
+import { inject, injectable } from 'inversify';
+
+import type {
+  GetOrdersInput,
+  GetOrdersOutput,
+} from '../../application/ports/get-orders.port';
+
+@injectable()
+export class GetOrdersResolver extends HttpResolver<
+  GetOrdersInput,
+  GetOrdersOutput
+> {
+  protected readonly method = HttpMethod.Get;
+
+  constructor(@inject(HttpTransport.$) transport: HttpTransport) {
+    super(transport);
+  }
+
+  protected url(): string {
+    return '/orders';
+  }
+}
+```
+
+Шаблоны `core` генератора `domain` не импортируют ни одной библиотеки `type:infrastructure`.
+
+### `features` разрешает токен фасада
+
+Шаблоны `features` не импортируют ни `core`, ни инфраструктурную библиотеку. Сгенерированная библиотека разрешает `<Name>Facade.$`:
+
+```ts title="libs/orders/features/src/lib/hooks/use-orders-facade.ts"
+// ✓ токен приходит из contracts, реализация — из контейнера
+import { useInjection } from '@tactical-ddd/react';
+
+import { OrdersFacade } from '@acme/orders-contracts';
+
+export const useOrdersFacade = (): OrdersFacade =>
+  useInjection(OrdersFacade.$);
+```
+
+Контейнер здесь тот самый, который приложение создало и смонтировало. Порт из `shared/contracts` разрешается так же, по своему токену.
+
+### Тестовая библиотека загружает модуль и ничего не передаёт дальше
+
+Библиотеке `type:testing` можно импортировать `core` и инфраструктуру, потому что spec'у нужен контейнер с тестируемым модулем внутри.
+
+```ts title="libs/orders/testing/src/lib/orders-container.testing.ts"
+import { Container } from 'inversify';
+import { ordersCoreModule } from '@acme/orders-core';
+import { HttpTransport } from '@acme/shared-contracts';
+
+/** Новый контейнер на каждый spec, с загруженным тестируемым модулем. */
+export const createOrdersContainer = (transport: HttpTransport): Container => {
+  const container = new Container();
+  container.bind(HttpTransport.$).toConstantValue(transport);
+  container.load(ordersCoreModule);
+  return container;
+};
+```
+
+Библиотеке `features` можно импортировать тестовую библиотеку. Поэтому barrel-файл тестовой библиотеки, который реэкспортирует `core`, отдал бы `core` каждой библиотеке `features`, которая его импортирует:
+
+```ts title="libs/orders/testing/src/index.ts" del={2}
+export * from './lib/orders-container.testing';
+export * from '@acme/orders-core';
+```
+
+### Существующее рабочее пространство: миграция 0.6.0
+
+В рабочем пространстве, созданном до этой записи, строки шире, а приложение не размечено. Миграция приводит его к тому же состоянию и не переносит никакого кода.
+
+| Что | Правка |
+| --- | --- |
+| Список `type:core` | Теряет `type:infrastructure` |
+| Список `type:features` | Теряет `type:core` и `type:infrastructure` |
+| Строка `type:app` | Добавляется, если в конфиге её нет |
+| Любой другой тег, который рабочее пространство добавило в эти списки | Остаётся |
+| Приложение, у которого в корне исходников есть `composition-root.ts` | Получает тег `type:app` |
+| Любое другое приложение: e2e-проект, вторая точка входа | Тега не получает, а значит, и доступа к `core` |
+
+Миграция пишет в лог, что она сделала, и просит запустить линтер. Вот её строки для этой записи:
+
+```text wrap
+INFO [TD-0018] The constraint for "app:shell" lists type:core but is not written by the generators; retire it in favour of type:app.
+INFO [TD-0018] Tagged type:app: shop.
+INFO [TD-0018] Not tagged (no composition-root.ts in the source root): shop-e2e.
+INFO Run "nx run-many -t lint" to list the imports the new constraints reject.
+```
+
+Первая строка появляется для каждого ограничения, которое пишут не генераторы и которое перечисляет `type:core`. Обычно это тег приложения, заведённый вручную, и рабочее пространство может от него отказаться. Рабочее пространство без корневого конфига ESLint или без правила `@nx/enforce-module-boundaries` миграция пропускает с предупреждением.
+
+:::caution[Новые строки — ошибки с первого запуска]
+Миграция не переписывает импорты, которые отвергают суженные строки, и не понижает эти строки до предупреждений. `nx run-many -t lint` перечисляет каждый импорт, который нужно исправить: фичу, импортировавшую `core`, или `core`, импортировавший адаптер.
+:::
+
+## Признаки нарушения
+
+Нарушения бывают четырёх видов. Таблица границ ослаблена: строка позволяет дотянуться до `core` или инфраструктуры библиотеке, которая не является ни самим `core`, ни тестовой библиотекой, ни приложением. Тег `type:app` стоит на проекте, у которого нет Composition Root. Код в библиотеке `features` или `core` импортирует то, что можно импортировать только Composition Root. И наконец, текст описывает границу более широкой, чем её делает линтер.
+
+<Signal
+  by="lint"
+  rule={{
+    id: '@nx/enforce-module-boundaries',
+    message:
+      'A project tagged with "type:features" can only depend on libs tagged with "type:contracts", "type:utils", "type:ui", "type:testing", "type:features"',
+  }}
+>
+  Импорт `<name>CoreModule`, `start<Name>` или адаптера из `shared/infrastructure` в файле внутри `libs/*/features/**` или `libs/*/core/**`. Правило сообщает о нём под идентификатором сообщения `onlyTagsConstraintViolation`.
+
+  В `features` разрешить `<Name>Facade.$`. В `core` внедрить порт из `shared/contracts`. Импорт оставить Composition Root.
+</Signal>
+
+<Signal by="check" rule="boundary-table-rows">
+  Строка `type:features` или `type:core`, в списке которой есть `type:infrastructure`, либо строка `type:features`, в списке которой есть `type:core`.
+
+  Убрать тег из списка, затем запустить `nx run-many -t lint` и исправить импорты, которые эта строка пропускала.
+</Signal>
+
+<Signal by="check" rule="app-has-composition-root">
+  `type:app` в `tags` библиотеки или приложения, у которого нет Composition Root.
+
+  Убрать тег. Приложение, которое должно связывать домены, получает его от генератора `composition-root` вместе с файлом.
+</Signal>
+
+<Signal by="check" rule="boundary-table-rows">
+  Исходный тег, отличный от `type:app`, `type:testing` и самого `type:core`, в списке которого назван `type:core`.
+
+  Убрать `type:core` из этого списка. Если строка — тег приложения, заведённый вручную, отказаться от неё в пользу `type:app`.
+</Signal>
+
+<Signal by="review">
+  Комментарий или документ, где сказано, что граница линтера разрешает библиотеке `features` импортировать `core`.
+
+  Исправить текст: фича попадает в свой домен через `<Name>Facade.$`, а в строке `type:features` нет `type:core`.
+</Signal>
+
+## Альтернативные подходы
+
+<details>
+<summary>Почему не оставить правило только признаком для ревью?</summary>
+
+Именно это отвергает TD-0006. Библиотека `features`, которая импортирует `<name>CoreModule`, компилируется, а ревьюер, знающий TD-0017, смотрит не каждый diff.
+
+</details>
+
+<details>
+<summary>Почему не добавить правило по путям внутри приложения?</summary>
+
+Таким правилом была бы запись `no-restricted-imports` для каждого пути импорта `core` вне `src/composition-root.ts`. Структура приложения принадлежит генератору его фреймворка. Composition Root, который растёт, делят на файлы. Список путей `core` меняется с каждым доменом, поэтому генератору пришлось бы переписывать конфиг линтера приложения при каждом запуске `domain`. Теги уже закрывают ту границу, которая важна: ни одна библиотека не может дотянуться до `core`.
+
+</details>
+
+<details>
+<summary>Почему не назвать тег `scope:app`?</summary>
+
+Правила scope решают, что проект может видеть. Правила type решают, каким слоем он является. Приложение — это слой, самый внешний. На оси scope ему понадобилось бы второе ограничение, которое говорит, что оно может импортировать.
+
+</details>
+
+<details>
+<summary>Почему не ставить тег каждому проекту с типом application?</summary>
+
+E2E-проекты и служебные приложения — тоже приложения. Дать каждому из них доступ к `core` значит снова открыть границу для проектов, которые никогда не загружают модуль.
+
+</details>
+
+<details>
+<summary>Почему не оставить `type:core` в строке `type:features` и не положиться на узкий barrel-файл?</summary>
+
+Barrel-файл `core` экспортирует модуль и хук запуска, а это ровно то, что фича импортировать не должна. Узкий barrel-файл делает импорт менее полезным, но не делает его невозможным.
+
+</details>
+
+<details>
+<summary>Почему не переписывать в миграции строки ограничений целиком?</summary>
+
+Так пропали бы теги, которые рабочее пространство добавило намеренно. Миграция правит только те списки, которые меняет эта запись.
+
+</details>
+
+<details>
+<summary>Почему не выводить новые ограничения как предупреждения в течение одного релиза?</summary>
+
+TD-0006 делает линтер источником истины. Период предупреждений приучает к тому, что правило необязательно, а лог миграции и так называет, что нужно исправить.
+
+</details>
+
+## Связанные записи
+
+<CardGrid>
+  <RecordCard
+    id="TD-0006"
+    title="Границы проверяет линтер по тегам"
+    description="Таблица ограничений, включая строки, о которых идёт речь в этой записи."
+    href="../td-0006-boundaries-enforced-by-tags/"
+  />
+  <RecordCard
+    id="TD-0017"
+    title="inversify — контейнер"
+    description="Composition Root, исключительность которого эта запись переносит из ревью в линтер."
+    href="../td-0017-inversify-is-the-container/"
+  />
+  <RecordCard
+    id="TD-0004"
+    title="Зависимости внутри core направлены внутрь"
+    description="Почему собственные адаптеры домена остаются внутри core."
+    href="../td-0004-inward-dependencies-inside-core/"
+  />
+  <RecordCard
+    id="TD-0005"
+    title="Shared Kernel не знает о бизнесе"
+    description="Порт в shared/contracts, который core использует вместо адаптера."
+    href="../td-0005-shared-kernel-stays-business-agnostic/"
+  />
+  <RecordCard
+    id="TD-0025"
+    title="Одна таблица размещения порта и адаптера"
+    description="Где объявлены конфигурационные порты, которые реализует приложение."
+    href="../td-0025-a-port-and-its-adapter-have-one-placement-table/"
+  />
+</CardGrid>
