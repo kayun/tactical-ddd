@@ -44,6 +44,18 @@ export interface RuleTableRow {
 }
 
 export const RULE_TABLE: Readonly<Record<string, RuleTableRow>> = {
+  'bind-own-facade-only': {
+    cites: [{ record: 'TD-0017', signals: [4] }],
+    layers: [
+      'contracts',
+      'ports',
+      'core',
+      'ui',
+      'features',
+      'infrastructure',
+      'utils',
+    ],
+  },
   'container-in-composition-root-only': {
     cites: [{ record: 'TD-0017', signals: [1] }],
     layers: [
@@ -92,6 +104,19 @@ export const RULE_TABLE: Readonly<Record<string, RuleTableRow>> = {
   'inject-every-constructor-parameter': {
     cites: [{ record: 'TD-0017', signals: [5] }],
     layers: ['core'],
+  },
+  'interceptors-bound-by-the-module': {
+    cites: [{ record: 'TD-0027', signals: [3] }],
+    layers: [
+      'contracts',
+      'ports',
+      'core',
+      'ui',
+      'features',
+      'infrastructure',
+      'utils',
+      'application',
+    ],
   },
   'loadable-by-constructors': {
     cites: [{ record: 'TD-0008', signals: [4] }],

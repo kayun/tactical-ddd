@@ -268,8 +268,8 @@ generated interceptor holds no policy until the team writes it.
   response.
 - `HttpInterceptor`, `addInterceptor(`, `.use(` or `interceptTransport(` inside
   a start hook or its disposer.
-- `bind(HttpInterceptor.$)` outside `libs/*/core/src/lib/*-core.module.ts`
-  and an application's composition root.
+- `bind(HttpInterceptor.$)` outside `libs/*/core/src/lib/*-core.module.ts`,
+  an application's composition root, a spec and a testing library.
 - `.interceptor` in `libs/*/core/src/index.ts`.
 - `HttpError`, `.status ===`, `status >=` or a numeric status literal
   (`401`, `404`, `503`) under `libs/*/core/src/lib/application/**`.

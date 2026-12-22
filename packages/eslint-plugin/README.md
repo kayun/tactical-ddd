@@ -20,6 +20,30 @@ The `@tactical-ddd/nx` generators will write the `@tactical-ddd/*` rule keys int
 
 ## Rules
 
+### `@tactical-ddd/bind-own-facade-only`
+
+A domain's module binds its own facade and no other. It reports, with one message:
+
+- [TD-0017](https://github.com/kayun/tactical-ddd/blob/main/packages/nx/adr/TD-0017-inversify-is-the-container.md), Signals #4: `bind(<Other>Facade.$)` in a module of a different domain. The `domain` generator binds `<Context>Facade.$` in `libs/<context>/core/src/lib/<context>-core.module.ts`; another domain's facade is reached through its contracts token. A `shared` library belongs to no domain and binds no facade at all.
+
+The reported construct is a call of `bind(…)` or `x.bind(…)` whose first argument is `<Name>Facade.$`, where `<Name>Facade` is the identifier or the name it was imported under (aliased imports included). The file's domain is the directory above the library (TD-0019); its facade is that name in PascalCase plus `Facade` (`order-history` → `OrderHistoryFacade`).
+
+**Where it is enabled:** every library layer (`contracts`, `ports`, `core`, `ui`, `features`, `infrastructure`, `utils`), source files only; specs, `*.testing.*` files and ESLint configs are not checked.
+
+**What it leaves alone:** a spec or a `*.testing.*` file binding a `toConstantValue` double of another facade, a library sitting directly under `libs/` (it has no domain to compare with), applications, and a token reached under another local name without an import. A `type:testing` library is a tag the rule cannot read, so such a library gets no block for this key rather than an exception inside the rule.
+
+```ts
+// libs/orders/core/src/lib/orders-core.module.ts
+options.bind(PaymentsFacade.$).to(CorePaymentsFacade); // reported: TD-0017
+```
+
+```ts
+// libs/orders/core/src/lib/orders-core.module.ts
+options.bind(OrdersFacade.$).to(CoreOrdersFacade).inSingletonScope(); // allowed
+```
+
+**Opting out:** set `'@tactical-ddd/bind-own-facade-only': 'off'` in the config block of the library concerned and record why in the workspace's `docs/adr/`. Never use an inline `eslint-disable` (TD-0028).
+
 ### `@tactical-ddd/container-in-composition-root-only`
 
 The one inversify `Container` is created in the application's composition root. It reports, with one message:
@@ -258,6 +282,30 @@ export class PlaceOrderUseCase {
 ```
 
 **Opting out:** set `'@tactical-ddd/inject-every-constructor-parameter': 'off'` in the config block of the library concerned and record why in the workspace's `docs/adr/`. Never use an inline `eslint-disable` (TD-0028).
+
+### `@tactical-ddd/interceptors-bound-by-the-module`
+
+An HTTP interceptor is bound by a domain's core module or by the application's composition root. It reports, with one message:
+
+- [TD-0027](https://github.com/kayun/tactical-ddd/blob/main/packages/nx/adr/TD-0027-the-http-boundary-interceptors-by-multi-binding-and-one-http-error.md), Signals #3: `bind(HttpInterceptor.$)` outside `libs/<context>/core/src/lib/<context>-core.module.ts`, an application's `src/composition-root.ts`, a spec and a testing library. `nx g @tactical-ddd/nx:interceptor --domain` appends a domain interceptor's binding to the core module; a business-agnostic interceptor is bound by the composition root.
+
+The reported construct is a call of `bind(…)` or `x.bind(…)` whose first argument is `HttpInterceptor.$`, or `<Alias>.$` where `<Alias>` was imported as `HttpInterceptor`. The core module is a file directly in `src/lib/` of a `core` or `core-<platform>` library whose name ends in `-core.module.ts`.
+
+**Where it is enabled:** every library layer (`contracts`, `ports`, `core`, `ui`, `features`, `infrastructure`, `utils`) and the application, source files only. Specs, `*.testing.*` files and ESLint configs are not checked: a spec may bind interceptor doubles on a fresh container.
+
+**What it leaves alone:** every other token, and a token reached under another local name without an import. A `type:testing` library is a tag the rule cannot read, so such a library gets no block for this key rather than an exception inside the rule.
+
+```ts
+// libs/orders/core/src/lib/application/place-order.use-case.ts
+container.bind(HttpInterceptor.$).to(AuthInterceptor); // reported: TD-0027
+```
+
+```ts
+// libs/orders/core/src/lib/orders-core.module.ts
+options.bind(HttpInterceptor.$).to(AuthInterceptor).inSingletonScope(); // allowed
+```
+
+**Opting out:** set `'@tactical-ddd/interceptors-bound-by-the-module': 'off'` in the config block of the library or application concerned and record why in the workspace's `docs/adr/`. Never use an inline `eslint-disable` (TD-0028).
 
 ### `@tactical-ddd/loadable-by-constructors`
 

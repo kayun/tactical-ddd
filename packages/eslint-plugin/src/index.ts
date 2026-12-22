@@ -1,5 +1,6 @@
 import type { TSESLint } from '@typescript-eslint/utils';
 import { packageMeta } from './package-meta.js';
+import { bindOwnFacadeOnly } from './rules/bind-own-facade-only.js';
 import { containerInCompositionRootOnly } from './rules/container-in-composition-root-only.js';
 import { contractsTypesOnly } from './rules/contracts-types-only.js';
 import { coreBarrelExportsTheModule } from './rules/core-barrel-exports-the-module.js';
@@ -8,6 +9,7 @@ import { domainThrowsDomainError } from './rules/domain-throws-domain-error.js';
 import { facadeIsATypeAlias } from './rules/facade-is-a-type-alias.js';
 import { facadeRoleWithoutToken } from './rules/facade-role-without-token.js';
 import { injectEveryConstructorParameter } from './rules/inject-every-constructor-parameter.js';
+import { interceptorsBoundByTheModule } from './rules/interceptors-bound-by-the-module.js';
 import { loadableByConstructors } from './rules/loadable-by-constructors.js';
 import { noConfigPortInContracts } from './rules/no-config-port-in-contracts.js';
 import { noContainerInFeatures } from './rules/no-container-in-features.js';
@@ -25,6 +27,7 @@ import { tokenTypedAsServiceToken } from './rules/token-typed-as-service-token.j
 const plugin = {
   meta: packageMeta,
   rules: {
+    'bind-own-facade-only': bindOwnFacadeOnly,
     'container-in-composition-root-only': containerInCompositionRootOnly,
     'contracts-types-only': contractsTypesOnly,
     'core-barrel-exports-the-module': coreBarrelExportsTheModule,
@@ -33,6 +36,7 @@ const plugin = {
     'facade-is-a-type-alias': facadeIsATypeAlias,
     'facade-role-without-token': facadeRoleWithoutToken,
     'inject-every-constructor-parameter': injectEveryConstructorParameter,
+    'interceptors-bound-by-the-module': interceptorsBoundByTheModule,
     'loadable-by-constructors': loadableByConstructors,
     'no-config-port-in-contracts': noConfigPortInContracts,
     'no-container-in-features': noContainerInFeatures,

@@ -18,6 +18,7 @@ describe('@tactical-ddd/eslint-plugin', () => {
 
   it('ships its rules', () => {
     expect(Object.keys(plugin.rules)).toEqual([
+      'bind-own-facade-only',
       'container-in-composition-root-only',
       'contracts-types-only',
       'core-barrel-exports-the-module',
@@ -26,6 +27,7 @@ describe('@tactical-ddd/eslint-plugin', () => {
       'facade-is-a-type-alias',
       'facade-role-without-token',
       'inject-every-constructor-parameter',
+      'interceptors-bound-by-the-module',
       'loadable-by-constructors',
       'no-config-port-in-contracts',
       'no-container-in-features',
