@@ -7,6 +7,7 @@ import { contractsTypesOnly } from './rules/contracts-types-only.js';
 import { coreBarrelExportsTheModule } from './rules/core-barrel-exports-the-module.js';
 import { domainImportsKernelOnly } from './rules/domain-imports-kernel-only.js';
 import { domainThrowsDomainError } from './rules/domain-throws-domain-error.js';
+import { eventBusReportsErrors } from './rules/event-bus-reports-errors.js';
 import { facadeIsATypeAlias } from './rules/facade-is-a-type-alias.js';
 import { facadeRoleWithoutToken } from './rules/facade-role-without-token.js';
 import { httpTransportInSharedInfrastructure } from './rules/http-transport-in-shared-infrastructure.js';
@@ -14,6 +15,7 @@ import { injectEveryConstructorParameter } from './rules/inject-every-constructo
 import { interceptorsBoundByTheModule } from './rules/interceptors-bound-by-the-module.js';
 import { loadableByConstructors } from './rules/loadable-by-constructors.js';
 import { moduleSpecLoadsItsSibling } from './rules/module-spec-loads-its-sibling.js';
+import { noBusSubclass } from './rules/no-bus-subclass.js';
 import { noConfigPortInContracts } from './rules/no-config-port-in-contracts.js';
 import { noContainerInFeatures } from './rules/no-container-in-features.js';
 import { noDevTimeImport } from './rules/no-dev-time-import.js';
@@ -41,6 +43,7 @@ const plugin = {
     'core-barrel-exports-the-module': coreBarrelExportsTheModule,
     'domain-imports-kernel-only': domainImportsKernelOnly,
     'domain-throws-domain-error': domainThrowsDomainError,
+    'event-bus-reports-errors': eventBusReportsErrors,
     'facade-is-a-type-alias': facadeIsATypeAlias,
     'facade-role-without-token': facadeRoleWithoutToken,
     'http-transport-in-shared-infrastructure':
@@ -49,6 +52,7 @@ const plugin = {
     'interceptors-bound-by-the-module': interceptorsBoundByTheModule,
     'loadable-by-constructors': loadableByConstructors,
     'module-spec-loads-its-sibling': moduleSpecLoadsItsSibling,
+    'no-bus-subclass': noBusSubclass,
     'no-config-port-in-contracts': noConfigPortInContracts,
     'no-container-in-features': noContainerInFeatures,
     'no-dev-time-import': noDevTimeImport,

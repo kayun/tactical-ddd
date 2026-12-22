@@ -223,6 +223,38 @@ throw new OrderNotPlaced('the order has no lines'); // allowed
 
 **Opting out:** set `'@tactical-ddd/domain-throws-domain-error': 'off'` in the config block of the library concerned and record why in the workspace's `docs/adr/`. Never use an inline `eslint-disable` (TD-0028).
 
+### `@tactical-ddd/event-bus-reports-errors`
+
+The application's event bus reports a failed handler together with the type of the event it failed on. It reports, with one message:
+
+- [TD-0022](https://github.com/kayun/tactical-ddd/blob/main/packages/nx/adr/TD-0022-one-event-bus-per-composition-root.md), Signals #4 (the lint half): `new DomainEventBus()` (imported from `@tactical-ddd/core`) with no argument; `new DomainEventBus({ … })` whose object literal has no `onError` key and no spread; an inline `onError` (arrow function, function expression or method shorthand) with no second parameter, with a second parameter that is never used or only read for fields other than `type` (`event.id`), or destructured without a `type` key (`(error, { id }) => …`).
+
+A second parameter read as `.type` or `['type']`, destructured with `type`, or used in any other way (passed on whole to a logger, for instance) counts as reporting `event.type`.
+
+**The review half:** an `onError` that is an identifier (`{ onError }`), a call result (`makeReporter()`) or any other expression, options that are not an object literal (`new DomainEventBus(options)`), an object literal with a spread and no `onError` key, and a rest parameter cannot be decided from one file (TD-0028) and are left to review.
+
+**Where it is enabled:** every library layer (`contracts`, `ports`, `core`, `ui`, `features`, `infrastructure`, `utils`) and the application. Specs (`*.spec.*`, `*.test.*`), `*.testing.*` files and ESLint configs are not checked: a bus a spec builds is a fixture, not the application's error reporting.
+
+**What it leaves alone:** the review half above, a bus built in a spec or a `*.testing.*` file, a `DomainEventBus` imported from elsewhere, and a name reached without an import.
+
+```ts
+// apps/web/src/composition-root.ts
+const bus = new DomainEventBus<AppEvent>({
+  onError: (error) => console.error(error), // reported: TD-0022
+});
+```
+
+```ts
+// apps/web/src/composition-root.ts
+const bus = new DomainEventBus<AppEvent>({
+  onError: (error: unknown, event: DomainEvent) => {
+    console.error({ eventType: event.type, error }); // allowed
+  },
+});
+```
+
+**Opting out:** set `'@tactical-ddd/event-bus-reports-errors': 'off'` in the config block of the library or application concerned and record why in the workspace's `docs/adr/`. Never use an inline `eslint-disable` (TD-0028).
+
 ### `@tactical-ddd/facade-is-a-type-alias`
 
 A facade is a `type` alias, never an `interface`. It reports, with one message:
@@ -406,6 +438,41 @@ container.load(ordersFeaturesModule); // allowed
 ```
 
 **Opting out:** set `'@tactical-ddd/module-spec-loads-its-sibling': 'off'` in the config block of the library concerned and record why in the workspace's `docs/adr/`. Never use an inline `eslint-disable` (TD-0028).
+
+### `@tactical-ddd/no-bus-subclass`
+
+The kernel's event bus is used as it is, behind the port it implements. It reports, with one message per clause:
+
+- [TD-0022](https://github.com/kayun/tactical-ddd/blob/main/packages/nx/adr/TD-0022-one-event-bus-per-composition-root.md), Signals #5: a class declaration or expression that `extends DomainEventBus` (imported from `@tactical-ddd/core`, under any local name).
+- [TD-0022](https://github.com/kayun/tactical-ddd/blob/main/packages/nx/adr/TD-0022-one-event-bus-per-composition-root.md), Signals #5: a class that `implements EventBus` (imported from `@tactical-ddd/core` or from a contracts package, a bare specifier whose last segment ends in `contracts` such as `@org/shared-contracts`) and declares a public method the port does not have: a method, or a property holding an arrow or function expression, named other than `publish`, `publishAll` and `on`. Each such member is reported.
+
+**Where it is enabled:** every library layer (`contracts`, `ports`, `core`, `ui`, `features`, `infrastructure`, `utils`) and the application, specs and `*.testing.*` files included. ESLint configs are not checked.
+
+**What it leaves alone:** constructors, accessors, static members, `private`, `protected` and `#private` members, computed keys and data properties of a class implementing the port, so a test double with only the port's methods is allowed; an `EventBus` or a `DomainEventBus` imported from elsewhere or declared locally, a namespace (`core.EventBus`), an interface that extends `EventBus`, and a name reached without an import.
+
+```ts
+// libs/shared/infrastructure/src/lib/logging-event-bus.ts
+export class LoggingBus extends DomainEventBus<AppEvent> {} // reported: TD-0022
+```
+
+```ts
+// libs/orders/core/src/lib/orders.testing.ts
+export class FakeBus implements EventBus<OrderEvent> {
+  readonly published: OrderEvent[] = [];
+  publish(event: OrderEvent): void {
+    this.published.push(event);
+  } // allowed
+  publishAll(events: readonly OrderEvent[]): void {
+    /* … */
+  } // allowed
+  on(type: string, handler: () => void) {
+    return () => undefined;
+  } // allowed
+  flush(): void {} // reported: TD-0022
+}
+```
+
+**Opting out:** set `'@tactical-ddd/no-bus-subclass': 'off'` in the config block of the library or application concerned and record why in the workspace's `docs/adr/`. Never use an inline `eslint-disable` (TD-0028).
 
 ### `@tactical-ddd/no-config-port-in-contracts`
 

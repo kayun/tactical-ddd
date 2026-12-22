@@ -9,6 +9,7 @@ import {
   isPackage,
   isUseContainerCall,
   isValueImport,
+  localNamesOf,
   type ModuleNode,
 } from './module-syntax.js';
 
@@ -102,6 +103,39 @@ describe('importedNames', () => {
       ['B', 'A'],
       ['C', 'C'],
     ]);
+  });
+});
+
+describe('localNamesOf', () => {
+  function program(code: string): TSESTree.Program {
+    const [node] = parseNodes(code);
+    if (node?.type !== AST_NODE_TYPES.Program) throw new Error('no program');
+    return node;
+  }
+  const fromKernel = (source: string) =>
+    isPackage(source, '@tactical-ddd/core');
+
+  it('collects the local names of the export from every accepted source', () => {
+    const code = [
+      "import { DomainEventBus } from '@tactical-ddd/core';",
+      "import { DomainEventBus as Bus } from '@tactical-ddd/core/lib';",
+      "import type { DomainEventBus as TypedBus } from '@tactical-ddd/core';",
+    ].join('\n');
+    expect([
+      ...localNamesOf(program(code), 'DomainEventBus', fromKernel),
+    ]).toEqual(['DomainEventBus', 'Bus', 'TypedBus']);
+  });
+
+  it('ignores another source, another name, default and namespace imports', () => {
+    const code = [
+      "import { DomainEventBus } from 'other-bus';",
+      "import { EventBus } from '@tactical-ddd/core';",
+      "import DomainEventBus2 from '@tactical-ddd/core';",
+      "import * as core from '@tactical-ddd/core';",
+    ].join('\n');
+    expect(localNamesOf(program(code), 'DomainEventBus', fromKernel).size).toBe(
+      0,
+    );
   });
 });
 

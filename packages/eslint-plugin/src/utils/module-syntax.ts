@@ -88,6 +88,38 @@ export function importedNames(
   return names;
 }
 
+/**
+ * The local names `imported` is brought in under by a named import whose
+ * source `fromSource` accepts (`import { A as B } from 'x'` gives `B`). Type-only
+ * imports count: `implements` and `extends` may name a type. Default and
+ * namespace imports are not read.
+ */
+export function localNamesOf(
+  program: TSESTree.Program,
+  imported: string,
+  fromSource: (source: string) => boolean,
+): ReadonlySet<string> {
+  const names = new Set<string>();
+  for (const statement of program.body) {
+    if (
+      statement.type !== AST_NODE_TYPES.ImportDeclaration ||
+      !fromSource(statement.source.value)
+    ) {
+      continue;
+    }
+    for (const specifier of statement.specifiers) {
+      if (
+        specifier.type === AST_NODE_TYPES.ImportSpecifier &&
+        specifier.imported.type === AST_NODE_TYPES.Identifier &&
+        specifier.imported.name === imported
+      ) {
+        names.add(specifier.local.name);
+      }
+    }
+  }
+  return names;
+}
+
 /** `<Name>` of a `bind(<Name>.$)` or `x.bind(<Name>.$)` call, else `undefined`. */
 export function boundTokenOwner(
   node: TSESTree.CallExpression,

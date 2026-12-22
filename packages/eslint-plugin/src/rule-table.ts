@@ -108,6 +108,19 @@ export const RULE_TABLE: Readonly<Record<string, RuleTableRow>> = {
     cites: [{ record: 'TD-0011', signals: [4] }],
     layers: ['core'],
   },
+  'event-bus-reports-errors': {
+    cites: [{ record: 'TD-0022', signals: [4] }],
+    layers: [
+      'contracts',
+      'ports',
+      'core',
+      'ui',
+      'features',
+      'infrastructure',
+      'utils',
+      'application',
+    ],
+  },
   'facade-is-a-type-alias': {
     cites: [{ record: 'TD-0002', signals: [6] }],
     layers: ['contracts'],
@@ -151,6 +164,19 @@ export const RULE_TABLE: Readonly<Record<string, RuleTableRow>> = {
       'features',
       'infrastructure',
       'utils',
+    ],
+  },
+  'no-bus-subclass': {
+    cites: [{ record: 'TD-0022', signals: [5] }],
+    layers: [
+      'contracts',
+      'ports',
+      'core',
+      'ui',
+      'features',
+      'infrastructure',
+      'utils',
+      'application',
     ],
   },
   'no-config-port-in-contracts': {
