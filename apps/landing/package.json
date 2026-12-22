@@ -33,6 +33,12 @@
           },
           {
             "env": "DOCS_SITE"
+          },
+          {
+            "env": "ANALYTICS_SCRIPT"
+          },
+          {
+            "env": "LANDING_ANALYTICS_ID"
           }
         ],
         "options": {

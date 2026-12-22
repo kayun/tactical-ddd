@@ -35,6 +35,18 @@ export default defineConfig({
         access: 'public',
         default: 'https://doc.tactical-ddd.example',
       }),
+      // Analytics (ADR-0010): the Umami tracker and this site's id in it. A
+      // build without them, such as a local one, loads no tracker.
+      ANALYTICS_SCRIPT: envField.string({
+        context: 'server',
+        access: 'public',
+        optional: true,
+      }),
+      LANDING_ANALYTICS_ID: envField.string({
+        context: 'server',
+        access: 'public',
+        optional: true,
+      }),
     },
   },
 });

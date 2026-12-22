@@ -29,6 +29,12 @@
           },
           {
             "env": "LANDING_SITE"
+          },
+          {
+            "env": "ANALYTICS_SCRIPT"
+          },
+          {
+            "env": "DOCS_ANALYTICS_ID"
           }
         ],
         "options": {

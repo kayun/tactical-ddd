@@ -11,6 +11,22 @@ const astroCookieEntry = require.resolve('cookie', {
 // The docs live at the root of their own host, the landing page on another
 // (ADR-0010). The image build passes both URLs; a local build gets the
 // placeholders.
+// Analytics (ADR-0010): the image build passes the Umami tracker and the id of
+// this site in it; a build without them loads no tracker.
+const analytics =
+  process.env.ANALYTICS_SCRIPT && process.env.DOCS_ANALYTICS_ID
+    ? [
+        {
+          tag: 'script',
+          attrs: {
+            defer: true,
+            src: process.env.ANALYTICS_SCRIPT,
+            'data-website-id': process.env.DOCS_ANALYTICS_ID,
+          },
+        },
+      ]
+    : [];
+
 export default defineConfig({
   site: process.env.DOCS_SITE ?? 'https://doc.tactical-ddd.example',
   outDir: '../../dist/apps/docs',
@@ -36,6 +52,7 @@ export default defineConfig({
         en: '@tactical-ddd',
         ru: '@tactical-ddd',
       },
+      head: analytics,
       description:
         'Tactical Domain-Driven Design & Clean Architecture for TypeScript, React, and Vue in Nx monorepos.',
       logo: {

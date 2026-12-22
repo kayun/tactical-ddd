@@ -205,5 +205,16 @@ describe('@tactical-ddd/docs workspace boundaries and structure', () => {
     expect(dockerfile).toMatch(
       /FROM nginxinc\/nginx-unprivileged:\S+ AS runtime/,
     );
+
+    // Analytics only from the build: no tracker origin in the repository, and
+    // the policy gets the one the build passes.
+    const nginx = readFileSync(
+      path.join(workspaceRoot, 'deploy/site/nginx.conf'),
+      'utf-8',
+    );
+    expect(nginx).toMatch(/script-src [^;]*__ANALYTICS_ORIGIN__;/);
+    expect(nginx).toMatch(/connect-src [^;]*__ANALYTICS_ORIGIN__;/);
+    expect(dockerfile).toContain('ARG ANALYTICS_SCRIPT=');
+    expect(dockerfile).toContain('COPY --from=build /tmp/nginx.conf');
   });
 });

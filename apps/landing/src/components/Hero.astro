@@ -23,7 +23,7 @@ const install = 'npm i -D @tactical-ddd/nx';
     <div class="install">
       <span aria-hidden="true" class="prompt">$</span>
       <code>{install}</code>
-      <button type="button" class="copy-button" data-copy={install} data-done={t.copied} data-failed={t.copyFailed} aria-label={t.copy}>
+      <button type="button" class="copy-button" data-copy={install} data-done={t.copied} data-failed={t.copyFailed} data-umami-event="copy-install-command" aria-label={t.copy}>
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2"></rect><path d="M5 15V5a2 2 0 0 1 2-2h10"></path></svg>
       </button>
       <span class="sr-only" role="status" aria-live="polite"></span>

@@ -48,3 +48,7 @@ The project has a landing page on its own host and the documentation on a `doc.`
 - [ADR-0001](./0001-astro-starlight-docs-site.md) — the docs site itself; this record decides how it is deployed
 - [TD-0007](../../packages/nx/adr/TD-0007-generators-own-scaffolding.md) — site tooling stays out of the published packages
 - [TD-0018](../../packages/nx/adr/TD-0018-only-the-composition-root-depends-on-core-and-infrastructure.md) — the key prohibitions the matrix marks
+
+## Amendment 2026-12-22: analytics come from the build
+
+Both sites can load a cookie-free Umami tracker. The image build takes `ANALYTICS_SCRIPT` (the tracker's URL) and `LANDING_ANALYTICS_ID` / `DOCS_ANALYTICS_ID` (each site's id in it) as build arguments, like the site URLs: the analytics host is part of the private deployment and appears nowhere in this repository. The Dockerfile writes the tracker's origin into `script-src` and `connect-src` of the content security policy; a build without the arguments, such as a local one, loads no tracker and the policy stays self-only. The landing page reports one event, the copy of the install command.

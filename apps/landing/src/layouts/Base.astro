@@ -15,6 +15,7 @@ const alternates = [
   { lang: 'en', href: new URL('/', Astro.site) },
   { lang: 'ru', href: new URL('/ru/', Astro.site) },
 ];
+import { ANALYTICS_SCRIPT, LANDING_ANALYTICS_ID } from 'astro:env/server';
 ---
 
 <!doctype html>
@@ -27,6 +28,11 @@ const alternates = [
     <link rel="canonical" href={canonical} />
     {alternates.map((a) => <link rel="alternate" hreflang={a.lang} href={a.href} />)}
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    {
+      ANALYTICS_SCRIPT && LANDING_ANALYTICS_ID && (
+        <script is:inline defer src={ANALYTICS_SCRIPT} data-website-id={LANDING_ANALYTICS_ID} />
+      )
+    }
     <meta property="og:title" content={title} />
     <meta property="og:description" content={description} />
     <meta property="og:url" content={canonical} />
