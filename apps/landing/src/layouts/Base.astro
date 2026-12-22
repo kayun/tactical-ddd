@@ -1,21 +1,31 @@
 ---
 import '@tactical-ddd/site-theme/fonts.css';
 import '@tactical-ddd/site-theme/tokens.css';
-import type { Lang } from '../i18n';
+import { ANALYTICS_SCRIPT, LANDING_ANALYTICS_ID } from 'astro:env/server';
+import { STRINGS, type Lang } from '../i18n';
 
 interface Props {
   lang: Lang;
   title: string;
   description: string;
+  /** schema.org data of the page; a page with it is a main page. */
+  structuredData?: object;
+  /** false for pages search engines should not list, such as 404. */
+  indexable?: boolean;
 }
 
-const { lang, title, description } = Astro.props;
+const { lang, title, description, structuredData, indexable = true } = Astro.props;
 const canonical = new URL(Astro.url.pathname, Astro.site);
 const alternates = [
   { lang: 'en', href: new URL('/', Astro.site) },
   { lang: 'ru', href: new URL('/ru/', Astro.site) },
+  { lang: 'x-default', href: new URL('/', Astro.site) },
 ];
-import { ANALYTICS_SCRIPT, LANDING_ANALYTICS_ID } from 'astro:env/server';
+// Social networks take PNG only; one card per language (1200×630).
+const image = new URL(lang === 'ru' ? '/og-ru.png' : '/og.png', Astro.site);
+const locale = { en: 'en_US', ru: 'ru_RU' } as const;
+// `<` escaped so the data cannot close its own script element.
+const jsonLd = structuredData && JSON.stringify(structuredData).replace(/</g, '\\u003c');
 ---
 
 <!doctype html>
@@ -25,17 +35,43 @@ import { ANALYTICS_SCRIPT, LANDING_ANALYTICS_ID } from 'astro:env/server';
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>{title}</title>
     <meta name="description" content={description} />
-    <link rel="canonical" href={canonical} />
-    {alternates.map((a) => <link rel="alternate" hreflang={a.lang} href={a.href} />)}
+    {
+      indexable ? (
+        <>
+          <link rel="canonical" href={canonical} />
+          {alternates.map((a) => (
+            <link rel="alternate" hreflang={a.lang} href={a.href} />
+          ))}
+        </>
+      ) : (
+        <meta name="robots" content="noindex" />
+      )
+    }
+    <link rel="sitemap" href="/sitemap-index.xml" />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <meta name="theme-color" content="#f7f8fa" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#0f1320" media="(prefers-color-scheme: dark)" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="@tactical-ddd" />
+    <meta property="og:title" content={title} />
+    <meta property="og:description" content={description} />
+    <meta property="og:url" content={canonical} />
+    <meta property="og:locale" content={locale[lang]} />
+    <meta property="og:locale:alternate" content={locale[lang === 'ru' ? 'en' : 'ru']} />
+    <meta property="og:image" content={image} />
+    <meta property="og:image:type" content="image/png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content={STRINGS[lang].socialImageAlt} />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:image" content={image} />
+    <meta name="twitter:image:alt" content={STRINGS[lang].socialImageAlt} />
+    {jsonLd && <script is:inline type="application/ld+json" set:html={jsonLd} />}
     {
       ANALYTICS_SCRIPT && LANDING_ANALYTICS_ID && (
         <script is:inline defer src={ANALYTICS_SCRIPT} data-website-id={LANDING_ANALYTICS_ID} />
       )
     }
-    <meta property="og:title" content={title} />
-    <meta property="og:description" content={description} />
-    <meta property="og:url" content={canonical} />
     <!--
       The same rule as Starlight's ThemeProvider on the docs: the stored choice
       ('light' or 'dark') wins, otherwise the system preference. Runs before

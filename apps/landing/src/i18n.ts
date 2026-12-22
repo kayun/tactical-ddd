@@ -28,6 +28,7 @@ interface PackageCard {
 export interface Strings {
   title: string;
   description: string;
+  socialImageAlt: string;
   nav: { label: string; slug: string }[];
   navLabel: string;
   skip: string;
@@ -69,6 +70,7 @@ export interface Strings {
   about: {
     title: string;
     lead: string;
+    detail: string;
     items: PackageCard[];
     records: (count: number) => string;
     more: string;
@@ -116,9 +118,12 @@ const layer = (
 
 export const STRINGS: Record<Lang, Strings> = {
   en: {
-    title: '@tactical-ddd — architecture your linter enforces',
+    title:
+      '@tactical-ddd — Domain-Driven Design for Nx, enforced by your linter',
     description:
-      'Nx generators that split every bounded context into layers and write the module boundary rules for them.',
+      'Frontend architecture with Domain-Driven Design and Clean Architecture for TypeScript and JavaScript apps in an Nx monorepo. Generators scaffold bounded contexts, layers, ports and adapters, dependency injection and ESLint module boundaries for React, Vue, Lit and React Native.',
+    socialImageAlt:
+      'The @tactical-ddd mark, the line “Architecture your linter enforces” and the layers of a bounded context',
     navLabel: 'Sections',
     nav: [
       { label: 'Quick start', slug: 'getting-started/' },
@@ -133,7 +138,7 @@ export const STRINGS: Record<Lang, Strings> = {
     github: 'Repository on GitHub',
     hero: {
       title: 'Architecture your linter enforces',
-      lead: 'Nx generators split every bounded context into layers and write the module boundary rules themselves. A stray import fails',
+      lead: 'Domain-Driven Design for TypeScript frontends in an Nx monorepo. Generators split every bounded context into layers and write the ESLint module boundary rules themselves. A stray import fails',
       leadCode: 'nx lint',
       leadTail: ' instead of waiting for a review.',
       start: 'Start in five minutes',
@@ -160,7 +165,7 @@ export const STRINGS: Record<Lang, Strings> = {
       rowHeader: 'Importing layer',
     },
     layers: {
-      title: 'Layers of a context that never mix',
+      title: 'Layers of a bounded context that never mix',
       lead: [
         'The ',
         'domain',
@@ -215,7 +220,9 @@ export const STRINGS: Record<Lang, Strings> = {
     },
     about: {
       title: 'What it is',
-      lead: '@tactical-ddd is a set of Nx generators and small runtime libraries for building applications by Domain-Driven Design. The code is split by business context, such as orders or payments, and each context into layers with fixed import rules.',
+      lead: '@tactical-ddd is a set of Nx generators and small runtime libraries for frontend architecture by Domain-Driven Design and Clean Architecture. In a TypeScript monorepo the code is split by business context, such as orders or payments, and each context into layers with fixed import rules.',
+      detail:
+        'Inside a context the business logic sits in core and reaches the network, storage and the platform only through ports. Adapters implement the ports, and inversify wires both by dependency injection. A React, Vue, Lit or React Native component sees one facade.',
       items: [
         {
           name: '@tactical-ddd/nx',
@@ -223,7 +230,7 @@ export const STRINGS: Record<Lang, Strings> = {
         },
         {
           name: '@tactical-ddd/core',
-          text: 'The building blocks of the domain: Entity, AggregateRoot, the event bus and HTTP resolvers. No framework.',
+          text: 'The building blocks of the domain: Entity, AggregateRoot, ValueObject, use cases, the event bus and HTTP resolvers. Plain TypeScript, no framework.',
         },
         {
           name: 'react, vue, lit',
@@ -282,6 +289,14 @@ export const STRINGS: Record<Lang, Strings> = {
           a: 'React, React Native, Vue and Lit through --preset. With --preset=none a context gets no framework code, and --platform=node gives it Node adapters.',
         },
         {
+          q: 'How is it different from @nx/enforce-module-boundaries alone?',
+          a: 'The rule is the one Nx ships. The generators supply what it needs to be useful: they tag every library by scope, layer, context and platform, write the whole table of allowed dependencies and keep Node built-ins out of browser and domain code. You do not design or maintain the constraints by hand.',
+        },
+        {
+          q: 'TypeScript or JavaScript?',
+          a: 'The generators write TypeScript with strict mode on. The runtime packages are published as compiled JavaScript with type declarations.',
+        },
+        {
           q: 'How do I upgrade?',
           a: 'nx migrate @tactical-ddd/nx. A migration edits the workspace the way the new version expects and only adds to your boundary rule.',
           link: { label: 'Upgrading to 0.6.0', slug: 'upgrading-to-0-6-0/' },
@@ -291,9 +306,11 @@ export const STRINGS: Record<Lang, Strings> = {
     footer: { license: 'MIT licence', source: 'Source code on GitHub' },
   },
   ru: {
-    title: '@tactical-ddd — архитектура, которую проверяет линтер',
+    title: '@tactical-ddd — Domain-Driven Design для Nx под контролем линтера',
     description:
-      'Генераторы Nx раскладывают каждый ограниченный контекст на слои и сами пишут правила границ модулей.',
+      'Архитектура фронтенда по Domain-Driven Design (DDD) и чистой архитектуре для приложений на TypeScript и JavaScript в монорепозитории Nx. Генераторы создают ограниченные контексты, слои, порты и адаптеры, внедрение зависимостей и границы модулей ESLint для React, Vue, Lit и React Native.',
+    socialImageAlt:
+      'Знак @tactical-ddd, строка «Архитектура, которую проверяет линтер» и слои ограниченного контекста',
     navLabel: 'Разделы',
     nav: [
       { label: 'Быстрый старт', slug: 'getting-started/' },
@@ -308,7 +325,7 @@ export const STRINGS: Record<Lang, Strings> = {
     github: 'Репозиторий на GitHub',
     hero: {
       title: 'Архитектура, которую проверяет линтер',
-      lead: 'Генераторы Nx раскладывают каждый ограниченный контекст на слои и сами пишут правила границ модулей. Лишний импорт ломает',
+      lead: 'Domain-Driven Design для фронтенда на TypeScript в монорепозитории Nx. Генераторы раскладывают каждый ограниченный контекст на слои и сами пишут правила границ модулей для ESLint. Лишний импорт ломает',
       leadCode: 'nx lint',
       leadTail: ', а не ждёт ревью.',
       start: 'Начать за пять минут',
@@ -335,7 +352,7 @@ export const STRINGS: Record<Lang, Strings> = {
       rowHeader: 'Импортирующий слой',
     },
     layers: {
-      title: 'Слои контекста, которые не перемешаются',
+      title: 'Слои ограниченного контекста, которые не перемешаются',
       lead: [
         'Генератор ',
         'domain',
@@ -395,7 +412,9 @@ export const STRINGS: Record<Lang, Strings> = {
     },
     about: {
       title: 'Что это такое',
-      lead: '@tactical-ddd — набор генераторов Nx и небольших рантайм-библиотек для приложений по Domain-Driven Design. Код делится по бизнес-контекстам, например «заказы» и «платежи», а каждый контекст — на слои с жёсткими правилами импорта.',
+      lead: '@tactical-ddd — набор генераторов Nx и небольших рантайм-библиотек для архитектуры фронтенда по Domain-Driven Design и чистой архитектуре. В монорепозитории на TypeScript код делится по бизнес-контекстам, например «заказы» и «платежи», а каждый контекст — на слои с жёсткими правилами импорта.',
+      detail:
+        'Внутри контекста бизнес-логика живёт в core и обращается к сети, хранилищу и платформе только через порты. Адаптеры реализуют порты, а inversify связывает их внедрением зависимостей. Компонент на React, Vue, Lit или React Native видит один фасад.',
       items: [
         {
           name: '@tactical-ddd/nx',
@@ -403,7 +422,7 @@ export const STRINGS: Record<Lang, Strings> = {
         },
         {
           name: '@tactical-ddd/core',
-          text: 'Строительные блоки домена: Entity, AggregateRoot, шина событий и HTTP-ресолверы. Не зависит от фреймворка.',
+          text: 'Строительные блоки домена: Entity, AggregateRoot, ValueObject, use case, шина событий и HTTP-ресолверы. Чистый TypeScript без фреймворка.',
         },
         {
           name: 'react, vue, lit',
@@ -460,6 +479,14 @@ export const STRINGS: Record<Lang, Strings> = {
         {
           q: 'Какие фреймворки поддерживаются?',
           a: 'React, React Native, Vue и Lit через --preset. С --preset=none контекст получает код без фреймворка, а --platform=node даёт ему адаптеры для Node.',
+        },
+        {
+          q: 'Чем это отличается от одного @nx/enforce-module-boundaries?',
+          a: 'Правило то же, что поставляет Nx. Генераторы дают то, без чего оно бесполезно: размечают каждую библиотеку тегами области, слоя, контекста и платформы, пишут всю таблицу разрешённых зависимостей и не пускают встроенные модули Node в браузерный и доменный код. Проектировать и поддерживать ограничения вручную не нужно.',
+        },
+        {
+          q: 'TypeScript или JavaScript?',
+          a: 'Генераторы пишут TypeScript в строгом режиме. Рантайм-пакеты публикуются как скомпилированный JavaScript с декларациями типов.',
         },
         {
           q: 'Как обновляться?',

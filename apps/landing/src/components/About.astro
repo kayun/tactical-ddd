@@ -14,8 +14,9 @@ const t = STRINGS[lang].about;
   <div class="text">
     <h2>{t.title}</h2>
     <p class="lead">{t.lead}</p>
+    <p class="detail">{t.detail}</p>
     <p class="records">
-      {t.records(RECORD_COUNT)}
+      {t.records(RECORD_COUNT)}{' '}
       <a href={docsUrl(lang, 'adr/')}>{t.more}</a>
     </p>
   </div>
@@ -52,6 +53,7 @@ const t = STRINGS[lang].about;
     color: var(--td-ink);
     max-width: 32em;
   }
+  .detail,
   .records {
     margin: 16px 0 0;
     color: var(--td-text);

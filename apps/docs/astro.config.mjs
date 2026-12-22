@@ -27,6 +27,18 @@ const analytics =
       ]
     : [];
 
+// The social card lives on the landing page's host: one image for both sites.
+const socialImage = new URL(
+  '/og.png',
+  process.env.LANDING_SITE ?? 'https://tactical-ddd.example',
+).href;
+const social = [
+  { tag: 'meta', attrs: { property: 'og:image', content: socialImage } },
+  { tag: 'meta', attrs: { property: 'og:image:width', content: '1200' } },
+  { tag: 'meta', attrs: { property: 'og:image:height', content: '630' } },
+  { tag: 'meta', attrs: { name: 'twitter:image', content: socialImage } },
+];
+
 export default defineConfig({
   site: process.env.DOCS_SITE ?? 'https://doc.tactical-ddd.example',
   outDir: '../../dist/apps/docs',
@@ -52,9 +64,9 @@ export default defineConfig({
         en: '@tactical-ddd',
         ru: '@tactical-ddd',
       },
-      head: analytics,
+      head: [...social, ...analytics],
       description:
-        'Tactical Domain-Driven Design & Clean Architecture for TypeScript, React, and Vue in Nx monorepos.',
+        'Tactical Domain-Driven Design and Clean Architecture for TypeScript and JavaScript in Nx monorepos: bounded contexts, layers, ports and adapters, dependency injection and ESLint module boundaries for React, Vue, Lit and React Native.',
       logo: {
         light: './src/assets/logo-light.svg',
         dark: './src/assets/logo-dark.svg',

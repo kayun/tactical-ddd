@@ -8,6 +8,7 @@ import Steps from './Steps.astro';
 import Compare from './Compare.astro';
 import Faq from './Faq.astro';
 import Footer from './Footer.astro';
+import { homeStructuredData } from '../data/structured-data';
 import { STRINGS, type Lang } from '../i18n';
 
 interface Props {
@@ -16,9 +17,10 @@ interface Props {
 
 const { lang } = Astro.props;
 const t = STRINGS[lang];
+const url = new URL(Astro.url.pathname, Astro.site).href;
 ---
 
-<Base lang={lang} title={t.title} description={t.description}>
+<Base lang={lang} title={t.title} description={t.description} structuredData={homeStructuredData(lang, url)}>
   <a class="skip-link" href="#main">{t.skip}</a>
   <Header lang={lang} />
   <main id="main">

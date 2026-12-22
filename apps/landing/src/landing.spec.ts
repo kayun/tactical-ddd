@@ -48,4 +48,13 @@ describe('@tactical-ddd/landing', () => {
       expect(rules[row], row).toEqual(LAYER_RULES[row]);
     }
   });
+
+  it('ships a 1200x630 PNG social card per language', () => {
+    for (const file of ['og.png', 'og-ru.png']) {
+      const png = readFileSync(path.join(landingRoot, 'public', file));
+      expect(png.subarray(1, 4).toString('latin1')).toBe('PNG');
+      expect(png.readUInt32BE(16)).toBe(1200);
+      expect(png.readUInt32BE(20)).toBe(630);
+    }
+  });
 });

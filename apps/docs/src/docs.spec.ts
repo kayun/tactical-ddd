@@ -217,4 +217,15 @@ describe('@tactical-ddd/docs workspace boundaries and structure', () => {
     expect(dockerfile).toContain('ARG ANALYTICS_SCRIPT=');
     expect(dockerfile).toContain('COPY --from=build /tmp/nginx.conf');
   });
+
+  it('serves the same favicon as the landing page', () => {
+    expect(
+      readFileSync(path.join(docsRoot, 'public/favicon.svg'), 'utf-8'),
+    ).toBe(
+      readFileSync(
+        path.join(workspaceRoot, 'apps/landing/public/favicon.svg'),
+        'utf-8',
+      ),
+    );
+  });
 });

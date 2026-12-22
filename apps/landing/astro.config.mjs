@@ -1,5 +1,6 @@
 import { createRequire } from 'node:module';
 import { defineConfig, envField } from 'astro/config';
+import sitemap from '@astrojs/sitemap';
 
 // Astro's prerenderer imports named exports of `cookie`; the workspace hoists
 // a CommonJS major of it, so resolve the copy Astro itself depends on (the
@@ -23,6 +24,12 @@ export default defineConfig({
       },
     },
   },
+  // /sitemap-index.xml with both languages of the page as alternates.
+  integrations: [
+    sitemap({
+      i18n: { defaultLocale: 'en', locales: { en: 'en', ru: 'ru' } },
+    }),
+  ],
   i18n: {
     locales: ['en', 'ru'],
     defaultLocale: 'en',
