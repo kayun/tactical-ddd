@@ -3,11 +3,13 @@ import { packageMeta } from './package-meta.js';
 import { contractsTypesOnly } from './rules/contracts-types-only.js';
 import { coreBarrelExportsTheModule } from './rules/core-barrel-exports-the-module.js';
 import { domainImportsKernelOnly } from './rules/domain-imports-kernel-only.js';
+import { domainThrowsDomainError } from './rules/domain-throws-domain-error.js';
 import { facadeIsATypeAlias } from './rules/facade-is-a-type-alias.js';
 import { facadeRoleWithoutToken } from './rules/facade-role-without-token.js';
 import { noConfigPortInContracts } from './rules/no-config-port-in-contracts.js';
 import { noDevTimeImport } from './rules/no-dev-time-import.js';
 import { noFacadeInUseCase } from './rules/no-facade-in-use-case.js';
+import { noHttpErrorInApplication } from './rules/no-http-error-in-application.js';
 import { noLifecycleOnFacade } from './rules/no-lifecycle-on-facade.js';
 import { noReflectMetadata } from './rules/no-reflect-metadata.js';
 import { noResolverPortOutsideCore } from './rules/no-resolver-port-outside-core.js';
@@ -22,11 +24,13 @@ const plugin = {
     'contracts-types-only': contractsTypesOnly,
     'core-barrel-exports-the-module': coreBarrelExportsTheModule,
     'domain-imports-kernel-only': domainImportsKernelOnly,
+    'domain-throws-domain-error': domainThrowsDomainError,
     'facade-is-a-type-alias': facadeIsATypeAlias,
     'facade-role-without-token': facadeRoleWithoutToken,
     'no-config-port-in-contracts': noConfigPortInContracts,
     'no-dev-time-import': noDevTimeImport,
     'no-facade-in-use-case': noFacadeInUseCase,
+    'no-http-error-in-application': noHttpErrorInApplication,
     'no-lifecycle-on-facade': noLifecycleOnFacade,
     'no-reflect-metadata': noReflectMetadata,
     'no-resolver-port-outside-core': noResolverPortOutsideCore,

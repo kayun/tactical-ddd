@@ -123,6 +123,29 @@ import type { OrderDto } from 'orders-contracts'; // allowed
 
 **Opting out:** set `'@tactical-ddd/domain-imports-kernel-only': 'off'` in the config block of the library concerned (for instance a workspace that renamed its shared utils library) and record why in the workspace's `docs/adr/`. Never use an inline `eslint-disable` (TD-0028).
 
+### `@tactical-ddd/domain-throws-domain-error`
+
+The domain model of a `core` library throws `DomainError` subclasses, never a plain `Error`. It reports, with one message:
+
+- [TD-0011](https://github.com/kayun/tactical-ddd/blob/main/packages/nx/adr/TD-0011-one-primitive-per-concept.md), Signals #4, its lint clause: a `throw new Error(…)` or `throw Error(…)` in a `domain/` file, where `Error` resolves to no local binding. Declare a `DomainError` subclass (from `@tactical-ddd/core`) in `domain/` and throw it.
+
+**Where it is enabled:** the `core` layer (`core` and `core-<platform>` libraries), source files under `src/lib/domain/` only; specs, `*.testing.*` files and ESLint configs are not checked.
+
+**What it leaves alone:** the review clause of TD-0011 Signals #4 (a `DomainError` used for an infrastructure failure needs a reader, TD-0028), `TypeError`, `RangeError` and the other built-ins the bullet does not name, `globalThis.Error`, a local class or import named `Error`, an `Error` created but not thrown, a rethrown variable and files outside `domain/`.
+
+```ts
+// libs/orders/core/src/lib/domain/order.entity.ts
+throw new Error('the order has no lines'); // reported: TD-0011
+```
+
+```ts
+// libs/orders/core/src/lib/domain/order.entity.ts
+export class OrderNotPlaced extends DomainError {}
+throw new OrderNotPlaced('the order has no lines'); // allowed
+```
+
+**Opting out:** set `'@tactical-ddd/domain-throws-domain-error': 'off'` in the config block of the library concerned and record why in the workspace's `docs/adr/`. Never use an inline `eslint-disable` (TD-0028).
+
 ### `@tactical-ddd/facade-is-a-type-alias`
 
 A facade is a `type` alias, never an `interface`. It reports, with one message:
@@ -265,6 +288,35 @@ export class PlaceOrderUseCase implements UseCase<[], Promise<void>> {
 ```
 
 **Opting out:** set `'@tactical-ddd/no-facade-in-use-case': 'off'` in the config block of the library concerned and record why in the workspace's `docs/adr/`. Never use an inline `eslint-disable` (TD-0028).
+
+### `@tactical-ddd/no-http-error-in-application`
+
+HTTP stays under `infrastructure/`: the application and the domain of a `core` library see neither an `HttpError`, nor a status code, nor an HTTP client. It reports, with one message per bullet:
+
+- [TD-0027](https://github.com/kayun/tactical-ddd/blob/main/packages/nx/adr/TD-0027-the-http-boundary-interceptors-by-multi-binding-and-one-http-error.md), Signals #5: under `application/`, the `HttpError` import specifier and every other `HttpError` identifier or type reference, and every status check. Map the `HttpError` to a failure the port declares in the resolver under `infrastructure/`, or handle it in an `HttpInterceptor` under `infrastructure/interceptors/`.
+- [TD-0016](https://github.com/kayun/tactical-ddd/blob/main/packages/nx/adr/TD-0016-one-resolver-per-endpoint.md), Signals #4, its lint clause: a status check under `domain/`, and, under `application/` or `domain/`, an import (type-only included), `export … from`, `export * from` or string `import()` of an HTTP client package — `axios`, `ky`, `got`, `node-fetch`, `undici`, `superagent`, `cross-fetch`, `ofetch`, `@angular/common/http` or a subpath of one — or a call of a global `fetch` (no local binding) or of `globalThis.fetch`. Keep the HTTP call and its status codes in an `HttpResolver` under `infrastructure/resolvers/`; the domain throws a `DomainError` subclass.
+
+Under `application/`, a status check is `===`, `!==`, `==` or `!=` with a `.status` member on either side; `>=`, `<=`, `>` or `<` with `.status` or the identifier `status` on either side; an equality with an integer literal from 100 to 599 on either side; or a `switch` over `.status`/`status` or with such a literal as a `case` label (reported once, on the discriminant). Under `domain/`, where TD-0016 Signals #4 names a status code and not an entity's own `status` field, it is only a `.status` or `status` operand compared with an integer literal from 100 to 599, or a `switch` over `.status`/`status` with such a literal as a `case` label; `this.status === 'shipped'` and `lines.length === 100` are left alone.
+
+**Precedence:** under `application/` a status check matches both bullets; TD-0027 Signals #5 is the specific one for that folder, so the node is reported once, citing TD-0027.
+
+**Where it is enabled:** the `core` layer (`core` and `core-<platform>` libraries), source files under `src/lib/application/` and `src/lib/domain/` only; specs, `*.testing.*` files and ESLint configs are not checked.
+
+**What it leaves alone:** `infrastructure/` (resolvers, interceptors, adapters) and every other folder, the url clause of TD-0016 Signals #4 (review, TD-0028), `HttpError` under `domain/` (TD-0016 Signals #4 names no error class), a relational comparison with a literal and no `status` operand (`items.length > 100`), and a local function named `fetch`. The client list is fixed in the rule; a new client is a change of the rule.
+
+```ts
+// libs/orders/core/src/lib/application/use-cases/place-order.use-case.ts
+if (error instanceof HttpError && error.status === 401) {
+} // reported twice: TD-0027
+```
+
+```ts
+// libs/orders/core/src/lib/infrastructure/resolvers/place-order.resolver.ts
+if (error instanceof HttpError && error.status === 401) {
+} // allowed
+```
+
+**Opting out:** set `'@tactical-ddd/no-http-error-in-application': 'off'` in the config block of the library concerned and record why in the workspace's `docs/adr/`. Never use an inline `eslint-disable` (TD-0028).
 
 ### `@tactical-ddd/no-lifecycle-on-facade`
 
