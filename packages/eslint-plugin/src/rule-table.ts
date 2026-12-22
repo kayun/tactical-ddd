@@ -325,6 +325,15 @@ export const RULE_TABLE: Readonly<Record<string, RuleTableRow>> = {
       'application',
     ],
   },
+  'platform-free-layers': {
+    cites: [
+      { record: 'TD-0020', signals: [5, 10] },
+      { record: 'TD-0004', signals: [6] },
+      { record: 'TD-0025', signals: [4] },
+      { record: 'TD-0026', signals: [2] },
+    ],
+    layers: ['contracts', 'ports', 'core', 'infrastructure'],
+  },
   'ports-types-only': {
     cites: [
       { record: 'TD-0024', signals: [6] },

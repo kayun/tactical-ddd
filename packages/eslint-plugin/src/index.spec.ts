@@ -54,6 +54,7 @@ describe('@tactical-ddd/eslint-plugin', () => {
       'no-testing-import-in-source',
       'no-use-case-in-adapter',
       'one-event-bus',
+      'platform-free-layers',
       'ports-types-only',
       'token-key-names-its-owner',
       'token-typed-as-service-token',

@@ -1007,6 +1007,42 @@ container.bind(EventBus.$).toConstantValue(bus); // allowed
 
 **Opting out:** set `'@tactical-ddd/one-event-bus': 'off'` in the config block of the library or application concerned and record why in the workspace's `docs/adr/`. Never use an inline `eslint-disable` (TD-0028).
 
+### `@tactical-ddd/platform-free-layers`
+
+The layers every platform loads — `contracts`, `ports`, `core` and the unsuffixed `libs/shared/infrastructure` — import no platform SDK, driver, HTTP client or `infrastructure-*` library, and a port names no platform or driver type. It reports, with one message per bullet:
+
+- [TD-0020](https://github.com/kayun/tactical-ddd/blob/main/packages/nx/adr/TD-0020-platform-specific-layers-are-separate-libraries.md), Signals #5: `react-native`, `react-dom`, `lit`, `vue` or a package whose name, without its scope, contains `-infrastructure-` (`@acme/orders-infrastructure-node`), imported in a file under `src/` of a `contracts` or `ports` library, or `react-dom`, `lit`, `vue` or an `infrastructure-*` package in a file under `src/` of a `core` library. Move it to an `infrastructure-<platform>` library behind a port.
+- [TD-0020](https://github.com/kayun/tactical-ddd/blob/main/packages/nx/adr/TD-0020-platform-specific-layers-are-separate-libraries.md), Signals #10: in a file under `src/` of a `ports` library or of `libs/shared/contracts`, a type reference to `Buffer` or `File` that the file neither declares nor imports, a type-only `import`/`export … from` of a driver (`import type`, or inline `type` specifiers only), or an `import('<driver>')` type; in `libs/shared/contracts`, any import of a driver, value imports included. Declare a platform-free type in the port; the adapter converts.
+- [TD-0004](https://github.com/kayun/tactical-ddd/blob/main/packages/nx/adr/TD-0004-inward-dependencies-inside-core.md), Signals #6: `react-native` or a driver imported in any file of a `core` library. Put the adapter in `libs/<context>/infrastructure-<platform>`.
+- [TD-0025](https://github.com/kayun/tactical-ddd/blob/main/packages/nx/adr/TD-0025-a-port-and-its-adapter-have-one-placement-table.md), Signals #4, its shared infrastructure half: `node:`, `react-native`, `react-dom` or a driver imported in a file of `libs/shared/infrastructure`. Move it to `libs/shared/infrastructure-<platform>`. The bullet's `core` half is reported under TD-0004 #6 or TD-0020 #5, the bullets written for `core`.
+- [TD-0026](https://github.com/kayun/tactical-ddd/blob/main/packages/nx/adr/TD-0026-the-shared-kernel-scaffolds-a-fetch-http-transport.md), Signals #2: `node:` or an HTTP client (`axios`, `ky`, `got`, `node-fetch`, `undici`, `superagent`, `cross-fetch`, `ofetch`, `@angular/common/http`) imported in `fetch-http-transport.adapter.ts` of `libs/shared/infrastructure`. The transport calls the global `fetch` only. A driver, `react-native` or `react-dom` in that file is reported under TD-0025 #4.
+
+Each import is reported once, with the record its path chooses first and its specifier second. The specifiers read are those of `import` (type-only included), `export … from`, `export * from`, a string-literal `import()`, an `import('…')` type and `import x = require('…')`.
+
+The drivers are a fixed list: `pg`, `pg-promise`, `mysql`, `mysql2`, `mongodb`, `mongoose`, `redis`, `ioredis`, `better-sqlite3`, `sqlite3`, `@prisma/client`, `typeorm`, `knex`, `sequelize`, `drizzle-orm`, `@aws-sdk/client-s3`, `@google-cloud/storage` and `@azure/storage-blob`, each with its subpaths. A new driver is a change of the rule, not an option.
+
+**Where it is enabled:** the `contracts`, `ports`, `core` and `infrastructure` layers. In `infrastructure` the rule checks only `libs/shared/infrastructure`, the shared library without a platform suffix. Specs and `*.testing.*` files are checked, since no bullet exempts them. ESLint configs are not checked.
+
+**What it leaves alone:** `node:` in `core`, `contracts` and `ports`, which the generated `no-restricted-imports` `node:*` block already reports (TD-0021); every `infrastructure-<platform>` library and every other suffixed library; a value import of a driver in `ports` (`@tactical-ddd/ports-types-only`'s); an HTTP client, `lit` or `vue` in a shared infrastructure file other than the fetch transport; `Buffer` and `File` in the contracts of a context; a `Buffer` or `File` the file declares or imports itself; relative paths; and packages such as `@acme/shared-infrastructure`. An entity or value object that imports a driver under `core/src/lib/domain/` may also be reported by `@tactical-ddd/domain-imports-kernel-only` (TD-0004 #2): that is another bullet, and each report still names one record.
+
+```ts
+// libs/orders/core/src/lib/infrastructure/orders.repository.ts
+import { Pool } from 'pg'; // reported: TD-0004
+// libs/orders/ports/src/lib/draft-storage.port.ts
+export type DraftStoragePort = Readonly<{ save(data: Buffer): Promise<void> }>; // reported: TD-0020
+```
+
+```ts
+// libs/orders/infrastructure-node/src/lib/pg-orders.adapter.ts
+import { Pool } from 'pg'; // allowed
+// libs/orders/ports/src/lib/draft-storage.port.ts
+export type DraftStoragePort = Readonly<{
+  save(data: Uint8Array): Promise<void>;
+}>; // allowed
+```
+
+**Opting out:** set `'@tactical-ddd/platform-free-layers': 'off'` in the config block of the library concerned and record why in the workspace's `docs/adr/`. Never use an inline `eslint-disable` (TD-0028).
+
 ### `@tactical-ddd/ports-types-only`
 
 A `ports` library holds port types and their `$` tokens only. It reports, with one message per bullet:

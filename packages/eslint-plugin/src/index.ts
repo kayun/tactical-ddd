@@ -36,6 +36,7 @@ import { noRuntimePlatformSwitch } from './rules/no-runtime-platform-switch.js';
 import { noTestingImportInSource } from './rules/no-testing-import-in-source.js';
 import { noUseCaseInAdapter } from './rules/no-use-case-in-adapter.js';
 import { oneEventBus } from './rules/one-event-bus.js';
+import { platformFreeLayers } from './rules/platform-free-layers.js';
 import { portsTypesOnly } from './rules/ports-types-only.js';
 import { tokenKeyNamesItsOwner } from './rules/token-key-names-its-owner.js';
 import { tokenTypedAsServiceToken } from './rules/token-typed-as-service-token.js';
@@ -81,6 +82,7 @@ const plugin = {
     'no-testing-import-in-source': noTestingImportInSource,
     'no-use-case-in-adapter': noUseCaseInAdapter,
     'one-event-bus': oneEventBus,
+    'platform-free-layers': platformFreeLayers,
     'ports-types-only': portsTypesOnly,
     'token-key-names-its-owner': tokenKeyNamesItsOwner,
     'token-typed-as-service-token': tokenTypedAsServiceToken,
