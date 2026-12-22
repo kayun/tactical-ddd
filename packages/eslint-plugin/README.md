@@ -463,6 +463,47 @@ container.load(ordersFeaturesModule); // allowed
 
 **Opting out:** set `'@tactical-ddd/module-spec-loads-its-sibling': 'off'` in the config block of the library concerned and record why in the workspace's `docs/adr/`. Never use an inline `eslint-disable` (TD-0028).
 
+### `@tactical-ddd/no-bus-in-repository`
+
+A repository writes; announcing the write is the use case's job. It reports, with one message:
+
+- [TD-0015](https://github.com/kayun/tactical-ddd/blob/main/packages/nx/adr/TD-0015-announcing-is-not-part-of-the-write.md), Signals #1: in a repository class, a constructor parameter (a parameter property included) typed `EventBus` or `EventBus<…>`, or injected with `@inject(EventBus.$)`, reported once per parameter; and every `.publish(…)` or `.publishAll(…)` call inside its `save` method or `save` arrow property, a transaction callback included. `EventBus` is the name imported from `@tactical-ddd/core` or from a contracts package (a bare specifier whose last segment ends in `contracts`, such as `@org/shared-contracts`), under any local name. A class is a repository when its name ends in `Repository` or `RepositoryAdapter`, or when it `implements` a type named `Repository` or ending in `Repository` or `RepositoryPort` ([TD-0012](https://github.com/kayun/tactical-ddd/blob/main/packages/nx/adr/TD-0012-what-a-repository-is.md) names the port `<X>RepositoryPort`).
+
+**Where it is enabled:** the `core` and `infrastructure` layers, where a repository port's adapter lives, specs and `*.testing.*` files included: an in-memory repository that publishes from `save` would hide a use case that forgets to. ESLint configs are not checked.
+
+**What it leaves alone:** a use case that injects `EventBus.$` and calls `publishAll` after `await repository.save(…)` (TD-0015, Decision); an outbox adapter that drains `pullEvents()` into its store inside `save`; `publish` in a repository method other than `save` or in a class nested inside `save`; an `EventBus` imported from elsewhere, declared locally, or reached through a namespace (`core.EventBus`); and a class that is a repository only through `extends`.
+
+```ts
+// libs/orders/core/src/lib/infrastructure/adapters/order-repository.adapter.ts
+export class OrderRepositoryAdapter implements OrderRepositoryPort {
+  constructor(
+    @inject(EventBus.$) private readonly bus: EventBus<OrdersEvent>, // reported: TD-0015
+  ) {}
+  async save(order: Order): Promise<void> {
+    await this.store.put(order);
+    this.bus.publishAll(order.pullEvents()); // reported: TD-0015
+  }
+}
+```
+
+```ts
+// libs/orders/core/src/lib/application/place-order.use-case.ts
+export class PlaceOrderUseCase {
+  constructor(
+    @inject(OrderRepositoryPort.$)
+    private readonly repository: OrderRepositoryPort,
+    @inject(EventBus.$) private readonly bus: EventBus<OrdersEvent>, // allowed
+  ) {}
+  async execute(command: PlaceOrder): Promise<void> {
+    const order = Order.place(command);
+    await this.repository.save(order);
+    this.bus.publishAll(order.pullEvents()); // allowed
+  }
+}
+```
+
+**Opting out:** set `'@tactical-ddd/no-bus-in-repository': 'off'` in the config block of the library concerned and record why in the workspace's `docs/adr/`. Never use an inline `eslint-disable` (TD-0028).
+
 ### `@tactical-ddd/no-bus-subclass`
 
 The kernel's event bus is used as it is, behind the port it implements. It reports, with one message per clause:

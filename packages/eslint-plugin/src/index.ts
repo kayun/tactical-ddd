@@ -16,6 +16,7 @@ import { injectEveryConstructorParameter } from './rules/inject-every-constructo
 import { interceptorsBoundByTheModule } from './rules/interceptors-bound-by-the-module.js';
 import { loadableByConstructors } from './rules/loadable-by-constructors.js';
 import { moduleSpecLoadsItsSibling } from './rules/module-spec-loads-its-sibling.js';
+import { noBusInRepository } from './rules/no-bus-in-repository.js';
 import { noBusSubclass } from './rules/no-bus-subclass.js';
 import { noConfigPortInContracts } from './rules/no-config-port-in-contracts.js';
 import { noContainerInFeatures } from './rules/no-container-in-features.js';
@@ -55,6 +56,7 @@ const plugin = {
     'interceptors-bound-by-the-module': interceptorsBoundByTheModule,
     'loadable-by-constructors': loadableByConstructors,
     'module-spec-loads-its-sibling': moduleSpecLoadsItsSibling,
+    'no-bus-in-repository': noBusInRepository,
     'no-bus-subclass': noBusSubclass,
     'no-config-port-in-contracts': noConfigPortInContracts,
     'no-container-in-features': noContainerInFeatures,

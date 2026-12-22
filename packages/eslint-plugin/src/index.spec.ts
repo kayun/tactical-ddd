@@ -34,6 +34,7 @@ describe('@tactical-ddd/eslint-plugin', () => {
       'interceptors-bound-by-the-module',
       'loadable-by-constructors',
       'module-spec-loads-its-sibling',
+      'no-bus-in-repository',
       'no-bus-subclass',
       'no-config-port-in-contracts',
       'no-container-in-features',

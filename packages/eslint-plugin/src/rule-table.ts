@@ -170,6 +170,10 @@ export const RULE_TABLE: Readonly<Record<string, RuleTableRow>> = {
       'utils',
     ],
   },
+  'no-bus-in-repository': {
+    cites: [{ record: 'TD-0015', signals: [1] }],
+    layers: ['core', 'infrastructure'],
+  },
   'no-bus-subclass': {
     cites: [{ record: 'TD-0022', signals: [5] }],
     layers: [
