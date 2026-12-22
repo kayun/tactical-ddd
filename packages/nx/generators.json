@@ -3,7 +3,7 @@
     "shared-kernel": {
       "factory": "./src/generators/shared-kernel/shared-kernel",
       "schema": "./src/generators/shared-kernel/schema.json",
-      "description": "Shared kernel domain"
+      "description": "Scaffold the business-agnostic shared kernel (scope:shared, no domain tag) under --directory (default libs/shared): contracts (the HttpTransport, HttpInterceptor and EventBus types with their $ tokens), utils, and infrastructure (FetchHttpTransport and its FetchHttpTransportConfigPort, written only when the run creates the library). With --platforms=node|web|native it adds infrastructure-<platform> (a shared<Platform>InfrastructureModule and its spec) and, for web and native, ui-<platform>, tagged platform:<platform>. Never rewrites an existing library; a second run adds only missing platform libraries. Run it before domain and the resolver, interceptor and event generators"
     },
     "init": {
       "factory": "./src/generators/init/init",
@@ -13,7 +13,7 @@
     "domain": {
       "factory": "./src/generators/domain/domain",
       "schema": "./src/generators/domain/schema.json",
-      "description": "Scaffold a bounded business domain (contracts/core/ui/features layers) with scope/type tags and per-domain cross-domain import isolation"
+      "description": "Scaffold a bounded context under --directory (e.g. libs/<name>; tags scope:domain, domain:<name>, type:<layer>). --layers picks contracts, ports, core, ui, features, infrastructure (default contracts,core): contracts holds the <Name>Facade interface and its $ token; ports holds port types and tokens only; core holds the facade, <name>CoreModule with start<Name> and the module spec; features (preset react, react-native, vue or lit) holds <name>FeaturesModule and the use<Name>Facade hook, composable or Lit controller. --platform node|web|native suffixes ui and features as <layer>-<platform> and tags them platform:<platform>; omitted or preset keeps them unsuffixed with the preset's platform; infrastructure is always infrastructure-<platform> with <name><Platform>InfrastructureModule and its spec. A run that writes infrastructure creates ports when missing, and core or framework features create contracts when missing. Never rewrites an existing library; adds per-domain cross-domain import isolation to the module-boundary rule"
     },
     "agents-context-sync": {
       "factory": "./src/generators/agents-context-sync/agents-context-sync",
