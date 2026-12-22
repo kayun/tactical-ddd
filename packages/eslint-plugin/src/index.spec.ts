@@ -20,6 +20,7 @@ describe('@tactical-ddd/eslint-plugin', () => {
     expect(Object.keys(plugin.rules)).toEqual([
       'contracts-types-only',
       'core-barrel-exports-the-module',
+      'domain-imports-kernel-only',
       'facade-is-a-type-alias',
       'facade-role-without-token',
       'no-config-port-in-contracts',
@@ -28,6 +29,7 @@ describe('@tactical-ddd/eslint-plugin', () => {
       'no-lifecycle-on-facade',
       'no-reflect-metadata',
       'no-resolver-port-outside-core',
+      'no-use-case-in-adapter',
       'ports-types-only',
       'token-key-names-its-owner',
       'token-typed-as-service-token',

@@ -91,6 +91,38 @@ export * from './lib/orders-core.module'; // allowed
 
 **Opting out:** set `'@tactical-ddd/core-barrel-exports-the-module': 'off'` in the config block of the library concerned and record why in the workspace's `docs/adr/`. Never use an inline `eslint-disable` (TD-0028).
 
+### `@tactical-ddd/domain-imports-kernel-only`
+
+The domain model of a `core` library imports nothing from outside the library but the kernel, types from contracts and the shared utils. It reports, with one message:
+
+- [TD-0004](https://github.com/kayun/tactical-ddd/blob/main/packages/nx/adr/TD-0004-inward-dependencies-inside-core.md), Signals #2: a `domain/` file that imports, re-exports or `import()`s a specifier that is none of the accepted forms below — a client library, `node:*`, the shared infrastructure, a value from contracts. Put the I/O behind a port in `application/ports/` and its adapter under `infrastructure/`.
+
+**Where it is enabled:** the `core` layer (`core` and `core-<platform>` libraries), source files under `src/lib/domain/` only; specs, `*.testing.*` files and ESLint configs are not checked. The folder decides, never a `*.entity.ts` file name.
+
+**Accepted specifiers:** the rule decides from the specifier alone — no tsconfig paths, no project graph (TD-0028):
+
+- (a) a relative path (`./…`, `../…`) that, resolved against the file's directory, stays inside the library root (`../application/ports/…` included);
+- (b) `@tactical-ddd/core` or one of its subpaths;
+- (c) a type-only import or re-export (`import type`, every specifier an inline `type`, `export type … from`, `export type *`) from a specifier whose last segment ends `contracts` (`orders-contracts`, `@org/shared-contracts`); an `import()` is never type-only;
+- (d) a specifier whose last segment is `shared-utils` (`shared-utils`, `@org/shared-utils`), the alias the `shared-kernel` generator writes; a deep `shared-utils/x` import is reported.
+
+An absolute path and a relative path climbing out of the library root are reported. A `node:*` import is reported here through Signals #2, whatever another rule says about it.
+
+**What it leaves alone:** `require()`, an `import()` whose source is not a string literal, imports between folders of the same library (TD-0004 Signals #1, `no-restricted-imports`) and files outside `domain/`.
+
+```ts
+// libs/orders/core/src/lib/domain/order.entity.ts
+import { injectable } from 'inversify'; // reported: TD-0004
+```
+
+```ts
+// libs/orders/core/src/lib/domain/order.entity.ts
+import { AggregateRoot } from '@tactical-ddd/core'; // allowed
+import type { OrderDto } from 'orders-contracts'; // allowed
+```
+
+**Opting out:** set `'@tactical-ddd/domain-imports-kernel-only': 'off'` in the config block of the library concerned (for instance a workspace that renamed its shared utils library) and record why in the workspace's `docs/adr/`. Never use an inline `eslint-disable` (TD-0028).
+
 ### `@tactical-ddd/facade-is-a-type-alias`
 
 A facade is a `type` alias, never an `interface`. It reports, with one message:
@@ -315,6 +347,28 @@ export const SignInPort = {
 ```
 
 **Opting out:** set `'@tactical-ddd/no-resolver-port-outside-core': 'off'` in the config block of the library concerned and record why in the workspace's `docs/adr/`. Never use an inline `eslint-disable` (TD-0028).
+
+### `@tactical-ddd/no-use-case-in-adapter`
+
+An adapter under `infrastructure/` does not import the use cases of its own library. It reports, with one message:
+
+- [TD-0004](https://github.com/kayun/tactical-ddd/blob/main/packages/nx/adr/TD-0004-inward-dependencies-inside-core.md), Signals #5: an `infrastructure/` file that imports (type-only included), re-exports or `import()`s a relative specifier which, resolved against the file's directory, is `<root>/src/lib/application/use-cases` or a path below it — a driving port's implementation filed as an adapter. Move the class to `application/` beside the facade; an adapter holds a wire format, a storage layout, a protocol or an SDK call.
+
+**Where it is enabled:** the `core` layer (`core` and `core-<platform>` libraries), source files under `src/lib/infrastructure/` only; specs, `*.testing.*` files and ESLint configs are not checked. It decides from the specifier alone — no tsconfig paths, no project graph (TD-0028).
+
+**What it leaves alone:** bare specifiers (an own-alias import is `@nx/enforce-module-boundaries`'s job), absolute paths, `require()`, an `import()` whose source is not a string literal, the other folders of `application/` (`ports/`) and files outside `infrastructure/`.
+
+```ts
+// libs/orders/core/src/lib/infrastructure/place-order.adapter.ts
+import { PlaceOrderUseCase } from '../application/use-cases/place-order.use-case'; // reported: TD-0004
+```
+
+```ts
+// libs/orders/core/src/lib/infrastructure/payment.adapter.ts
+import type { PaymentPort } from '../application/ports/payment.port'; // allowed
+```
+
+**Opting out:** set `'@tactical-ddd/no-use-case-in-adapter': 'off'` in the config block of the library concerned and record why in the workspace's `docs/adr/`. Never use an inline `eslint-disable` (TD-0028).
 
 ### `@tactical-ddd/ports-types-only`
 

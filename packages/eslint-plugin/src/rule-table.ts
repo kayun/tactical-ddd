@@ -60,6 +60,10 @@ export const RULE_TABLE: Readonly<Record<string, RuleTableRow>> = {
     ],
     layers: ['core'],
   },
+  'domain-imports-kernel-only': {
+    cites: [{ record: 'TD-0004', signals: [2] }],
+    layers: ['core'],
+  },
   'facade-is-a-type-alias': {
     cites: [{ record: 'TD-0002', signals: [6] }],
     layers: ['contracts'],
@@ -112,6 +116,10 @@ export const RULE_TABLE: Readonly<Record<string, RuleTableRow>> = {
   'no-resolver-port-outside-core': {
     cites: [{ record: 'TD-0025', signals: [3] }],
     layers: ['contracts', 'ports'],
+  },
+  'no-use-case-in-adapter': {
+    cites: [{ record: 'TD-0004', signals: [5] }],
+    layers: ['core'],
   },
   'ports-types-only': {
     cites: [

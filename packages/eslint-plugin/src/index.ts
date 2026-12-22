@@ -2,6 +2,7 @@ import type { TSESLint } from '@typescript-eslint/utils';
 import { packageMeta } from './package-meta.js';
 import { contractsTypesOnly } from './rules/contracts-types-only.js';
 import { coreBarrelExportsTheModule } from './rules/core-barrel-exports-the-module.js';
+import { domainImportsKernelOnly } from './rules/domain-imports-kernel-only.js';
 import { facadeIsATypeAlias } from './rules/facade-is-a-type-alias.js';
 import { facadeRoleWithoutToken } from './rules/facade-role-without-token.js';
 import { noConfigPortInContracts } from './rules/no-config-port-in-contracts.js';
@@ -10,6 +11,7 @@ import { noFacadeInUseCase } from './rules/no-facade-in-use-case.js';
 import { noLifecycleOnFacade } from './rules/no-lifecycle-on-facade.js';
 import { noReflectMetadata } from './rules/no-reflect-metadata.js';
 import { noResolverPortOutsideCore } from './rules/no-resolver-port-outside-core.js';
+import { noUseCaseInAdapter } from './rules/no-use-case-in-adapter.js';
 import { portsTypesOnly } from './rules/ports-types-only.js';
 import { tokenKeyNamesItsOwner } from './rules/token-key-names-its-owner.js';
 import { tokenTypedAsServiceToken } from './rules/token-typed-as-service-token.js';
@@ -19,6 +21,7 @@ const plugin = {
   rules: {
     'contracts-types-only': contractsTypesOnly,
     'core-barrel-exports-the-module': coreBarrelExportsTheModule,
+    'domain-imports-kernel-only': domainImportsKernelOnly,
     'facade-is-a-type-alias': facadeIsATypeAlias,
     'facade-role-without-token': facadeRoleWithoutToken,
     'no-config-port-in-contracts': noConfigPortInContracts,
@@ -27,6 +30,7 @@ const plugin = {
     'no-lifecycle-on-facade': noLifecycleOnFacade,
     'no-reflect-metadata': noReflectMetadata,
     'no-resolver-port-outside-core': noResolverPortOutsideCore,
+    'no-use-case-in-adapter': noUseCaseInAdapter,
     'ports-types-only': portsTypesOnly,
     'token-key-names-its-owner': tokenKeyNamesItsOwner,
     'token-typed-as-service-token': tokenTypedAsServiceToken,
