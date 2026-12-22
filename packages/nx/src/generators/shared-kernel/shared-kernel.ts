@@ -31,6 +31,7 @@ import {
 import { applyJestConfigNodeTypes } from '../../utils/jest-config-types';
 import { applyContainerJestTransform } from '../../utils/jest-container-transform';
 import { applyPassWithNoTests } from '../../utils/pass-with-no-tests';
+import { moduleSpecRunnerImport } from '../../utils/module-spec';
 import { applyNodeBuiltinsBlockOrWarn } from '../../utils/eslint-module-boundaries';
 import { addDomLibToTsConfig } from '../../utils/dom-lib';
 import {
@@ -453,6 +454,9 @@ async function generateInfrastructurePlatform(
   applyJestConfigNodeTypes(tree, root);
 
   const type = resolveLibraryModuleFormat(tree, root);
+  // A module, its spec and the barrel (TD-0020, ADR-0018): the spec takes the
+  // place of the deleted sample one, so no `passWithNoTests`.
+  const runnerImport = moduleSpecRunnerImport(tree, root);
 
   tree.delete(`${root}/src/lib/shared-${base}.ts`);
   tree.delete(`${root}/src/lib/shared-${base}.spec.ts`);
@@ -466,9 +470,15 @@ async function generateInfrastructurePlatform(
       contractsPackage: sharedLibraryName(options, 'contracts'),
       prefix: options.prefix ?? '',
       esm: type === ModuleFormat.EsModule,
+      runnerImport: runnerImport ?? '',
     },
     { overwriteStrategy: OverwriteStrategy.Overwrite },
   );
+  // A library without a test runner has no spec tsconfig and no test
+  // target: the spec would be linted and built as a source file.
+  if (runnerImport === undefined) {
+    tree.delete(`${root}/src/lib/shared-${base}.module.spec.ts`);
+  }
 
   // The module imports the container and nothing else, so that is the one
   // dependency `@nx/dependency-checks` expects declared (TD-0017).
@@ -484,8 +494,6 @@ async function generateInfrastructurePlatform(
   if (installTransform) {
     tasks.push(installTransform);
   }
-  // A module and its barrel, no spec (TD-0020, ADR-0018).
-  applyPassWithNoTests(tree, root);
 
   applyPlatformLintRules(tree, options, root, platform);
 

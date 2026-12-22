@@ -1,0 +1,19 @@
+<% if (runnerImport) { -%>
+import { describe, expect, it } from '<%= runnerImport %>';
+
+<% } -%>
+import { Container } from 'inversify';
+
+import { <%= propertyName %><%= platformClassName %>InfrastructureModule } from './<%= name %>-infrastructure-<%= platform %>.module<% if (esm) { %>.js<% } %>';
+
+// A test fixture, not a second composition root: the application's one
+// container lives in the app (TD-0017).
+describe('<%= propertyName %><%= platformClassName %>InfrastructureModule', () => {
+  it('loads into a container', () => {
+    const container = new Container();
+
+    expect(() => container.load(<%= propertyName %><%= platformClassName %>InfrastructureModule)).not.toThrow();
+    // Each binding added to the module later gets a line here resolving it:
+    //   expect(container.get(SomePort.$)).toBeInstanceOf(SomeAdapter);
+  });
+});

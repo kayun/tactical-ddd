@@ -23,7 +23,8 @@ import {
   PORTS_DEP_CONSTRAINT,
 } from '../init/module-boundaries';
 import type { DepConstraint } from '../../utils/eslint-module-boundaries';
-import { filesWithoutRole } from '../../utils/file-roles.testing';
+import { filesWithoutRole, hasFileRole } from '../../utils/file-roles.testing';
+import { appTestRunner } from '../../utils/app-test-runner';
 
 /** The options the stubbed framework library generators read. */
 interface StubLibraryOptions {
@@ -2851,17 +2852,18 @@ describe('domain generator', () => {
         );
       });
 
-      it('writes exactly the barrel and the module, with role suffixes (TD-0023)', async () => {
+      it('writes exactly the barrel, the module and its spec, with role suffixes (TD-0023)', async () => {
         await domainGenerator(tree, nodeOptions);
 
         const sources = Object.keys(filesUnder(`${infraRoot}/src`)).sort();
 
         expect(sources).toEqual([
           `${infraRoot}/src/index.ts`,
+          `${infraRoot}/src/lib/orders-infrastructure-node.module.spec.ts`,
           `${infraRoot}/src/lib/orders-infrastructure-node.module.ts`,
         ]);
         for (const path of sources) {
-          expect(path).toMatch(/(\/index\.ts|\.module\.ts)$/);
+          expect(path).toMatch(/(\/index\.ts|\.module(\.spec)?\.ts)$/);
         }
       });
 
@@ -3802,7 +3804,7 @@ describe('domain generator', () => {
   // `reactRuntimeDependencies` (see react-runtime.spec.ts) and the end-to-end
   // wiring (skipPackageJson + the deferral) is covered by the e2e suite.
 
-  describe('libraries without a spec (ADR-0018)', () => {
+  describe('module specs and passWithNoTests (ADR-0018)', () => {
     const TEST_CONFIG_FILES = [
       'jest.config.cts',
       'jest.config.ts',
@@ -3835,12 +3837,22 @@ describe('domain generator', () => {
     const occurrences = (content: string): number =>
       content.split('passWithNoTests').length - 1;
 
-    const SPECLESS = [
-      'libs/orders/core',
-      'libs/orders/infrastructure-node',
-      // `--platform` suffixes features (TD-0020).
-      'libs/orders/features-node',
+    /** Libraries whose template writes a module, with the spec beside it. */
+    const MODULE_SPECS = [
+      {
+        root: 'libs/orders/core',
+        spec: 'libs/orders/core/src/lib/orders-core.module.spec.ts',
+        moduleExport: 'ordersCoreModule',
+      },
+      {
+        root: 'libs/orders/infrastructure-node',
+        spec: 'libs/orders/infrastructure-node/src/lib/orders-infrastructure-node.module.spec.ts',
+        moduleExport: 'ordersNodeInfrastructureModule',
+      },
     ];
+
+    /** `features` under preset `none`: no template group, no module, no spec. */
+    const SPECLESS = 'libs/orders/features-node';
 
     describe.each(['jest', 'vitest'] as const)('with %s', (unitTestRunner) => {
       const options: DomainGeneratorSchema = {
@@ -3850,17 +3862,64 @@ describe('domain generator', () => {
         layers: ['contracts', 'core', 'features', 'infrastructure'],
       };
 
-      it('lets core, infrastructure-node and features-node pass with no tests, once', async () => {
+      it('writes a spec loading the module beside core and infrastructure-node (TD-0023)', async () => {
         await domainGenerator(tree, options);
 
-        for (const root of SPECLESS) {
-          const config = testConfig(root);
-          expect({ root, count: occurrences(config) }).toEqual({
-            root,
-            count: 1,
+        for (const { root, spec, moduleExport } of MODULE_SPECS) {
+          const content = tree.read(spec, 'utf-8') ?? '';
+
+          expect({ spec, exists: tree.exists(spec) }).toEqual({
+            spec,
+            exists: true,
           });
-          expect(config).toContain('passWithNoTests: true');
+          expect(hasFileRole(spec)).toBe(true);
+          expect(content).toContain("import { Container } from 'inversify';");
+          expect(content).toContain('new Container()');
+          expect(content).toContain(`container.load(${moduleExport})`);
+          expect(content).toContain('expect(');
+          // Each binding added later gets a line resolving it.
+          expect(content).toContain('container.get(');
+          // Imported only where the runner's API is not global.
+          expect(content.includes("from 'vitest'")).toBe(
+            appTestRunner(tree, root)?.globals === false,
+          );
         }
+        expect(filesWithoutRole(tree)).toEqual([]);
+      });
+
+      it('resolves the facade the core module binds', async () => {
+        await domainGenerator(tree, options);
+
+        const content =
+          tree.read(
+            'libs/orders/core/src/lib/orders-core.module.spec.ts',
+            'utf-8',
+          ) ?? '';
+
+        expect(content).toContain(
+          "import { OrdersFacade } from 'orders-contracts';",
+        );
+        expect(content).toContain(
+          "import { CoreOrdersFacade } from './application/orders.facade';",
+        );
+        expect(content).toContain(
+          'expect(container.get(OrdersFacade.$)).toBeInstanceOf(CoreOrdersFacade);',
+        );
+      });
+
+      it('gives passWithNoTests to features-node only, once', async () => {
+        await domainGenerator(tree, options);
+
+        for (const { root } of MODULE_SPECS) {
+          expect({ root, count: occurrences(testConfig(root)) }).toEqual({
+            root,
+            count: 0,
+          });
+        }
+        const config = testConfig(SPECLESS);
+        expect(occurrences(config)).toBe(1);
+        expect(config).toContain('passWithNoTests: true');
+        expect(tree.children(`${SPECLESS}/src/lib`)).toEqual([]);
       });
 
       it('writes no test config for contracts and ports', async () => {
@@ -3870,13 +3929,18 @@ describe('domain generator', () => {
         expect(testConfigs('libs/orders/ports')).toEqual({});
       });
 
-      it('changes no test config on a second run', async () => {
+      it('changes no test config and no module spec on a second run', async () => {
         await domainGenerator(tree, options);
-        const before = SPECLESS.map(testConfigs);
+        const roots = [SPECLESS, ...MODULE_SPECS.map(({ root }) => root)];
+        const configs = roots.map(testConfigs);
+        const specs = MODULE_SPECS.map(({ spec }) => tree.read(spec, 'utf-8'));
 
         await domainGenerator(tree, options);
 
-        expect(SPECLESS.map(testConfigs)).toEqual(before);
+        expect(roots.map(testConfigs)).toEqual(configs);
+        expect(
+          MODULE_SPECS.map(({ spec }) => tree.read(spec, 'utf-8')),
+        ).toEqual(specs);
       });
     });
 
@@ -3887,14 +3951,31 @@ describe('domain generator', () => {
         layers: ['contracts', 'core', 'infrastructure'],
       });
 
-      for (const root of [
-        'libs/orders/core',
-        'libs/orders/infrastructure-node',
-      ]) {
+      for (const { root } of MODULE_SPECS) {
         const config = testConfig(root);
-        expect(config).toContain('passWithNoTests: true');
         expect(config).toContain('transformIgnorePatterns');
+        expect(config).toContain('inversify');
         expect(config).toContain('@tactical-ddd/core');
+      }
+    });
+
+    it('writes no module spec and no test config under the runner none', async () => {
+      await domainGenerator(tree, {
+        ...baseOptions,
+        unitTestRunner: 'none',
+        platform: 'node',
+        layers: ['contracts', 'core', 'features', 'infrastructure'],
+      });
+
+      for (const { root, spec } of MODULE_SPECS) {
+        expect({ root, configs: testConfigs(root) }).toEqual({
+          root,
+          configs: {},
+        });
+        expect({ spec, exists: tree.exists(spec) }).toEqual({
+          spec,
+          exists: false,
+        });
       }
     });
 
@@ -3907,7 +3988,7 @@ describe('domain generator', () => {
       expect(occurrences(testConfig('libs/orders/ui'))).toBe(0);
     });
 
-    it('lets the features library of the lit preset pass with no tests', async () => {
+    it('writes the module spec of the lit features library, with no passWithNoTests', async () => {
       await domainGenerator(tree, {
         ...baseOptions,
         preset: 'lit',
@@ -3915,7 +3996,86 @@ describe('domain generator', () => {
         layers: ['features'],
       });
 
-      expect(occurrences(testConfig('libs/orders/features'))).toBe(1);
+      const spec =
+        'libs/orders/features/src/lib/orders-features.module.spec.ts';
+      const content = tree.read(spec, 'utf-8') ?? '';
+
+      expect(content).toContain('container.load(ordersFeaturesModule)');
+      expect(content.includes("from 'vitest'")).toBe(
+        appTestRunner(tree, 'libs/orders/features')?.globals === false,
+      );
+      expect(occurrences(testConfig('libs/orders/features'))).toBe(0);
+    });
+
+    it('writes the module spec of the react features library when its generator writes a test config', async () => {
+      mockReactLibraryGenerator.mockImplementationOnce(async (t, opts) => {
+        writeStubLibrary(t, opts);
+        t.write(
+          `${opts.directory}/jest.config.cts`,
+          "module.exports = {\n  displayName: 'orders-features',\n  preset: '../../../jest.preset.js',\n};\n",
+        );
+        return () => undefined;
+      });
+
+      await domainGenerator(tree, {
+        ...baseOptions,
+        preset: 'react',
+        layers: ['features'],
+      });
+
+      const content =
+        tree.read(
+          'libs/orders/features/src/lib/orders-features.module.spec.ts',
+          'utf-8',
+        ) ?? '';
+      expect(content).toContain('container.load(ordersFeaturesModule)');
+      expect(content).not.toContain("from 'vitest'");
+      expect(occurrences(testConfig('libs/orders/features'))).toBe(0);
+    });
+
+    it('writes the module spec of the vue features library, importing from vitest when globals are off', async () => {
+      mockVueLibraryGenerator.mockImplementationOnce(async (t, opts) => {
+        writeStubLibrary(t, opts);
+        t.write(
+          `${opts.directory}/vite.config.ts`,
+          "import { defineConfig } from 'vite';\n\nexport default defineConfig({\n  test: {\n    environment: 'jsdom',\n  },\n});\n",
+        );
+        return () => undefined;
+      });
+
+      await domainGenerator(tree, {
+        ...baseOptions,
+        preset: 'vue',
+        layers: ['features'],
+      });
+
+      const content =
+        tree.read(
+          'libs/orders/features/src/lib/orders-features.module.spec.ts',
+          'utf-8',
+        ) ?? '';
+      expect(content).toContain(
+        "import { describe, expect, it } from 'vitest';",
+      );
+      expect(content).toContain(
+        "import { ordersFeaturesModule } from './orders-features.module",
+      );
+      expect(content).toContain('container.load(ordersFeaturesModule)');
+      expect(occurrences(testConfig('libs/orders/features'))).toBe(0);
+    });
+
+    it('writes no react features spec when the library has no test config', async () => {
+      await domainGenerator(tree, {
+        ...baseOptions,
+        preset: 'react',
+        layers: ['features'],
+      });
+
+      expect(
+        tree.exists(
+          'libs/orders/features/src/lib/orders-features.module.spec.ts',
+        ),
+      ).toBe(false);
     });
   });
 });

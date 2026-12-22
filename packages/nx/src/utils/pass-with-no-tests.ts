@@ -40,8 +40,10 @@ ${indent}  // No spec yet: the test target passes until the library's first one.
 ${indent}  passWithNoTests: true,`;
 
 /**
- * Lets the test target of a library created without a spec pass (ADR-0018):
- * `passWithNoTests: true` goes into the object its `jest.config.*` exports, or
+ * Lets the test target of a library created without a spec pass (ADR-0018).
+ * A library whose template writes a `*.module.ts` gets a spec loading that
+ * module instead, so this is for the others only: `features` under preset
+ * `none`, the shared `utils` and `ui-<platform>`. `passWithNoTests: true` goes into the object its `jest.config.*` exports, or
  * into the `test` block of its `vitest.config.*` / `vite.config.*`. Only the
  * key is added: a config that already sets it, with any value, is left as it
  * is, so a second run writes nothing. A library with no test config (runner

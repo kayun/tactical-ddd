@@ -65,6 +65,7 @@ import { applyContainerJestTransform } from '../../utils/jest-container-transfor
 import { litRuntimeDependencies } from '../../utils/lit-runtime';
 import { applyJestConfigNodeTypes } from '../../utils/jest-config-types';
 import { applyPassWithNoTests } from '../../utils/pass-with-no-tests';
+import { moduleSpecRunnerImport } from '../../utils/module-spec';
 import { declareDependencies } from '../../utils/declare-dependencies';
 import { addDomLibToTsConfig } from '../../utils/dom-lib';
 import { workspacePackageRange } from '../../utils/workspace-package-range';
@@ -300,11 +301,11 @@ export async function domainGenerator(
     // `tsconfig.json`, which names no types — TypeScript 6 (Nx 24) then finds no
     // `module` in it and the test target fails before a spec runs.
     applyJestConfigNodeTypes(tree, coreRoot);
-    // The sample spec goes below and `files/core` brings none, so the test
-    // target passes with no spec until the first one (ADR-0018).
-    applyPassWithNoTests(tree, coreRoot);
 
     const type = resolveLibraryModuleFormat(tree, coreRoot);
+    // The sample spec goes below; `files/core` brings the module's spec in its
+    // place, so the library needs no `passWithNoTests` (ADR-0018).
+    const runnerImport = moduleSpecRunnerImport(tree, coreRoot);
 
     tree.delete(`${coreRoot}/src/lib/${options.name}-core.ts`);
     tree.delete(`${coreRoot}/src/lib/${options.name}-core.spec.ts`);
@@ -330,9 +331,15 @@ export async function domainGenerator(
         // import resolves with or without an organization prefix.
         contractsPackage,
         esm: type === ModuleFormat.EsModule,
+        runnerImport: runnerImport ?? '',
       },
       { overwriteStrategy: OverwriteStrategy.Overwrite },
     );
+    // A library without a test runner has no spec tsconfig and no test
+    // target: the spec would be linted and built as a source file.
+    if (runnerImport === undefined) {
+      tree.delete(`${coreRoot}/src/lib/${options.name}-core.module.spec.ts`);
+    }
 
     // The generated facade imports the domain's contracts package, so declare it
     // as a dependency — otherwise `@nx/dependency-checks` flags the core library
@@ -428,9 +435,6 @@ export async function domainGenerator(
     if (installTransform) {
       tasks.push(installTransform);
     }
-    // `scaffoldFeatures` deleted the sample spec and the templates bring none
-    // (ADR-0018). `ui` keeps the framework's sample spec, so it is not here.
-    applyPassWithNoTests(tree, featuresRoot);
   }
 
   // `writesInfrastructure` already holds both; named again so the compiler
@@ -450,10 +454,10 @@ export async function domainGenerator(
       }),
     );
     applyJestConfigNodeTypes(tree, infrastructureRoot);
-    // A module and its barrel, no spec (TD-0020, ADR-0018).
-    applyPassWithNoTests(tree, infrastructureRoot);
 
     const type = resolveLibraryModuleFormat(tree, infrastructureRoot);
+    // A module, its spec and the barrel (TD-0020, ADR-0018).
+    const runnerImport = moduleSpecRunnerImport(tree, infrastructureRoot);
     const sample = layerBaseName(
       options,
       'infrastructure',
@@ -480,9 +484,15 @@ export async function domainGenerator(
         portsPackage,
         corePackage: layerName(options, 'core'),
         esm: type === ModuleFormat.EsModule,
+        runnerImport: runnerImport ?? '',
       },
       { overwriteStrategy: OverwriteStrategy.Overwrite },
     );
+    if (runnerImport === undefined) {
+      tree.delete(
+        `${infrastructureRoot}/src/lib/${options.name}-infrastructure-${infrastructurePlatform}.module.spec.ts`,
+      );
+    }
 
     // The module imports the container (TD-0017) and nothing else, so the
     // container is all the library declares. The ports library — the sibling
@@ -939,10 +949,16 @@ function scaffoldFeatures(
 
   if (group === undefined) {
     tree.write(`${layer.root}/src/index.ts`, '');
+    // No template group, so no module and no spec: the test target passes
+    // until the library's first spec (ADR-0018).
+    applyPassWithNoTests(tree, layer.root);
     return undefined;
   }
 
   const type = resolveLibraryModuleFormat(tree, layer.root);
+  // The templates bring the module's spec in place of the deleted sample one,
+  // so the library needs no `passWithNoTests` (ADR-0018).
+  const runnerImport = moduleSpecRunnerImport(tree, layer.root);
   const substitutions = {
     name: options.name,
     className: layer.className,
@@ -950,6 +966,7 @@ function scaffoldFeatures(
     interfaceName: layer.interfaceName,
     contractsPackage: layer.contractsPackage,
     esm: type === ModuleFormat.EsModule,
+    runnerImport: runnerImport ?? '',
   };
 
   generateFiles(
@@ -959,6 +976,13 @@ function scaffoldFeatures(
     substitutions,
     { overwriteStrategy: OverwriteStrategy.Overwrite },
   );
+  // A library without a test runner has no spec tsconfig and no test
+  // target: the spec would be linted and built as a source file.
+  if (runnerImport === undefined) {
+    tree.delete(
+      `${layer.root}/src/lib/${options.name}-features.module.spec.ts`,
+    );
+  }
 
   // The module imports the container, the hook imports the bindings package
   // and the contracts package — `@nx/dependency-checks` wants all three

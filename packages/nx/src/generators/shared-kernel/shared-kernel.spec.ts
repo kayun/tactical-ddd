@@ -16,7 +16,8 @@ import { SharedKernelGeneratorSchema } from './schema';
 import { LibraryPlatform, LibraryScope, LibraryType } from '../../types';
 import { PLATFORM_DEP_CONSTRAINTS } from '../init/module-boundaries';
 import type { DepConstraint } from '../../utils/eslint-module-boundaries';
-import { filesWithoutRole } from '../../utils/file-roles.testing';
+import { filesWithoutRole, hasFileRole } from '../../utils/file-roles.testing';
+import { appTestRunner } from '../../utils/app-test-runner';
 
 // Prettier v3 ships as ESM behind a CJS shim whose top-level `import()` throws
 // under jest's VM ("dynamic import callback was invoked without
@@ -1744,10 +1745,11 @@ describe('shared-kernel generator', () => {
         );
       });
 
-      it('writes one ContainerModule and a barrel exporting only it', () => {
+      it('writes one ContainerModule, its spec and a barrel exporting only it', () => {
         const root = 'libs/shared/infrastructure-node';
 
-        expect(tree.children(`${root}/src/lib`)).toEqual([
+        expect(tree.children(`${root}/src/lib`).sort()).toEqual([
+          'shared-infrastructure-node.module.spec.ts',
           'shared-infrastructure-node.module.ts',
         ]);
         expect(tree.read(`${root}/src/index.ts`, 'utf-8')).toBe(
@@ -2181,7 +2183,7 @@ describe('shared-kernel generator', () => {
     });
   });
 
-  describe('libraries without a spec (ADR-0018)', () => {
+  describe('module specs and passWithNoTests (ADR-0018)', () => {
     const TEST_CONFIG_FILES = [
       'jest.config.cts',
       'jest.config.ts',
@@ -2214,11 +2216,18 @@ describe('shared-kernel generator', () => {
     const occurrences = (content: string): number =>
       content.split('passWithNoTests').length - 1;
 
+    const PLATFORMS = ['node', 'web', 'native'] as const;
+
+    /** Each `infrastructure-<platform>` with the module spec beside its module. */
+    const MODULE_SPECS = PLATFORMS.map((platform) => ({
+      root: `libs/shared/infrastructure-${platform}`,
+      spec: `libs/shared/infrastructure-${platform}/src/lib/shared-infrastructure-${platform}.module.spec.ts`,
+      moduleExport: `shared${platform[0]?.toUpperCase()}${platform.slice(1)}InfrastructureModule`,
+    }));
+
+    /** Libraries created with a test runner and no spec. */
     const SPECLESS = [
       'libs/shared/utils',
-      'libs/shared/infrastructure-node',
-      'libs/shared/infrastructure-web',
-      'libs/shared/infrastructure-native',
       'libs/shared/ui-web',
       'libs/shared/ui-native',
     ];
@@ -2227,8 +2236,43 @@ describe('shared-kernel generator', () => {
       const options: SharedKernelGeneratorSchema = {
         ...baseOptions,
         unitTestRunner,
-        platforms: ['node', 'web', 'native'],
+        platforms: [...PLATFORMS],
       };
+
+      it('writes a spec loading the module beside each infrastructure-<platform> module (TD-0023)', async () => {
+        await sharedKernelGenerator(tree, options);
+
+        for (const { root, spec, moduleExport } of MODULE_SPECS) {
+          const content = tree.read(spec, 'utf-8') ?? '';
+
+          expect({ spec, exists: tree.exists(spec) }).toEqual({
+            spec,
+            exists: true,
+          });
+          expect(hasFileRole(spec)).toBe(true);
+          expect(content).toContain("import { Container } from 'inversify';");
+          expect(content).toContain('new Container()');
+          expect(content).toContain(`container.load(${moduleExport})`);
+          expect(content).toContain('expect(');
+          // Each binding added later gets a line resolving it.
+          expect(content).toContain('container.get(');
+          // Imported only where the runner's API is not global.
+          expect(content.includes("from 'vitest'")).toBe(
+            appTestRunner(tree, root)?.globals === false,
+          );
+        }
+      });
+
+      it('gives the module libraries no passWithNoTests', async () => {
+        await sharedKernelGenerator(tree, options);
+
+        for (const { root } of MODULE_SPECS) {
+          expect({ root, count: occurrences(testConfig(root)) }).toEqual({
+            root,
+            count: 0,
+          });
+        }
+      });
 
       it('lets every library created without a spec pass with no tests, once', async () => {
         await sharedKernelGenerator(tree, options);
@@ -2272,27 +2316,41 @@ describe('shared-kernel generator', () => {
         }
       });
 
-      it('changes no test config on a second run', async () => {
+      it('changes no test config and no module spec on a second run', async () => {
         await sharedKernelGenerator(tree, options);
-        const before = SPECLESS.map(testConfigs);
+        const roots = [...SPECLESS, ...MODULE_SPECS.map(({ root }) => root)];
+        const configs = roots.map(testConfigs);
+        const specs = MODULE_SPECS.map(({ spec }) => tree.read(spec, 'utf-8'));
 
         await sharedKernelGenerator(tree, options);
 
-        expect(SPECLESS.map(testConfigs)).toEqual(before);
+        expect(roots.map(testConfigs)).toEqual(configs);
+        expect(
+          MODULE_SPECS.map(({ spec }) => tree.read(spec, 'utf-8')),
+        ).toEqual(specs);
       });
     });
 
-    it('writes no test config under the runner none', async () => {
+    it('writes no test config and no module spec under the runner none', async () => {
       await sharedKernelGenerator(tree, {
         ...baseOptions,
         unitTestRunner: 'none',
-        platforms: ['node', 'web', 'native'],
+        platforms: [...PLATFORMS],
       });
 
-      for (const root of SPECLESS) {
+      for (const root of [
+        ...SPECLESS,
+        ...MODULE_SPECS.map(({ root }) => root),
+      ]) {
         expect({ root, configs: testConfigs(root) }).toEqual({
           root,
           configs: {},
+        });
+      }
+      for (const { spec } of MODULE_SPECS) {
+        expect({ spec, exists: tree.exists(spec) }).toEqual({
+          spec,
+          exists: false,
         });
       }
     });

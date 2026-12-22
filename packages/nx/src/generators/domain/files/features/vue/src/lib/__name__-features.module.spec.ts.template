@@ -1,0 +1,19 @@
+<% if (runnerImport) { -%>
+import { describe, expect, it } from '<%= runnerImport %>';
+
+<% } -%>
+import { Container } from 'inversify';
+
+import { <%= propertyName %>FeaturesModule } from './<%= name %>-features.module<% if (esm) { %>.js<% } %>';
+
+// A test fixture, not a second composition root: the application's one
+// container lives in the app (TD-0017).
+describe('<%= propertyName %>FeaturesModule', () => {
+  it('loads into a container', () => {
+    const container = new Container();
+
+    expect(() => container.load(<%= propertyName %>FeaturesModule)).not.toThrow();
+    // Each binding added to the module later gets a line here resolving it:
+    //   expect(container.get(CheckoutFlowFactory)).toBeInstanceOf(CheckoutFlowFactory);
+  });
+});
