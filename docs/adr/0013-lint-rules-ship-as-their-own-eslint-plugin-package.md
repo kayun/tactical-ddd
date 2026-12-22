@@ -62,9 +62,12 @@ and only when the workspace does not declare it yet. They register the plugin
 and its rules through the `@nx/eslint` AST helpers, append-only, as ADR-0012
 prescribes.
 
-**Only ESLint config files import it.** No run-time package of this repository
-and no library or application a generator writes imports
-`@tactical-ddd/eslint-plugin`.
+**Only ESLint config files import it, and `@tactical-ddd/nx` imports its rule
+table.** No run-time package of this repository and no library or application
+a generator writes imports `@tactical-ddd/eslint-plugin`. `@tactical-ddd/nx`
+lists it under `dependencies` and imports `@tactical-ddd/eslint-plugin/rule-table`,
+the one entry point besides `"."`, which loads no ESLint
+([ADR-0025](./0025-the-rule-table-lives-in-the-eslint-plugin-and-nx-imports-it.md)).
 
 ## Rejected alternatives
 
@@ -112,7 +115,8 @@ and no library or application a generator writes imports
 - A rule (`RuleCreator`, `create(context)`) under `packages/nx/src/**`, or an
   `./eslint-plugin` entry in the `exports` of `packages/nx/package.json`.
 - `@tactical-ddd/eslint-plugin` imported from or listed in
-  `packages/{core,react,vue,lit}/**`, or in a template under
+  `packages/{core,react,vue,lit}/**`, imported in `packages/nx/src/**` other
+  than as `@tactical-ddd/eslint-plugin/rule-table` in `utils/lint-rules.ts`, or in a template under
   `packages/nx/src/generators/*/files/**` other than an ESLint config.
 - A generator or migration that writes `@tactical-ddd/eslint-plugin` into
   `dependencies`, or with a literal version instead of the range
@@ -129,3 +133,4 @@ and no library or application a generator writes imports
 - [ADR-0012](./0012-generators-edit-the-boundary-rule-through-the-eslint-ast.md) — how a generator registers the plugin in a config, append-only
 - [ADR-0004](./0004-nx-range-is-widened-only-on-a-green-e2e-run.md) — the Nx range the plugin is outside of
 - [ADR-0002](./0002-lit-bindings-are-reactive-controllers.md) — the run-time peer exception (`@lit/context`) the plugin's `eslint` peer does not widen
+- [ADR-0025](./0025-the-rule-table-lives-in-the-eslint-plugin-and-nx-imports-it.md) — the `./rule-table` entry point `@tactical-ddd/nx` imports

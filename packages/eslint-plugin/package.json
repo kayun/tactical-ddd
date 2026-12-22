@@ -32,6 +32,11 @@
       "types": "./src/index.d.ts",
       "import": "./src/index.js",
       "default": "./src/index.js"
+    },
+    "./rule-table": {
+      "types": "./src/rule-table.d.ts",
+      "import": "./src/rule-table.js",
+      "default": "./src/rule-table.js"
     }
   },
   "files": [
@@ -42,6 +47,6 @@
     "@typescript-eslint/utils": "^8.67.0"
   },
   "peerDependencies": {
-    "eslint": "^8.57.0 || ^9.0.0"
+    "eslint": "^8.57.0 || ^9.0.0 || ^10.0.0"
   }
 }

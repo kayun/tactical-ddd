@@ -9,11 +9,11 @@
  * library of that layer, or the application's (TD-0028, "a rule key goes into
  * the config block of the library it applies to").
  *
- * This is plain data: A4.7 copies it into `packages/nx/src/utils/lint-rules.ts`,
- * from which the generators derive each layer's keys (TD-0007). Keep the
- * literal free of spreads, computed keys, functions and value imports, so the
- * copy can be compared with it as text. `rule-table.spec.ts` checks it against
- * the rules both ways.
+ * This is the one text of the table (ADR-0025): the plugin exports it through
+ * `./rule-table`, and `packages/nx/src/utils/lint-rules.ts` imports it from
+ * there to derive each layer's keys (TD-0007). The module is plain data and
+ * imports types only, so loading it never loads ESLint. `rule-table.spec.ts`
+ * checks it against the rules both ways.
  */
 import type { RecordId } from './utils/create-rule.js';
 import type { Layer } from './utils/file-path.js';
@@ -43,4 +43,21 @@ export interface RuleTableRow {
   readonly layers: readonly RuleLayer[];
 }
 
-export const RULE_TABLE: Readonly<Record<string, RuleTableRow>> = {};
+export const RULE_TABLE: Readonly<Record<string, RuleTableRow>> = {
+  'no-dev-time-import': {
+    cites: [
+      { record: 'TD-0007', signals: [1] },
+      { record: 'TD-0028', signals: [8] },
+    ],
+    layers: [
+      'contracts',
+      'ports',
+      'core',
+      'ui',
+      'features',
+      'infrastructure',
+      'utils',
+      'application',
+    ],
+  },
+};

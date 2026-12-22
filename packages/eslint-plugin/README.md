@@ -19,3 +19,28 @@ export default [{ plugins: { '@tactical-ddd': tacticalDdd } }];
 The `@tactical-ddd/nx` generators will write the `@tactical-ddd/*` rule keys into the config block of each library they create, for that library's layer; the plugin ships no shared config.
 
 ## Rules
+
+### `@tactical-ddd/no-dev-time-import`
+
+Library and application source code does not import the dev-time packages of the ecosystem. It reports, one message per record:
+
+- [TD-0007](https://github.com/kayun/tactical-ddd/blob/main/packages/nx/adr/TD-0007-generators-own-scaffolding.md), Signals #1: application or library code imports `@tactical-ddd/nx` or one of its subpaths. That package is a generator installed as a `devDependency`; what it produces belongs to a generator run, not to a library.
+- [TD-0028](https://github.com/kayun/tactical-ddd/blob/main/packages/nx/adr/TD-0028-a-signal-one-file-decides-is-a-lint-rule.md), Signals #8: a source file under `libs/**/src/**` or `apps/**/src/**` imports `@tactical-ddd/eslint-plugin`. Only `eslint.config.*` files import it.
+
+The reported constructs are an `import` declaration (type-only included), an `export … from` and an `import()` whose source is a string literal.
+
+**Where it is enabled:** every library layer (`contracts`, `ports`, `core`, `ui`, `features`, `infrastructure`, `utils`) and the application. It reads files under a project's `src/`, specs and `*.testing.*` files included.
+
+**What it leaves alone:** `eslint.config.*` files, files outside `libs/` and `apps/` (`tools/`, root scripts), project-root configs such as `jest.config.ts`, and imports of the run-time packages such as `@tactical-ddd/core`.
+
+```ts
+// libs/orders/core/src/lib/application/place-order.ts
+import { domainGenerator } from '@tactical-ddd/nx'; // reported: TD-0007
+```
+
+```ts
+// libs/orders/core/src/lib/domain/order.ts
+import { AggregateRoot } from '@tactical-ddd/core'; // allowed
+```
+
+**Opting out:** set `'@tactical-ddd/no-dev-time-import': 'off'` in the config block of the library concerned and record why in the workspace's `docs/adr/`. Never use an inline `eslint-disable` (TD-0028).
