@@ -47,6 +47,7 @@ import {
   JEST_CONFIG_FILES,
 } from '../../utils/jest-container-transform';
 import { workspacePackageRange } from '../../utils/workspace-package-range';
+import { importPathOf, pathAliases } from '../../utils/resolve-context';
 
 /** What the composition root loads from one domain (TD-0017). */
 export interface DomainModules {
@@ -604,77 +605,6 @@ function barrelOf(project: ProjectConfiguration): string {
     project.sourceRoot ?? joinPathFragments(project.root, 'src'),
     'index.ts',
   );
-}
-
-/**
- * What the application imports a library by: its manifest name, else the root
- * tsconfig alias of its barrel, else the project name.
- */
-function importPathOf(
-  tree: Tree,
-  projectName: string,
-  project: ProjectConfiguration,
-  aliases: Map<string, string>,
-): string {
-  return (
-    packageName(tree, project) ?? aliases.get(barrelOf(project)) ?? projectName
-  );
-}
-
-/**
- * The import path of a library when the workspace links through
- * package-manager workspaces: its `package.json` name. Without a manifest the
- * path alias of the root tsconfig is the import path ({@link pathAliases});
- * the project name is the last resort.
- */
-function packageName(
-  tree: Tree,
-  project: ProjectConfiguration,
-): string | undefined {
-  const manifest = `${project.root}/package.json`;
-
-  if (!tree.exists(manifest)) {
-    return undefined;
-  }
-
-  return readJson<{ name?: string }>(tree, manifest).name;
-}
-
-/** The root tsconfig files `@nx/js` registers path aliases in, in its order. */
-const ROOT_TSCONFIG_FILES = ['tsconfig.base.json', 'tsconfig.json'];
-
-/**
- * Barrel file → import alias, from the `paths` of the root tsconfig: what an
- * integrated workspace imports a library by. `@nx/js` registers
- * `@<npmScope>/<name>` → `<root>/src/index.ts` there, and the alias need not
- * equal the project name (a workspace with an `npmScope`, or a renamed
- * project), so the alias is read rather than assumed.
- */
-function pathAliases(tree: Tree): Map<string, string> {
-  const aliases = new Map<string, string>();
-  const file = ROOT_TSCONFIG_FILES.find((name) => tree.exists(name));
-
-  if (!file) {
-    return aliases;
-  }
-
-  const paths =
-    readJson<{ compilerOptions?: { paths?: Record<string, string[]> } }>(
-      tree,
-      file,
-    ).compilerOptions?.paths ?? {};
-
-  for (const [alias, targets] of Object.entries(paths)) {
-    for (const target of targets) {
-      const barrel = joinPathFragments(target);
-
-      if (!aliases.has(barrel)) {
-        aliases.set(barrel, alias);
-      }
-    }
-  }
-
-  return aliases;
 }
 
 /** The test runner of an application, and whether its API is global. */
