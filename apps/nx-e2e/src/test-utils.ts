@@ -1,6 +1,14 @@
 import { execSync } from 'child_process';
 import { join, dirname } from 'path';
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'fs';
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'fs';
 import { tmpdir } from 'os';
 
 /**
@@ -322,6 +330,51 @@ export function createWorkspaceReader(projectDirectory: string) {
     }
   };
 
+  /**
+   * The content of every file under the given workspace-relative roots, keyed
+   * by workspace-relative path. A root may be a file or a directory; a root
+   * that does not exist is left out. Directories named `node_modules`, `dist`,
+   * `.nx`, `out-tsc`, `test-output` and `tmp` are skipped: they hold installs,
+   * build output and caches, not what a generator writes.
+   *
+   * Two snapshots taken around a generator run compare equal exactly when the
+   * run changed no file under the roots.
+   *
+   * @param roots Workspace-relative files or directories to read.
+   */
+  const snapshotFiles = (roots: string[]): Record<string, string> => {
+    const skipped = new Set([
+      'node_modules',
+      'dist',
+      '.nx',
+      'out-tsc',
+      'test-output',
+      'tmp',
+    ]);
+    const files: Record<string, string> = {};
+
+    const visit = (relativePath: string): void => {
+      const path = resolve(relativePath);
+      if (!existsSync(path)) {
+        return;
+      }
+      if (statSync(path).isDirectory()) {
+        for (const entry of readdirSync(path).sort()) {
+          if (!skipped.has(entry)) {
+            visit(join(relativePath, entry));
+          }
+        }
+        return;
+      }
+      files[relativePath] = readFileSync(path, 'utf-8');
+    };
+
+    for (const root of roots) {
+      visit(root);
+    }
+    return files;
+  };
+
   // Walk a tsconfig's `extends` chain until `compilerOptions.module` is found.
   // tsconfigs may be JSONC, so strip comments/trailing commas before parsing.
   const readTsModuleOption = (
@@ -484,15 +537,18 @@ export function createWorkspaceReader(projectDirectory: string) {
    * @param targets The targets to run, e.g. `['lint', 'build']`.
    * @param projects Restrict the run to these projects; every project when
    *   omitted.
+   * @param env Variables added on top of `NX_ISOLATE_PLUGINS=false`, e.g.
+   *   `CI: 'true'` to keep jest out of watch mode.
    */
   const runManyOutput = (
     targets: string[],
     projects: string[] = [],
+    env: NodeJS.ProcessEnv = {},
   ): string => {
     const projectFlag = projects.length > 0 ? ` -p ${projects.join(',')}` : '';
     return runNx(
       `npx nx run-many -t ${targets.join(',')}${projectFlag} --skip-nx-cache --output-style=static`,
-      { NX_ISOLATE_PLUGINS: 'false' },
+      { NX_ISOLATE_PLUGINS: 'false', ...env },
     );
   };
 
@@ -504,6 +560,7 @@ export function createWorkspaceReader(projectDirectory: string) {
     readTags,
     declaredPackages,
     withFiles,
+    snapshotFiles,
     moduleFormat,
     readEslintConfig,
     lintOutput,
