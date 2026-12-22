@@ -233,6 +233,26 @@ describe('the rule set of a layer', () => {
     );
   });
 
+  it('is every contracts rule for an event file', () => {
+    const contracts = rulesOf('contracts');
+    expect(contracts).toEqual(
+      expect.arrayContaining([
+        'one-event-bus',
+        'event-bus-reports-errors',
+        'no-bus-subclass',
+        'event-type-prefixed',
+        'no-foreign-event-emitter',
+      ]),
+    );
+    const filenames = renderGroup('event', {}).map((file) => file.filename);
+    expect(filenames).toEqual([
+      'libs/orders/contracts/src/lib/events/order-placed.event.ts',
+    ]);
+    for (const filename of filenames) {
+      expect(rulesOf(layerOf(filename))).toEqual(contracts);
+    }
+  });
+
   it('is every ports rule for a ports file', () => {
     const ports = rulesOf('ports');
     expect(ports.length).toBeGreaterThan(0);
@@ -255,11 +275,27 @@ describe('the rule set of a layer', () => {
         'loadable-by-constructors',
         'no-http-in-start-hook',
         'http-transport-in-shared-infrastructure',
+        'one-event-bus',
+        'event-bus-reports-errors',
+        'no-bus-subclass',
+        'no-foreign-event-emitter',
+        'no-bus-in-repository',
       ]),
     );
     expect(rulesOf(layerOf('libs/orders/core/src/lib/domain/x.ts'))).toEqual(
       core,
     );
+    const handlers = [
+      ...renderGroup('event-handler', {}),
+      ...renderGroup('event-handler-spec', {}),
+    ].map((file) => file.filename);
+    expect(handlers).toHaveLength(2);
+    for (const filename of handlers) {
+      expect(filename).toMatch(
+        /^libs\/billing\/core\/src\/lib\/application\/event-handlers\//,
+      );
+      expect(rulesOf(layerOf(filename))).toEqual(core);
+    }
     expect(rulesOf(layerOf('libs/orders/core/src/index.ts'))).toEqual(core);
     expect(
       rulesOf(layerOf('libs/orders/core-web/src/lib/application/x.ts')),
@@ -274,6 +310,9 @@ describe('the rule set of a layer', () => {
         'interceptors-bound-by-the-module',
         'no-explicit-injection-type',
         'transport-bound-by-root',
+        'one-event-bus',
+        'event-bus-reports-errors',
+        'no-bus-subclass',
       ]),
     );
     expect(rulesOf(layerOf('apps/web/src/composition-root.ts'))).toEqual(
@@ -296,6 +335,9 @@ describe('the rule set of a layer', () => {
         'no-container-in-features',
         'no-explicit-injection-type',
         'transport-bound-by-root',
+        'one-event-bus',
+        'event-bus-reports-errors',
+        'no-bus-subclass',
       ]),
     );
     expect(
@@ -316,6 +358,10 @@ describe('the rule set of a layer', () => {
         'module-spec-loads-its-sibling',
         'transport-bound-by-root',
         'http-transport-in-shared-infrastructure',
+        'one-event-bus',
+        'event-bus-reports-errors',
+        'no-bus-subclass',
+        'no-bus-in-repository',
       ]),
     );
     expect(
@@ -402,5 +448,75 @@ describe('the rule set of a layer', () => {
     ]);
     expect(messages[0]).toMatchObject({ severity: 2 });
     expect(messages[0]?.message).toMatch(/^TD-0017: /);
+  });
+
+  it('reports an event type without its context prefix, so zero messages means the A4.5 contracts rules ran', () => {
+    const filename = 'libs/orders/contracts/src/lib/events/x.event.ts';
+    const messages = linter.verify(
+      "import type { DomainEvent } from '@tactical-ddd/core';\nexport type X = DomainEvent<'payments.X', { readonly id: string }>;\n",
+      configOf(rulesOf(layerOf(filename))),
+      filename,
+    );
+    expect(messages.map((m) => m.ruleId)).toEqual([
+      `${PREFIX}/event-type-prefixed`,
+    ]);
+    expect(messages[0]).toMatchObject({ severity: 2 });
+    expect(messages[0]?.message).toMatch(/^TD-0022: /);
+  });
+
+  it('reports a foreign emitter in an event handler, so zero messages means the A4.5 core rules ran', () => {
+    const filename =
+      'libs/billing/core/src/lib/application/event-handlers/x.event-handler.ts';
+    const messages = linter.verify(
+      "import mitt from 'mitt';\nexport const emitter = mitt();\n",
+      configOf(rulesOf(layerOf(filename))),
+      filename,
+    );
+    expect(messages.map((m) => m.ruleId)).toEqual([
+      `${PREFIX}/no-foreign-event-emitter`,
+    ]);
+    expect(messages[0]).toMatchObject({ severity: 2 });
+    expect(messages[0]?.message).toMatch(/^TD-0022: /);
+  });
+
+  it('reports a second bus in the composition root, so zero messages means the A4.5 application rules ran', () => {
+    const filename = 'apps/web/src/composition-root.ts';
+    const messages = linter.verify(
+      [
+        "import { DomainEventBus } from '@tactical-ddd/core';",
+        'export const bus = new DomainEventBus({',
+        '  onError: (error, event) => console.error(event.type, error),',
+        '});',
+        'export const other = new DomainEventBus({',
+        '  onError: (error, event) => console.error(event.type, error),',
+        '});',
+        '',
+      ].join('\n'),
+      configOf(rulesOf(layerOf(filename))),
+      filename,
+    );
+    expect(messages.map((m) => m.ruleId)).toEqual([`${PREFIX}/one-event-bus`]);
+    expect(messages[0]).toMatchObject({ severity: 2 });
+    expect(messages[0]?.message).toMatch(/^TD-0022: /);
+  });
+
+  it('reports a bus in a repository, so zero messages means the A4.5 infrastructure rules ran', () => {
+    const filename = 'libs/orders/infrastructure-web/src/lib/x.repository.ts';
+    const messages = linter.verify(
+      [
+        "import type { EventBus } from '@tactical-ddd/core';",
+        'export class XRepository {',
+        '  constructor(private readonly bus: EventBus) {}',
+        '}',
+        '',
+      ].join('\n'),
+      configOf(rulesOf(layerOf(filename))),
+      filename,
+    );
+    expect(messages.map((m) => m.ruleId)).toEqual([
+      `${PREFIX}/no-bus-in-repository`,
+    ]);
+    expect(messages[0]).toMatchObject({ severity: 2 });
+    expect(messages[0]?.message).toMatch(/^TD-0015: /);
   });
 });
