@@ -1,6 +1,8 @@
 {
   "name": "@tactical-ddd/core",
   "version": "0.5.0",
+  "description": "Framework-free building blocks for tactical Domain-Driven Design in TypeScript: Entity, AggregateRoot, ValueObject, UseCase, an event bus and HTTP resolvers.",
+  "homepage": "https://doc.tddd.tech/packages/core/",
   "license": "MIT",
   "keywords": [
     "ddd",

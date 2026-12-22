@@ -1,6 +1,8 @@
 {
   "name": "@tactical-ddd/vue",
   "version": "0.5.0",
+  "description": "Vue 3 bindings for @tactical-ddd: composables and a plugin that give a component its domain facade from the inversify container.",
+  "homepage": "https://doc.tddd.tech/packages/vue/",
   "license": "MIT",
   "keywords": [
     "vue",

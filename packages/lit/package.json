@@ -1,6 +1,8 @@
 {
   "name": "@tactical-ddd/lit",
   "version": "0.5.0",
+  "description": "Lit bindings for @tactical-ddd: reactive controllers and a context that give an element its domain facade from the inversify container.",
+  "homepage": "https://doc.tddd.tech/packages/lit/",
   "license": "MIT",
   "keywords": [
     "lit",

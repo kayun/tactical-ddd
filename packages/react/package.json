@@ -1,6 +1,8 @@
 {
   "name": "@tactical-ddd/react",
   "version": "0.5.0",
+  "description": "React and React Native bindings for @tactical-ddd: hooks and providers that give a component its domain facade from the inversify container.",
+  "homepage": "https://doc.tddd.tech/packages/react/",
   "license": "MIT",
   "keywords": [
     "react",

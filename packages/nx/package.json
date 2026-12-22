@@ -1,6 +1,8 @@
 {
   "name": "@tactical-ddd/nx",
   "version": "0.5.0",
+  "description": "Nx generators and migrations for Domain-Driven Design: bounded contexts split into layers, with the module boundary rules written for you.",
+  "homepage": "https://tddd.tech",
   "license": "MIT",
   "keywords": [
     "nx",
