@@ -1,8 +1,8 @@
 import type {
   DomainEvent,
   EventBus as KernelEventBus,
+  ServiceToken,
 } from '@tactical-ddd/core';
-import type { ServiceIdentifier } from 'inversify';
 
 export type { EventHandler } from '@tactical-ddd/core';
 
@@ -15,5 +15,5 @@ export type EventBus<TEvent extends DomainEvent = DomainEvent> =
 
 /** DI token of the bus (TD-0022), typed like `HttpTransport.$`. */
 export const EventBus = {
-  $: Symbol.for('shared/EventBus') as ServiceIdentifier<EventBus>,
+  $: Symbol.for('shared/EventBus') as ServiceToken<EventBus>,
 };

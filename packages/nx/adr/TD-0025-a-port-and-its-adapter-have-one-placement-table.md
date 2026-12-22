@@ -94,16 +94,14 @@ a port from `ports`:
 
 ```ts
 // libs/orders/ports/src/lib/draft-storage.port.ts — row 2
-import type { ServiceIdentifier } from 'inversify';
+import type { ServiceToken } from '@tactical-ddd/core';
 
 export interface DraftStoragePort {
   read(key: string): Promise<string | null>;
   write(key: string, value: string): Promise<void>;
 }
 export const DraftStoragePort = {
-  $: Symbol.for(
-    'orders/DraftStoragePort',
-  ) as ServiceIdentifier<DraftStoragePort>,
+  $: Symbol.for('orders/DraftStoragePort') as ServiceToken<DraftStoragePort>,
 };
 
 // libs/orders/core/src/lib/application/ports/draft-repository.port.ts — row 3
@@ -114,7 +112,7 @@ export interface DraftRepositoryPort {
 export const DraftRepositoryPort = {
   $: Symbol.for(
     'orders/DraftRepositoryPort',
-  ) as ServiceIdentifier<DraftRepositoryPort>,
+  ) as ServiceToken<DraftRepositoryPort>,
 };
 
 // libs/orders/core/src/lib/infrastructure/repositories/stored-draft.repository.ts

@@ -20,8 +20,9 @@ Three facts of the toolchain shape the answer:
   `emitDecoratorMetadata`. A library built or tested with SWC reads `.swcrc`
   instead.
 - inversify 8 publishes an `exports` map only. The classic `node` resolution an
-  integrated workspace inherits cannot find it — not even for the type-only
-  `ServiceIdentifier` import of a `contracts` or `ports` library — and
+  integrated workspace inherits cannot find it — nor the kernel, which ships
+  the same way, for the type-only `ServiceToken` import of a `contracts` or
+  `ports` library — and
   `bundler` is rejected next to `module: commonjs` (TS5095).
 - Jest runs CommonJS and skips `node_modules`, so the first spec that imports
   a module or a facade fails with "Cannot use import statement outside a

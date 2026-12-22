@@ -13,7 +13,7 @@ import type { PortGeneratorSchema } from './schema';
 import { domainGenerator } from '../domain/domain';
 import type { DomainGeneratorSchema } from '../domain/schema';
 import { hasFileRole } from '../../utils/file-roles.testing';
-import { inversifyVersion } from '../../utils/inversify-runtime';
+import { coreVersion } from '../../utils/core-runtime';
 
 // See domain.spec.ts: prettier's ESM shim does not load under jest's VM, and the
 // delegated `@nx/js` generator loads it eagerly.
@@ -109,14 +109,14 @@ describe('port generator', () => {
 
       const content = read(SDK_PORT);
       expect(content).toContain(
-        "$: Symbol.for('orders/PaymentGatewayPort') as ServiceIdentifier<PaymentGatewayPort>",
+        "$: Symbol.for('orders/PaymentGatewayPort') as ServiceToken<PaymentGatewayPort>",
       );
       expect(content).toContain('export const PaymentGatewayPort = {');
       const imports = content
         .split('\n')
         .filter((line) => line.startsWith('import'));
       expect(imports).toEqual([
-        "import type { ServiceIdentifier } from 'inversify';",
+        "import type { ServiceToken } from '@tactical-ddd/core';",
       ]);
       expect(content).not.toMatch(/\bclass\b|\bfunction\b/);
     });
@@ -165,7 +165,7 @@ describe('port generator', () => {
       expect(content).toContain('export type PaymentConfigPort = Readonly<{');
       expect(content).toContain('getPaymentConfig(): PaymentConfig;');
       expect(content).toContain(
-        "Symbol.for('orders/PaymentConfigPort') as ServiceIdentifier<PaymentConfigPort>",
+        "Symbol.for('orders/PaymentConfigPort') as ServiceToken<PaymentConfigPort>",
       );
       expect(
         exportLines(PORTS_BARREL, './lib/payment-config.port'),
@@ -196,21 +196,37 @@ describe('port generator', () => {
       expect(readJson(tree, PORTS_MANIFEST).name).toBe('@proj/orders-ports');
     });
 
-    it('declares inversify once in the ports manifest', async () => {
+    it('declares @tactical-ddd/core once in the ports manifest', async () => {
       await run('ports');
       await run('config', 'payment');
 
       const { dependencies } = readJson<{
         dependencies?: Record<string, string>;
       }>(tree, PORTS_MANIFEST);
-      expect(dependencies?.inversify).toBe(inversifyVersion(tree));
+      expect(dependencies?.['@tactical-ddd/core']).toBe(coreVersion(tree));
+      // Nothing the generator writes there imports the container (TD-0017).
+      expect(dependencies).not.toHaveProperty('inversify');
       const declared = log.mock.calls
         .map(([line]) => String(line))
-        .filter((line) => line.includes('Declared inversify@'));
+        .filter((line) => line.includes('Declared @tactical-ddd/core@'));
       expect(declared).toHaveLength(1);
     });
 
-    it('keeps an inversify range already declared', async () => {
+    it('keeps a kernel range already declared', async () => {
+      await domain(['ports']);
+      writeJson(tree, PORTS_MANIFEST, {
+        ...readJson(tree, PORTS_MANIFEST),
+        dependencies: { '@tactical-ddd/core': '0.5.0' },
+      });
+
+      await run('ports');
+
+      expect(readJson(tree, PORTS_MANIFEST).dependencies).toEqual({
+        '@tactical-ddd/core': '0.5.0',
+      });
+    });
+
+    it('keeps an inversify declaration already there (TD-0017)', async () => {
       await domain(['ports']);
       writeJson(tree, PORTS_MANIFEST, {
         ...readJson(tree, PORTS_MANIFEST),
@@ -221,6 +237,7 @@ describe('port generator', () => {
 
       expect(readJson(tree, PORTS_MANIFEST).dependencies).toEqual({
         inversify: '8.1.0',
+        '@tactical-ddd/core': coreVersion(tree),
       });
     });
 

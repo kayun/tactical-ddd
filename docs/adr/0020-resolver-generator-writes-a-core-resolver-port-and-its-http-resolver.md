@@ -9,7 +9,7 @@
 [TD-0016](../../packages/nx/adr/TD-0016-one-resolver-per-endpoint.md) gives
 every remote call a port in `core/src/lib/application/ports/<x>.port.ts`,
 `type XPort = Resolver<In, Out>` with a token cast to
-`ServiceIdentifier<XPort>`, and an adapter in
+`ServiceToken<XPort>`, and an adapter in
 `core/src/lib/infrastructure/resolvers/<x>.resolver.ts` that carries
 `@injectable()`, extends `HttpResolver` and takes the transport by
 `@inject(HttpTransport.$)`. `<name>CoreModule` binds the port to it. TD-0025
@@ -36,7 +36,7 @@ an `x-prompt`. The files are:
   `<X>Input = Readonly<Record<never, never>>` and `<X>Output = unknown`
   types, with a comment asking the team to replace them, then
   `export type <X>Port = Resolver<<X>Input, <X>Output>` and
-  `export const <X>Port = { $: Symbol.for('<domain>/<X>Port') as ServiceIdentifier<<X>Port> }`;
+  `export const <X>Port = { $: Symbol.for('<domain>/<X>Port') as ServiceToken<<X>Port> }`;
 - `<core sourceRoot>/lib/infrastructure/resolvers/<x>.resolver.ts`:
   `@injectable() export class <X>Resolver extends HttpResolver<<X>Input, <X>Output>`
   with `method = HttpMethod.Get`, a constructor

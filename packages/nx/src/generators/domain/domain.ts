@@ -226,11 +226,11 @@ export async function domainGenerator(
     // The facade type is declared through `Facade` from the runtime kernel, so
     // the contracts library depends on it — a type-only import, but
     // `@nx/dependency-checks` counts it all the same. The same holds for the
-    // `ServiceIdentifier` cast on the token (TD-0017). Both at the version the
-    // workspace already uses, when it has one.
+    // `ServiceToken` cast on the token (TD-0017), from the same kernel, so
+    // nothing here imports the container. At the version the workspace
+    // already uses, when it has one.
     declareDependencies(tree, contractsRoot, {
       [CORE_PACKAGE]: coreVersion(tree),
-      [INVERSIFY_PACKAGE]: inversifyVersion(tree),
     });
     // Type-only or not, the import has to resolve: the classic `node`
     // resolution an integrated workspace inherits cannot find the container's
@@ -270,10 +270,10 @@ export async function domainGenerator(
 
     // Nothing is declared in its `package.json`: an empty barrel imports
     // nothing, and `@nx/dependency-checks` reports a declared package no
-    // source file imports (ADR-0007). The first port casts its token to
-    // `ServiceIdentifier` (TD-0017) and gets `inversify` declared by
-    // `nx lint --fix`. That type-only import still has to resolve, as for
-    // contracts.
+    // source file imports (ADR-0007). The first port casts its token to the
+    // kernel's `ServiceToken` (TD-0017) and the port generator declares
+    // `@tactical-ddd/core` with it. That type-only import still has to
+    // resolve, as for contracts.
     applyExportsAwareResolution(tree, portsRoot);
     // TD-0021: `ports` is imported on every platform, so it never reaches for
     // a Node.js built-in.

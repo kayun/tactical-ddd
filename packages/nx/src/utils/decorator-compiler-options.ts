@@ -98,8 +98,9 @@ function effectiveCompilerOption(
 /**
  * Gives a library's lib and spec tsconfigs a `moduleResolution` that honours
  * `exports` (TD-0017): inversify 8 publishes nothing else, so the classic
- * `node` resolution an integrated workspace inherits cannot find it — not even
- * for the type-only `ServiceIdentifier` import of a contracts library. Which
+ * `node` resolution an integrated workspace inherits cannot find it. A
+ * `contracts` or `ports` library gets it too, for the type-only imports of
+ * the kernel (`ServiceToken`, ADR-0011), which ships ESM only as well. Which
  * one depends on the `module` the config inherits: `bundler` next to an ES
  * module kind, and `nodenext` (for both options) next to `commonjs`, where
  * `bundler` is rejected (TS5095) — `nodenext` reads `exports`, still emits

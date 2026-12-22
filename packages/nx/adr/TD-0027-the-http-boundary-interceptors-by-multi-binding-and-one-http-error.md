@@ -151,12 +151,13 @@ import type {
   HttpError,
   HttpInterceptor as KernelHttpInterceptor,
   HttpNext,
+  ServiceToken,
 } from '@tactical-ddd/core';
 
 export type { HttpError, HttpNext };
 export type HttpInterceptor = KernelHttpInterceptor;
 export const HttpInterceptor = {
-  $: Symbol.for('shared/HttpInterceptor') as ServiceIdentifier<HttpInterceptor>,
+  $: Symbol.for('shared/HttpInterceptor') as ServiceToken<HttpInterceptor>,
 };
 ```
 
@@ -242,7 +243,7 @@ generated interceptor holds no policy until the team writes it.
   status code and no `HttpError`.
 - `http-transport.interface.ts` in `shared/contracts` exports the
   `HttpInterceptor` and `HttpNext` types, `HttpInterceptor.$` (`Symbol.for('shared/HttpInterceptor')`,
-  cast to `ServiceIdentifier<HttpInterceptor>`) and `HttpError` as a type
+  cast to `ServiceToken<HttpInterceptor>`) and `HttpError` as a type
   only.
 - Every `HttpTransport` adapter takes `HttpInterceptor.$` by optional
   multi-injection, sends through `interceptTransport`, never sends `meta`, and

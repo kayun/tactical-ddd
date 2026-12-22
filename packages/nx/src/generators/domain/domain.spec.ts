@@ -412,21 +412,40 @@ describe('domain generator', () => {
       // resolution site needs no generic; its key is scoped by the context
       // that owns it (TD-0017).
       expect(iface).toContain(
-        `Symbol.for('orders/${FACADE}') as ServiceIdentifier<${FACADE}>`,
+        `Symbol.for('orders/${FACADE}') as ServiceToken<${FACADE}>`,
       );
-      expect(iface).toContain(
-        `import type { ServiceIdentifier } from 'inversify'`,
+      // The token's type comes from the kernel, in the one type import of
+      // it: contracts import nothing from the container (TD-0017).
+      expect(iface).toMatch(
+        /import type \{[^}]*\bServiceToken\b[^}]*\} from '@tactical-ddd\/core'/,
       );
+      expect(iface).not.toContain(`from 'inversify'`);
     });
 
-    it('declares the container as a dependency of the contracts library', async () => {
+    it('declares the kernel, not the container, in the contracts library', async () => {
       // A type-only import, but `@nx/dependency-checks` counts it.
       await domainGenerator(tree, baseOptions);
 
       const dependencies =
         readJson(tree, 'libs/orders/contracts/package.json').dependencies ?? {};
 
-      expect(dependencies).toHaveProperty('inversify');
+      expect(dependencies).toHaveProperty('@tactical-ddd/core');
+      expect(dependencies).not.toHaveProperty('inversify');
+    });
+
+    it('keeps an inversify declaration an earlier release left in contracts (TD-0017)', async () => {
+      await domainGenerator(tree, baseOptions);
+      updateJson(tree, 'libs/orders/contracts/package.json', (pkg) => {
+        pkg.dependencies = { ...pkg.dependencies, inversify: '^8.0.0' };
+        return pkg;
+      });
+
+      await domainGenerator(tree, baseOptions);
+
+      expect(
+        readJson(tree, 'libs/orders/contracts/package.json').dependencies
+          .inversify,
+      ).toBe('^8.0.0');
     });
 
     it('declares one method of each kind, in its own group', async () => {
@@ -838,7 +857,7 @@ describe('domain generator', () => {
       // TypeScript itself comes through `@nx/js`, the way the generators
       // reach it, so the plugin's manifest declares nothing extra. The
       // contracts library is in the set as well: its type-only
-      // `ServiceIdentifier` import has to resolve too (TS2307 under the
+      // `ServiceToken` import has to resolve too (TS2307 under the
       // classic resolution — a program diagnostic the e2e build catches; here
       // the resolution the generator writes for it is asserted).
       const ts = ensureTypescript();

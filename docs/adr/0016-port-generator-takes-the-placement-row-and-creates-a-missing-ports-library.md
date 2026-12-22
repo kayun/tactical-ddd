@@ -2,7 +2,7 @@
 
 - **Status:** accepted
 - **Date:** 2026-12-22
-- **Scope:** the `port` generator of `@tactical-ddd/nx`: its `placement` option (`packages/nx/src/generators/port/schema.json`, the `PortPlacement` type in `schema.d.ts`, the `x-prompt` list), its default, the two templates under `packages/nx/src/generators/port/files/{port,config-port}/`, how `port.ts` names the file and the type, when it composes the `domain` generator to create a context's `ports` library and with which options, the `inversify` entry it adds to that library's manifest, its `generators.json` description and `port.spec.ts`. Where each port lives, who implements and who binds it is [TD-0025](../../packages/nx/adr/TD-0025-a-port-and-its-adapter-have-one-placement-table.md) and [TD-0024](../../packages/nx/adr/TD-0024-a-contexts-ports-live-in-its-ports-library.md), and is not restated or relaxed here. How the generator finds the context is [ADR-0015](./0015-element-generators-locate-a-contexts-libraries-by-their-tags.md). A repository record: it describes how a generator is built and is not shipped to scaffolded workspaces
+- **Scope:** the `port` generator of `@tactical-ddd/nx`: its `placement` option (`packages/nx/src/generators/port/schema.json`, the `PortPlacement` type in `schema.d.ts`, the `x-prompt` list), its default, the two templates under `packages/nx/src/generators/port/files/{port,config-port}/`, how `port.ts` names the file and the type, when it composes the `domain` generator to create a context's `ports` library and with which options, the `@tactical-ddd/core` entry it adds to that library's manifest, its `generators.json` description and `port.spec.ts`. Where each port lives, who implements and who binds it is [TD-0025](../../packages/nx/adr/TD-0025-a-port-and-its-adapter-have-one-placement-table.md) and [TD-0024](../../packages/nx/adr/TD-0024-a-contexts-ports-live-in-its-ports-library.md), and is not restated or relaxed here. How the generator finds the context is [ADR-0015](./0015-element-generators-locate-a-contexts-libraries-by-their-tags.md). A repository record: it describes how a generator is built and is not shipped to scaffolded workspaces
 
 ## Context
 
@@ -15,11 +15,12 @@ context's `ports` library in `ports/src/lib/<x>.port.ts` and
 adapter's library, outside any context.
 [TD-0024](../../packages/nx/adr/TD-0024-a-contexts-ports-live-in-its-ports-library.md)
 says a context's `ports` library exists only once it holds a port, and that its
-manifest declares `inversify` once it does.
+manifest declares `@tactical-ddd/core` once it does, for the token's
+`ServiceToken` type.
 [ADR-0007](./0007-domain-creates-the-ports-library-on-demand.md) makes
 `domain` create that library when `--layers` names `ports` or when the run
 writes an `infrastructure-<platform>` library. It leaves the first port's
-`inversify` declaration to `nx lint --fix`, because `domain` writes no file
+kernel declaration to `nx lint --fix`, because `domain` writes no file
 that imports it.
 
 The A2 milestone adds the `port` element generator. Its review
@@ -27,7 +28,7 @@ The A2 milestone adds the `port` element generator. Its review
 covers. The first is which TD-0025 rows the `placement` option offers. The
 second is its default. The third is that, for a `ports` or `config` port, the
 generator composes `domain --layers=ports` when the context has no `ports`
-library and declares `inversify` in it. The third conflicts with
+library and declares the kernel in it. The third conflicts with
 [ADR-0015](./0015-element-generators-locate-a-contexts-libraries-by-their-tags.md),
 which says an element generator never creates a library. The review also
 showed that, for a context whose `core` is not at `<directory>/core`, the
@@ -56,10 +57,10 @@ without one, and it is the only placement that never creates a library.
 
 **The file holds the type and its `$` token, and the generator binds
 nothing.** Both templates end in `.ts.template` and contain
-`import type { ServiceIdentifier } from 'inversify'`, an exported
+`import type { ServiceToken } from '@tactical-ddd/core'`, an exported
 `type <X>Port = Readonly<Record<never, never>>` placeholder with a comment
 naming its TD-0025 row, and
-`export const <X>Port = { $: Symbol.for('<domain>/<X>Port') as ServiceIdentifier<<X>Port> }`
+`export const <X>Port = { $: Symbol.for('<domain>/<X>Port') as ServiceToken<<X>Port> }`
 ([TD-0017](../../packages/nx/adr/TD-0017-inversify-is-the-container.md)). The
 config template adds `type <X>Config` and
 `<X>ConfigPort = Readonly<{ get<X>Config(): <X>Config }>`. Naming
@@ -90,13 +91,14 @@ itself, and it never moves or retags a library. Any other element generator
 that needs a missing library fails before its first write and names the
 `domain` command that creates it.
 
-**The generator declares `inversify` in the `ports` manifest when it writes
-the first port.** It uses `declareDependencies` with `inversifyVersion(tree)`,
+**The generator declares `@tactical-ddd/core` in the `ports` manifest when it
+writes the first port.** It uses `declarePackage` with `coreVersion(tree)`,
 and only when neither `dependencies` nor `peerDependencies` already names
-`inversify`. A declared range is kept. ADR-0007's rule is that a library
+the kernel. A declared range is kept, and an `inversify` an earlier release
+declared there is kept too. ADR-0007's rule is that a library
 declares a package only when a file written into it imports that package.
 `domain` writes no such file, but `port` does. A `core` port adds nothing to
-the `core` manifest, which already declares `inversify` for its module.
+the `core` manifest, which already declares the kernel.
 
 ## Rejected alternatives
 
@@ -123,7 +125,7 @@ the `core` manifest, which already declares `inversify` for its module.
   elsewhere, `<directory>` is not the context's directory. The library would
   land outside `libs/<context>`, where every off-layout context would compete
   for it (TD-0019, TD-0024).
-- **Leave the `inversify` declaration to `nx lint --fix`, as `domain` does.**
+- **Leave the kernel declaration to `nx lint --fix`, as `domain` does.**
   The `ports` library would hold a file importing a package its manifest does
   not declare until someone runs the fix. A workspace without
   `@nx/dependency-checks` would never get the declaration that TD-0024
@@ -143,7 +145,8 @@ the `core` manifest, which already declares `inversify` for its module.
   `ports` and `config`. Only the latter two add a line to a barrel, and only to
   the `ports` barrel.
 - The templates hold one type (two for `config`), one `$` token and only a
-  type import from `inversify`. They hold no `class`, no `function`, no
+  type import of `ServiceToken` from `@tactical-ddd/core`, nothing from
+  `inversify`. They hold no `class`, no `function`, no
   `@injectable` and no value import, and the generator writes no binding.
 - The only library `port.ts` can create is a context's `ports`, through
   `domainGenerator(…, { layers: ['ports'], … })`. It does so only when
@@ -153,8 +156,9 @@ the `core` manifest, which already declares `inversify` for its module.
 - After composing `domain`, `port.ts` resolves the context again. It throws,
   naming the missing tags, when there is still no `ports`, and returns
   `domain`'s callback.
-- `inversify` is added to the `ports` manifest only when absent from
-  `dependencies` and `peerDependencies`. The `core` manifest is not touched.
+- `@tactical-ddd/core` is added to the `ports` manifest only when absent from
+  `dependencies` and `peerDependencies`; an `inversify` already there stays.
+  The `core` manifest is not touched.
 - `port.spec.ts` covers, on `createTreeWithEmptyWorkspace()`:
   - the default placement writing a `core` port and leaving the `core` barrel
     unchanged;
@@ -163,7 +167,8 @@ the `core` manifest, which already declares `inversify` for its module.
   - the `ports` library created with the TD-0024 tags and name, and with and
     without ESLint;
   - an existing `ports` library reused;
-  - `inversify` declared once, and a pinned range kept;
+  - `@tactical-ddd/core` declared once, a pinned range kept, and an
+    `inversify` already declared kept;
   - a rejected placement leaving the tree unchanged;
   - placement `ports` and `config` next to a hand-placed `core` throwing and
     creating no library.
@@ -185,7 +190,7 @@ the `core` manifest, which already declares `inversify` for its module.
   `interceptor`, `event`).
 - `export * from './lib/application/ports/` or an added `core` barrel line in
   a `port` run, or `bind(` / `addBinding(` in `port.ts`.
-- `class `, `@injectable` or an `import {` from `inversify` without `type` in
+- `class `, `@injectable` or any import from `inversify` in
   `packages/nx/src/generators/port/files/**`.
 - `declareDependencies(` in `port.ts` without the presence check on
   `dependencies` and `peerDependencies`, or a `core` manifest edited by a
@@ -196,10 +201,10 @@ the `core` manifest, which already declares `inversify` for its module.
 ## Related
 
 - [TD-0025](../../packages/nx/adr/TD-0025-a-port-and-its-adapter-have-one-placement-table.md) — the rows `placement` offers, and why the default is row 1
-- [TD-0024](../../packages/nx/adr/TD-0024-a-contexts-ports-live-in-its-ports-library.md) — the `ports` library's path, name, tags and `inversify` declaration
+- [TD-0024](../../packages/nx/adr/TD-0024-a-contexts-ports-live-in-its-ports-library.md) — the `ports` library's path, name, tags and kernel declaration
 - [ADR-0007](./0007-domain-creates-the-ports-library-on-demand.md) — how `domain --layers=ports` builds the library this generator composes
 - [ADR-0015](./0015-element-generators-locate-a-contexts-libraries-by-their-tags.md) — how the context is found; this record is the one exception to its "never creates a library" rule
 - [TD-0019](../../packages/nx/adr/TD-0019-libraries-are-organised-by-bounded-context.md) — why the library is created only at `<directory>/ports` beside `<directory>/core`
-- [TD-0017](../../packages/nx/adr/TD-0017-inversify-is-the-container.md) — the `$` token shape and the type-only `ServiceIdentifier` import
+- [TD-0017](../../packages/nx/adr/TD-0017-inversify-is-the-container.md) — the `$` token shape and the type-only `ServiceToken` import
 - [TD-0023](../../packages/nx/adr/TD-0023-a-files-role-is-in-its-name.md) — the `<x>.port.ts` and `<x>-config.port.ts` names
 - [TD-0007](../../packages/nx/adr/TD-0007-generators-own-scaffolding.md) — an element generator adds files inside a layer and never rewrites one

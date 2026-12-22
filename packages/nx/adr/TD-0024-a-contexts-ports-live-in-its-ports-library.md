@@ -74,8 +74,9 @@ kernel has no `ports` library.
 [TD-0001](./TD-0001-contracts-contain-types-only.md) applies to `type:ports`
 unchanged: interfaces and type aliases, one `$` token per port by declaration
 merging, a string `enum` where a signature needs a closed set; no class, no
-function, no body, no `*.spec.ts`. The only import from the container package
-is `import type { ServiceIdentifier } from 'inversify'`. A port's signatures
+function, no body, no `*.spec.ts`. Nothing is imported from the container
+package: a token is typed with
+`import type { ServiceToken } from '@tactical-ddd/core'` (TD-0017). A port's signatures
 speak platform-neutral values — strings, numbers, `Uint8Array`, DTOs from
 `contracts` — never a domain object, which the library cannot import, and
 never a platform type (TD-0020).
@@ -85,7 +86,7 @@ re-exported from `src/index.ts`:
 
 ```ts
 // libs/orders/ports/src/lib/draft-storage.port.ts
-import type { ServiceIdentifier } from 'inversify';
+import type { ServiceToken } from '@tactical-ddd/core';
 
 export interface DraftStoragePort {
   read(key: string): Promise<string | null>;
@@ -93,9 +94,7 @@ export interface DraftStoragePort {
 }
 
 export const DraftStoragePort = {
-  $: Symbol.for(
-    'orders/DraftStoragePort',
-  ) as ServiceIdentifier<DraftStoragePort>,
+  $: Symbol.for('orders/DraftStoragePort') as ServiceToken<DraftStoragePort>,
 };
 ```
 
@@ -128,8 +127,9 @@ implements.
 
 **The manifest lists what the sources import.** The generator writes an empty
 barrel and declares no package of its own; the library generator it builds on
-adds `tslib`, as for every `tsc`-built library. `inversify` is declared with
-the first port. `core`, `infrastructure-<platform>` and the application
+adds `tslib`, as for every `tsc`-built library. `@tactical-ddd/core` is
+declared with the first port, for its token's type; an `inversify` an earlier
+release declared there is kept. `core`, `infrastructure-<platform>` and the application
 declare `<prefix>/<context>-ports` from their first file that imports it, as
 any sibling library: `workspace:*`, or `*` under npm, which has no workspace
 protocol (TD-0017). `@nx/dependency-checks` reports a declaration no file uses
@@ -163,9 +163,9 @@ library the generator has just written declares no `ports` package yet.
 - Every file under `libs/*/ports/src/lib/` is a `<x>.port.ts` holding one
   port and its `$` token; `src/index.ts` re-exports them. The library has no
   class, no function, no `*.spec.ts`, and imports only `contracts` libraries
-  and `import type { ServiceIdentifier } from 'inversify'`; its
-  `package.json` declares `inversify` once it holds a port, and no run-time
-  package.
+  and `import type { ServiceToken } from '@tactical-ddd/core'`; its
+  `package.json` declares `@tactical-ddd/core` once it holds a port — a
+  type-only dependency — and nothing from `inversify`.
 - A port implemented by an `infrastructure-<platform>` library, and a config
   port implemented by the application, is declared in its context's `ports`.
   No `contracts` library of a context declares either, and none holds a
@@ -205,7 +205,7 @@ library the generator has just written declares no `ports` package yet.
 - [TD-0002](./TD-0002-facade-is-the-only-public-surface.md) — `contracts` publishes the facade and the published language, not the context's wiring seams
 - [TD-0003](./TD-0003-cross-domain-through-contracts.md) — the per-domain silo that lets only `type:contracts` out of a context
 - [TD-0006](./TD-0006-boundaries-enforced-by-tags.md) — the constraint table with the `type:ports` rows
-- [TD-0017](./TD-0017-inversify-is-the-container.md) — the container, the type-only `inversify` import and sibling declarations
+- [TD-0017](./TD-0017-inversify-is-the-container.md) — the container, the `ServiceToken` type of a token and sibling declarations
 - [TD-0018](./TD-0018-only-the-composition-root-depends-on-core-and-infrastructure.md) — why an infrastructure library cannot import `core`
 - [TD-0020](./TD-0020-platform-specific-layers-are-separate-libraries.md) — the platform libraries whose ports live here
 - [TD-0021](./TD-0021-platform-boundaries-are-tag-rules.md) — why a `ports` library carries no `platform:*` tag

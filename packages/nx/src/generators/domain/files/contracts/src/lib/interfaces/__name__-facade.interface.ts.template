@@ -1,6 +1,10 @@
-import type { ServiceIdentifier } from 'inversify';
-
-import type { Command, Facade, Query, Watch } from '@tactical-ddd/core';
+import type {
+  Command,
+  Facade,
+  Query,
+  ServiceToken,
+  Watch,
+} from '@tactical-ddd/core';
 
 export type <%= interfaceName %> = Facade<{
   queries: {
@@ -24,5 +28,5 @@ export type <%= interfaceName %> = Facade<{
  * `useInjection(<%= interfaceName %>.$)` need no type argument.
  */
 export const <%= interfaceName %> = {
-  $: Symbol.for('<%= tokenOwner %>/<%= interfaceName %>') as ServiceIdentifier<<%= interfaceName %>>,
+  $: Symbol.for('<%= tokenOwner %>/<%= interfaceName %>') as ServiceToken<<%= interfaceName %>>,
 };

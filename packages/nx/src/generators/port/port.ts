@@ -16,10 +16,7 @@ import {
   ensureBarrelExport,
   generateElementFiles,
 } from '../../utils/element-files';
-import {
-  INVERSIFY_PACKAGE,
-  inversifyVersion,
-} from '../../utils/inversify-runtime';
+import { CORE_PACKAGE, coreVersion } from '../../utils/core-runtime';
 import { info } from '../../utils/logger';
 import {
   type ContextLibrary,
@@ -94,7 +91,7 @@ export async function portGenerator(
   ) {
     info(`Exported ${port.typeName} from ${ports.barrel}.`);
   }
-  declareInversify(tree, ports.root);
+  declareKernel(tree, ports.root);
 
   await formatFiles(tree);
   return callback;
@@ -225,15 +222,16 @@ function hasEslintConfig(tree: Tree, root: string): boolean {
 }
 
 /**
- * Declares `inversify` in the ports library's manifest once it holds a port:
- * the token's type-only import needs it (TD-0024, TD-0017). A range already
- * declared is kept.
+ * Declares `@tactical-ddd/core` in the ports library's manifest once it holds
+ * a port: the token's type-only `ServiceToken` import needs it (TD-0024,
+ * TD-0017). A range already declared is kept, and so is an `inversify`
+ * declaration an earlier release wrote (TD-0017).
  */
-function declareInversify(tree: Tree, root: string): void {
-  const version = inversifyVersion(tree);
-  if (declarePackage(tree, root, INVERSIFY_PACKAGE, version)) {
+function declareKernel(tree: Tree, root: string): void {
+  const version = coreVersion(tree);
+  if (declarePackage(tree, root, CORE_PACKAGE, version)) {
     info(
-      `Declared ${INVERSIFY_PACKAGE}@${version} in ${joinPathFragments(root, 'package.json')}.`,
+      `Declared ${CORE_PACKAGE}@${version} in ${joinPathFragments(root, 'package.json')}.`,
     );
   }
 }

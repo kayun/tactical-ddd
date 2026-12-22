@@ -382,7 +382,7 @@ describe('shared-kernel generator', () => {
       ['event-bus.interface.ts', 'EventBus'],
     ] as const;
 
-    it('types every token with ServiceIdentifier through a type-only import', async () => {
+    it('types every token with the kernel ServiceToken through a type-only import', async () => {
       await sharedKernelGenerator(tree, baseOptions);
 
       for (const [file, port] of INTERFACES) {
@@ -392,23 +392,24 @@ describe('shared-kernel generator', () => {
             'utf-8',
           ) ?? '';
 
-        expect(source).toContain(
-          `import type { ServiceIdentifier } from 'inversify'`,
+        expect(source).toMatch(
+          /import type \{[^}]*\bServiceToken\b[^}]*\} from '@tactical-ddd\/core'/,
         );
         expect(source).toContain(
-          `$: Symbol.for('shared/${port}') as ServiceIdentifier<${port}>`,
+          `$: Symbol.for('shared/${port}') as ServiceToken<${port}>`,
         );
-        expect(source).not.toMatch(/import \{[^}]*\} from 'inversify'/);
+        expect(source).not.toContain(`from 'inversify'`);
       }
     });
 
-    it('declares the container in the contracts manifest when the library has one', async () => {
+    it('declares the kernel, not the container, in the contracts manifest when the library has one', async () => {
       await sharedKernelGenerator(tree, { ...baseOptions, bundler: 'tsc' });
 
       const dependencies =
         readJson(tree, 'libs/shared/contracts/package.json').dependencies ?? {};
 
-      expect(dependencies.inversify).toBe('^8.0.0');
+      expect(dependencies).toHaveProperty('@tactical-ddd/core');
+      expect(dependencies).not.toHaveProperty('inversify');
     });
 
     it('adds the container to the workspace when it manages no version yet', async () => {
@@ -430,8 +431,10 @@ describe('shared-kernel generator', () => {
       expect(readJson(tree, 'package.json').dependencies.inversify).toBe(
         '8.1.0',
       );
+      // The adapter's library imports the container, so its manifest
+      // follows the workspace's range.
       expect(
-        readJson(tree, 'libs/shared/contracts/package.json').dependencies
+        readJson(tree, 'libs/shared/infrastructure/package.json').dependencies
           .inversify,
       ).toBe('8.1.0');
     });
@@ -573,7 +576,7 @@ describe('shared-kernel generator', () => {
         'export type HttpTransport = KernelHttpTransport;',
       );
       expect(source()).toContain(
-        "$: Symbol.for('shared/HttpTransport') as ServiceIdentifier<HttpTransport>",
+        "$: Symbol.for('shared/HttpTransport') as ServiceToken<HttpTransport>",
       );
     });
 
@@ -582,7 +585,7 @@ describe('shared-kernel generator', () => {
         'export type HttpInterceptor = KernelHttpInterceptor;',
       );
       expect(source()).toContain(
-        "$: Symbol.for('shared/HttpInterceptor') as ServiceIdentifier<HttpInterceptor>",
+        "$: Symbol.for('shared/HttpInterceptor') as ServiceToken<HttpInterceptor>",
       );
     });
 
@@ -987,7 +990,7 @@ describe('shared-kernel generator', () => {
       const port = read(CONFIG_PORT);
 
       expect(port).toContain(
-        "import type { ServiceIdentifier } from 'inversify'",
+        "import type { ServiceToken } from '@tactical-ddd/core'",
       );
       expect(port).toMatch(
         /export type FetchHttpTransportConfigPort = Readonly<\{\s+getFetchHttpTransportConfig\(\): FetchHttpTransportConfig;\s+\}>/,
@@ -996,7 +999,7 @@ describe('shared-kernel generator', () => {
         /export type FetchHttpTransportConfig = Readonly<\{\s+baseUrl: string;\s+headers\?: Readonly<Record<string, string>>;\s+\}>/,
       );
       expect(port).toMatch(
-        /\$: Symbol\.for\(\s*'shared\/FetchHttpTransportConfigPort',?\s*\) as ServiceIdentifier<FetchHttpTransportConfigPort>/,
+        /\$: Symbol\.for\(\s*'shared\/FetchHttpTransportConfigPort',?\s*\) as ServiceToken<FetchHttpTransportConfigPort>/,
       );
       // Types and the token only: the application implements the port.
       expect(port).not.toMatch(/\bclass\s/);

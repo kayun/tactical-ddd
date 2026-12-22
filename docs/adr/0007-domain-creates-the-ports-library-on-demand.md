@@ -54,8 +54,9 @@ deleted and `src/index.ts` is written empty: no template port, because a port
 no adapter implements is not one. `declareDependencies` is not called for
 it: an empty barrel imports nothing, and `@nx/dependency-checks` (which
 `@nx/js` adds to every bundled library) reports a declared package no source
-file imports. The first port's `ServiceIdentifier` type import (TD-0017) is
-declared by `nx lint --fix`. `applyExportsAwareResolution` runs on it as on
+file imports. The first port's `ServiceToken` type import of
+`@tactical-ddd/core` (TD-0017) is declared by the `port` generator
+(ADR-0016), or by `nx lint --fix` for a port written by hand. `applyExportsAwareResolution` runs on it as on
 `contracts`, so that import resolves when it is written;
 the TD-0021 `node:*` block is written into its own ESLint config.
 

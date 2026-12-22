@@ -165,13 +165,13 @@ describe('resolver generator', () => {
 
       const port = read(PORT);
       expect(port).toContain(
-        "import type { Resolver } from '@tactical-ddd/core';",
+        "import type { Resolver, ServiceToken } from '@tactical-ddd/core';",
       );
       expect(port).toContain(
         'export type SignInPort = Resolver<SignInInput, SignInOutput>;',
       );
       expect(port).toContain(
-        "$: Symbol.for('orders/SignInPort') as ServiceIdentifier<SignInPort>,",
+        "$: Symbol.for('orders/SignInPort') as ServiceToken<SignInPort>,",
       );
       expect(port).toContain('replace with the endpoint');
     });

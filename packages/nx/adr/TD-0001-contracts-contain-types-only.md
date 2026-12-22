@@ -38,24 +38,27 @@ token. The example is the transport port of `shared/contracts`
 
 ```ts
 // libs/shared/contracts/src/lib/interfaces/http-transport.interface.ts
-import type { HttpTransport as KernelHttpTransport } from '@tactical-ddd/core';
-import type { ServiceIdentifier } from 'inversify';
+import type {
+  HttpTransport as KernelHttpTransport,
+  ServiceToken,
+} from '@tactical-ddd/core';
 
 export type HttpTransport = KernelHttpTransport;
 
 export const HttpTransport = {
-  $: Symbol.for('shared/HttpTransport') as ServiceIdentifier<HttpTransport>,
+  $: Symbol.for('shared/HttpTransport') as ServiceToken<HttpTransport>,
 };
 ```
 
 The type is an alias of the kernel's port rather than a re-export, because a
 re-exported name cannot merge with a local `const`
-([TD-0022](./TD-0022-one-event-bus-per-composition-root.md)). Both imports are
+([TD-0022](./TD-0022-one-event-bus-per-composition-root.md)). The import is
 type-only, so the file holds a type and an inert token and nothing else.
 
-The `ServiceIdentifier` cast comes from a type-only import of the container
-package ([TD-0017](./TD-0017-inversify-is-the-container.md)); it emits nothing
-and ties the token to the type it keys, so a resolution site needs no generic.
+The `ServiceToken` cast comes from the same type-only import of the kernel
+([TD-0017](./TD-0017-inversify-is-the-container.md)); it emits nothing and ties
+the token to the type it keys, so a resolution site needs no generic, and the
+library imports nothing from the container package.
 
 Enums name a closed set of values that crosses the boundary, so that a consumer
 can `switch` exhaustively and a typo is a compile error:
@@ -93,10 +96,10 @@ export enum VerifyStatus {
   itself when a member is inserted — none of which a published value set can
   afford. `const enum` is not used: it is incompatible with `isolatedModules`.
 - A port and its token live in the same file, under the same name, and the
-  token is cast to `ServiceIdentifier<T>` with
-  `import type { ServiceIdentifier } from 'inversify'` — the only import from
-  the container package a contracts library may make, and the reason its
-  `package.json` declares `inversify` (type-only imports count for
+  token is cast to `ServiceToken<T>` with
+  `import type { ServiceToken } from '@tactical-ddd/core'` — a contracts
+  library imports nothing from the container package, and its `package.json`
+  declares `@tactical-ddd/core` (type-only imports count for
   `@nx/dependency-checks`).
 - Contracts libraries have no `*.spec.ts`: there is no behaviour to test. Type
   expectations, if needed, are asserted with `@ts-expect-error`.
@@ -110,9 +113,9 @@ export enum VerifyStatus {
 ## Signals you are violating it
 
 - A contracts library imports anything but another `type:contracts` library
-  and type-only imports of `@tactical-ddd/core` (kernel types) and of
-  `inversify` (`ServiceIdentifier`).
-- `import { … } from 'inversify'` without `type` in a contracts library.
+  and type-only imports of `@tactical-ddd/core` (kernel types and
+  `ServiceToken`).
+- Any import from `inversify` in a contracts library.
 - The `class` or `function` keyword appears in one.
 - An enum with a numeric member, or an enum used as a namespace for helpers.
 - A DI token is declared in `core` next to its implementation.

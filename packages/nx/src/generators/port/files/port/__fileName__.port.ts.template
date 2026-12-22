@@ -1,4 +1,4 @@
-import type { ServiceIdentifier } from 'inversify';
+import type { ServiceToken } from '@tactical-ddd/core';
 
 /**
 <% if (placement === 'core') { -%>
@@ -20,5 +20,5 @@ export type <%= typeName %> = Readonly<Record<never, never>>;
  * resolves to, so a binding or a resolution needs no type argument.
  */
 export const <%= typeName %> = {
-  $: Symbol.for('<%= tokenOwner %>/<%= typeName %>') as ServiceIdentifier<<%= typeName %>>,
+  $: Symbol.for('<%= tokenOwner %>/<%= typeName %>') as ServiceToken<<%= typeName %>>,
 };

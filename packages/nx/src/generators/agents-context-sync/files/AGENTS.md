@@ -158,11 +158,11 @@ Global building blocks reused everywhere. **No business logic.**
 
 ### `<domain>/contracts` — the domain's public boundary
 - The domain's **facade interface** (`<Name>Facade`) and its DI token:
-  `{ $: Symbol.for('<domain>/<Name>Facade') as ServiceIdentifier<<Name>Facade> }`.
+  `{ $: Symbol.for('<domain>/<Name>Facade') as ServiceToken<<Name>Facade> }`.
   Token keys are scoped by context (`<domain>/<Name>`; `shared/<Name>` in the
   shared kernel), because `Symbol.for` is one global registry. The
-  cast comes from a **type-only** import of `inversify` — the one thing a
-  contracts library may import from the container package.
+  cast comes from a **type-only** import of `ServiceToken` from
+  `@tactical-ddd/core`; a contracts library imports nothing from `inversify`.
 - **A facade carries no lifecycle.** Its interface declares no `initialize`,
   `start`, `stop`, `shutdown` or `dispose`; starting and stopping the domain is
   `start<Name>(container)` and the disposer it returns, called only by the
@@ -192,8 +192,8 @@ config port has none)*
 - Tagged `scope:domain`, `domain:<name>`, `type:ports`: no `platform:*` tag, no
   platform suffix, at most one per context (`<%= prefix ? prefix + '/' : '' %><context>-ports`).
 - May import `shared/contracts`, its own `contracts` and other domains'
-  `contracts`, plus `import type { ServiceIdentifier } from 'inversify'` —
-  nothing else.
+  `contracts`, plus `import type { ServiceToken } from '@tactical-ddd/core'` —
+  nothing else, and nothing from `inversify`.
 - Imported only by its own `core` (which injects the port), its own
   `infrastructure-<platform>` (which implements it), a testing library and the
   application (which binds the adapter and implements the config ports) — never

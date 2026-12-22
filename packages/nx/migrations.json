@@ -19,6 +19,11 @@
       "version": "0.6.0",
       "description": "Apply TD-0017 for 0.6.0: scope every DI token key by its owner. In each project tagged domain:<ctx> (owner <ctx>) or scope:shared (owner shared), a token declaration Symbol.for('<Name>') with a bare key becomes Symbol.for('<owner>/<Name>'), and every other Symbol.for('<Name>') of that key in the workspace (applications, specs, testing libraries) gets the same new key. A bare key declared by two owners is prefixed at each declaration and its other uses are logged, not rewritten. Prefixed keys are left as they are, so a second run changes nothing.",
       "factory": "./src/migrations/update-0-6-0/context-scoped-tokens"
+    },
+    "0-6-0-kernel-service-token": {
+      "version": "0.6.0",
+      "description": "Apply TD-0017 for 0.6.0: type DI tokens with the kernel's ServiceToken. In every file of a project tagged scope:domain or scope:shared (contracts, ports, a port in core, the shared infrastructure's config port), an import type { ServiceIdentifier } from 'inversify' used only in `as ServiceIdentifier<…>` token casts becomes import type { ServiceToken } from '@tactical-ddd/core' (merged into an existing named import of the kernel) and the casts `as ServiceToken<…>`; a file that uses ServiceIdentifier otherwise is logged and left as it is. A project with a rewritten file gets @tactical-ddd/core declared in its package.json when missing; inversify stays declared, and a project no file of which imports it any more is logged with the nx lint --fix that removes it. A second run changes nothing.",
+      "factory": "./src/migrations/update-0-6-0/kernel-service-token"
     }
   }
 }

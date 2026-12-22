@@ -1,4 +1,4 @@
-import type { ServiceIdentifier } from 'inversify';
+import type { ServiceToken } from '@tactical-ddd/core';
 
 /**
  * What the context needs to know about its configuration. Replace the
@@ -21,5 +21,5 @@ export type <%= typeName %> = Readonly<{
  * resolves to, so a binding or a resolution needs no type argument.
  */
 export const <%= typeName %> = {
-  $: Symbol.for('<%= tokenOwner %>/<%= typeName %>') as ServiceIdentifier<<%= typeName %>>,
+  $: Symbol.for('<%= tokenOwner %>/<%= typeName %>') as ServiceToken<<%= typeName %>>,
 };

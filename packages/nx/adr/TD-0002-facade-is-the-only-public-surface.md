@@ -42,8 +42,13 @@ declared on the facade outside a role:
 
 ```ts
 // orders/contracts/src/lib/interfaces/orders-facade.interface.ts
-import type { ServiceIdentifier } from 'inversify';
-import type { Facade, Query, Watch, Command } from '@tactical-ddd/core';
+import type {
+  Command,
+  Facade,
+  Query,
+  ServiceToken,
+  Watch,
+} from '@tactical-ddd/core';
 
 export type OrdersCatalog = Facade<{
   queries: { products(): Query<ProductDto[]> };
@@ -54,7 +59,7 @@ export type OrdersCheckout = Facade<{
 }>;
 export type OrdersFacade = OrdersCatalog & OrdersCheckout;
 export const OrdersFacade = {
-  $: Symbol.for('orders/OrdersFacade') as ServiceIdentifier<OrdersFacade>,
+  $: Symbol.for('orders/OrdersFacade') as ServiceToken<OrdersFacade>,
 };
 ```
 

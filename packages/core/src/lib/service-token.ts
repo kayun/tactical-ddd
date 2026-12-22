@@ -4,7 +4,7 @@
  *
  * The shape of inversify's `ServiceIdentifier<T>`, written out so the domain
  * building blocks name it without depending on the container: a token from
- * contracts (`Symbol.for(…) as ServiceIdentifier<T>`) or a class is one, and
+ * contracts (`Symbol.for(…) as ServiceToken<T>`) or a class is one, and
  * carries `T` into the hook without a type argument.
  */
 export type ServiceToken<T = unknown> =

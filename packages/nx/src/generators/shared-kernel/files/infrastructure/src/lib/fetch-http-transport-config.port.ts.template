@@ -1,4 +1,4 @@
-import type { ServiceIdentifier } from 'inversify';
+import type { ServiceToken } from '@tactical-ddd/core';
 
 /**
  * What `FetchHttpTransport` needs to know about the server it speaks to:
@@ -28,6 +28,6 @@ export type FetchHttpTransportConfigPort = Readonly<{
  */
 export const FetchHttpTransportConfigPort = {
   $: Symbol.for(
-    'FetchHttpTransportConfigPort',
-  ) as ServiceIdentifier<FetchHttpTransportConfigPort>,
+    'shared/FetchHttpTransportConfigPort',
+  ) as ServiceToken<FetchHttpTransportConfigPort>,
 };

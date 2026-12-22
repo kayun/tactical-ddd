@@ -1,5 +1,4 @@
-import type { Resolver } from '@tactical-ddd/core';
-import type { ServiceIdentifier } from 'inversify';
+import type { Resolver, ServiceToken } from '@tactical-ddd/core';
 
 /** What the endpoint takes: replace with the endpoint's shapes. */
 export type <%= className %>Input = Readonly<Record<never, never>>;
@@ -19,5 +18,5 @@ export type <%= typeName %> = Resolver<<%= className %>Input, <%= className %>Ou
  * resolves to, so a binding or a resolution needs no type argument.
  */
 export const <%= typeName %> = {
-  $: Symbol.for('<%= tokenOwner %>/<%= typeName %>') as ServiceIdentifier<<%= typeName %>>,
+  $: Symbol.for('<%= tokenOwner %>/<%= typeName %>') as ServiceToken<<%= typeName %>>,
 };

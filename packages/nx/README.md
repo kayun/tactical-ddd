@@ -191,11 +191,11 @@ This is the lowest and most abstract layer of the application. It establishes th
 - **What's inside:** Global TypeScript interfaces, data types, validation schemas (Zod/Yup), API response shapes (DTOs), and global domain event structures.
 - **Default Interfaces:** Ships with two foundational contracts — `HttpTransport` and `EventBus` (see [Default Contracts](#default-contracts) below).
 - **Features:** This library is generated without a unit test runner (`unitTestRunner: 'none'`) because it contains strictly compile-time types and interfaces that carry no executable logic.
-- **Import Rule:** It is strictly forbidden to import anything into this library from any other modules in the workspace. It depends on no workspace library; its type-only imports of `@tactical-ddd/core` and `inversify` are declared in its `package.json`.
+- **Import Rule:** It is strictly forbidden to import anything into this library from any other modules in the workspace. It depends on no workspace library; its type-only imports of `@tactical-ddd/core` (kernel types and the `ServiceToken` of its tokens) are declared in its `package.json`, and it imports nothing from `inversify`.
 
 #### Default Contracts
 
-The `contracts` library is not generated empty — it is seeded with two foundational contracts that the rest of the architecture (notably `libs/shared/infrastructure` and the composition root) is expected to implement or bind; the HTTP one also carries the `HttpInterceptor` type and its token (TD-0027). Each is an alias of a kernel type from `@tactical-ddd/core`, paired with a DI token (`Symbol.for(...)` cast to `ServiceIdentifier`), so it can be bound and resolved through the application's inversify container without leaking the concrete implementation. All are re-exported from the library barrel (`index.ts`):
+The `contracts` library is not generated empty — it is seeded with two foundational contracts that the rest of the architecture (notably `libs/shared/infrastructure` and the composition root) is expected to implement or bind; the HTTP one also carries the `HttpInterceptor` type and its token (TD-0027). Each is an alias of a kernel type from `@tactical-ddd/core`, paired with a DI token (`Symbol.for(...)` cast to the kernel's `ServiceToken`), so it can be bound and resolved through the application's inversify container without leaking the concrete implementation. All are re-exported from the library barrel (`index.ts`):
 
 ```ts
 import {
@@ -233,8 +233,8 @@ import type {
   HttpInterceptor as KernelHttpInterceptor,
   HttpNext,
   HttpTransport as KernelHttpTransport,
+  ServiceToken,
 } from '@tactical-ddd/core';
-import type { ServiceIdentifier } from 'inversify';
 
 /** What a resolver hands to the transport (TD-0016). Types only. */
 export type { HttpRequest, HttpMethod, HttpQuery } from '@tactical-ddd/core';
@@ -244,7 +244,7 @@ export type HttpTransport = KernelHttpTransport;
 
 /** DI token of the port (TD-0001, TD-0017). */
 export const HttpTransport = {
-  $: Symbol.for('shared/HttpTransport') as ServiceIdentifier<HttpTransport>,
+  $: Symbol.for('shared/HttpTransport') as ServiceToken<HttpTransport>,
 };
 
 /** The continuation and the one error of the transport (TD-0027). Types only. */
@@ -255,7 +255,7 @@ export type HttpInterceptor = KernelHttpInterceptor;
 
 /** DI token of the interceptors: multi-bound, every binding runs, in binding order. */
 export const HttpInterceptor = {
-  $: Symbol.for('shared/HttpInterceptor') as ServiceIdentifier<HttpInterceptor>,
+  $: Symbol.for('shared/HttpInterceptor') as ServiceToken<HttpInterceptor>,
 };
 ```
 
@@ -267,8 +267,8 @@ export const HttpInterceptor = {
 import type {
   DomainEvent,
   EventBus as KernelEventBus,
+  ServiceToken,
 } from '@tactical-ddd/core';
-import type { ServiceIdentifier } from 'inversify';
 
 export type { EventHandler } from '@tactical-ddd/core';
 
@@ -277,7 +277,7 @@ export type EventBus<TEvent extends DomainEvent = DomainEvent> =
 
 /** DI token of the bus (TD-0022), typed like `HttpTransport.$`. */
 export const EventBus = {
-  $: Symbol.for('shared/EventBus') as ServiceIdentifier<EventBus>,
+  $: Symbol.for('shared/EventBus') as ServiceToken<EventBus>,
 };
 ```
 
@@ -440,7 +440,7 @@ The `--layers` option selects which layers to generate — any of `contracts`, `
 
 Dependency injection is [inversify](https://inversify.io/) (v8), per TD-0017:
 
-- `contracts/src/lib/interfaces/<name>-facade.interface.ts` — the `<Name>Facade` type and its token `{ $: Symbol.for('<name>/<Name>Facade') as ServiceIdentifier<<Name>Facade> }` (a type-only import of `inversify`).
+- `contracts/src/lib/interfaces/<name>-facade.interface.ts` — the `<Name>Facade` type and its token `{ $: Symbol.for('<name>/<Name>Facade') as ServiceToken<<Name>Facade> }` (a type-only import of `@tactical-ddd/core`; `contracts` imports nothing from `inversify`).
 - `core/src/lib/application/<name>.facade.ts` — `@injectable() class Core<Name>Facade implements <Name>Facade`.
 - `core/src/lib/<name>-core.module.ts` — `<name>CoreModule`, a `ContainerModule` binding `<Name>Facade.$` to `Core<Name>Facade` in singleton scope (ports → adapters and use cases go in the same callback), and `start<Name>(container)`, which starts the domain's long-lived actors and returns the function that stops them. `start<Name>` and its disposer are the domain's lifecycle, called only by the composition root; the `<Name>Facade` interface declares no `initialize`/`start`/`stop`/`shutdown`/`dispose` method (TD-0017). An HTTP interceptor that needs the domain's state is bound in the same callback on `HttpInterceptor.$` and lives in `core/src/lib/infrastructure/interceptors/<x>.interceptor.ts`, outside the barrel; no generator writes it, and `start<Name>` attaches no interceptor (TD-0027, TD-0017).
 - `core/src/index.ts` — exports the module and the hook, **nothing else**: the facade class, use cases, ports and adapters stay inside the library.
@@ -449,7 +449,7 @@ Dependency injection is [inversify](https://inversify.io/) (v8), per TD-0017:
 - Every `platform:web` and `platform:native` library and every `core`, `contracts` and `ports` library the run writes gets the [`node:*` block](#node-built-ins-in-web-native-and-platform-free-projects) in its own ESLint config, and the platform constraints are added to the root config when missing.
 - `features/src/lib/<name>-features.module.ts` (React, React Native and Vue presets) — `<name>FeaturesModule`, an empty `ContainerModule` for screen-flow factories bound over facade tokens; `features/src/lib/hooks/use-<name>-facade.ts` (React) or `features/src/lib/composables/use-<name>-facade.ts` (Vue) — `use<Name>Facade()`, built on `useInjection` from `@tactical-ddd/react`/`@tactical-ddd/vue`.
 - `inversify` is declared in each library's `package.json` and added to the workspace only when it manages no version yet (a major below 8 is reported, not rewritten); the `@tactical-ddd/react`/`vue`/`lit` bindings are added for a `features` layer on the same terms.
-- The `core` (and `features`) tsconfigs get `experimentalDecorators`, `emitDecoratorMetadata`, a `moduleResolution` that honours `exports` (`bundler` next to an ES `module`, `nodenext` for both options next to `commonjs`) and, when set below it, a `target` of `es2022`; an SWC-built library gets the matching `.swcrc` flags, and the workspace's `jest.preset.js` lets jest compile `inversify` (ESM only) through `transformIgnorePatterns` — written once, by `init` or the first `domain` run, so every library on the preset inherits it (a library in a workspace without the preset gets the entry in its own `jest.config`); a `babel-jest` library gets a transform entry for it as well, and `@babel/preset-env` is added to the workspace's `devDependencies` when it declares none. The `contracts` tsconfigs get the same `moduleResolution`: their type-only `ServiceIdentifier` import has to resolve too.
+- The `core` (and `features`) tsconfigs get `experimentalDecorators`, `emitDecoratorMetadata`, a `moduleResolution` that honours `exports` (`bundler` next to an ES `module`, `nodenext` for both options next to `commonjs`) and, when set below it, a `target` of `es2022`; an SWC-built library gets the matching `.swcrc` flags, and the workspace's `jest.preset.js` lets jest compile `inversify` (ESM only) through `transformIgnorePatterns` — written once, by `init` or the first `domain` run, so every library on the preset inherits it (a library in a workspace without the preset gets the entry in its own `jest.config`); a `babel-jest` library gets a transform entry for it as well, and `@babel/preset-env` is added to the workspace's `devDependencies` when it declares none. The `contracts` tsconfigs get the same `moduleResolution`: their type-only `ServiceToken` import of the kernel has to resolve too.
 
 > The `--preset` chosen (inherited from the `nx.json` defaults written by [`init`](#init-generator)) decides how the `ui`/`features` layers are generated:
 >

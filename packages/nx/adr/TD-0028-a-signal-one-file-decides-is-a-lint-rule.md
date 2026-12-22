@@ -316,10 +316,10 @@ How the rows are read:
 | TD-0017 | 3   | `core` barrel exports a facade, use case, port or adapter                  | lint                  | `@tactical-ddd/core-barrel-exports-the-module`                                            |
 | TD-0017 | 4   | `bind(<Other>Facade.$)` in another domain's module                         | lint                  | `@tactical-ddd/bind-own-facade-only`                                                      |
 | TD-0017 | 5   | `core` constructor parameter without `@inject`                             | lint                  | `@tactical-ddd/inject-every-constructor-parameter`                                        |
-| TD-0017 | 6   | value import of `inversify` in contracts or ports                          | lint + lint           | `@tactical-ddd/contracts-types-only`, `@tactical-ddd/ports-types-only`                    |
+| TD-0017 | 6   | an `inversify` import in contracts or ports                                | lint + lint           | `@tactical-ddd/contracts-types-only`, `@tactical-ddd/ports-types-only`                    |
 | TD-0017 | 7   | `*ConfigPort` declared in a contracts library                              | lint                  | `@tactical-ddd/no-config-port-in-contracts`                                               |
 | TD-0017 | 8   | `import 'reflect-metadata'`; `inversify-react` in a `package.json`         | lint + check          | `@tactical-ddd/no-reflect-metadata`, `no-inversify-react`                                 |
-| TD-0017 | 9   | `Symbol.for(` token without `as ServiceIdentifier<`                        | lint                  | `@tactical-ddd/token-typed-as-service-identifier`                                         |
+| TD-0017 | 9   | `Symbol.for(` token without `as ServiceToken<`                             | lint                  | `@tactical-ddd/token-typed-as-service-token`                                              |
 | TD-0017 | 10  | `useInjection` or `InjectionController` with a type argument               | lint                  | `@tactical-ddd/no-explicit-injection-type`                                                |
 | TD-0017 | 11  | `inversify` range below `^8` in a generated `package.json`                 | check                 | `inversify-range`                                                                         |
 | TD-0017 | 12  | lifecycle method on a facade interface; token typed as a class             | lint + review         | `@tactical-ddd/no-lifecycle-on-facade`                                                    |

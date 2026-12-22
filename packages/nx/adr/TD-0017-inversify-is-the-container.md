@@ -29,8 +29,12 @@ matters less than the isolation they buy.
 
 **A DI token is the `Symbol.for` + `$` constant of
 [TD-0001](./TD-0001-contracts-contain-types-only.md), typed as
+`ServiceToken<T>` from `@tactical-ddd/core`, the shape of inversify's
 `ServiceIdentifier<T>`.** The cast lives beside the token, in the `contracts`
-or `ports` file of the type it keys.
+or `ports` file of the type it keys, and imports the type from the kernel
+those libraries already declare, so neither depends on the container
+package; `container.bind`, `container.get` and `@inject` take the token as
+inversify's own identifier and infer `T` from it.
 
 **From 0.6.0 the key names its owner: `Symbol.for('<context>/<Name>')`, where
 `<context>` is the `domain:` tag of the library that declares the token
@@ -44,12 +48,12 @@ keeps the tokens of two contexts apart while every file that names a token
 still gets the same symbol:
 
 ```ts
-import type { ServiceIdentifier } from 'inversify';
+import type { Facade, ServiceToken } from '@tactical-ddd/core';
 
 export type OrdersFacade = Facade<{ … }>;
 
 export const OrdersFacade = {
-  $: Symbol.for('orders/OrdersFacade') as ServiceIdentifier<OrdersFacade>,
+  $: Symbol.for('orders/OrdersFacade') as ServiceToken<OrdersFacade>,
 };
 ```
 
@@ -175,7 +179,7 @@ The selector resolves; it never binds or loads. `@tactical-ddd/vue` exports
 element and everything below it, across shadow roots) and
 `InjectionController` (a reactive controller that resolves the token when its
 `value` is read). The bridges type their tokens with `ServiceToken<T>` from
-`@tactical-ddd/core`, the shape of `ServiceIdentifier<T>`; all three keep
+`@tactical-ddd/core`, the type the tokens are cast to; all three keep
 `inversify` as a peer dependency and import only its types. The generated
 `features` library wraps the bridge once and resolves `<Name>Facade.$` there:
 under React and Vue in `use<Name>Facade()`, under Lit in
@@ -232,9 +236,13 @@ a shared `ui-<platform>`) keeps it.
   every binding of every domain, which is the file the modules exist to avoid.
 - **Awilix.** Modules by convention and no decorators, but resolution by
   parameter name breaks under minification and a string key is not a
-  `ServiceIdentifier<T>`, so the token loses its type.
+  `ServiceToken<T>`, so the token loses its type.
 - **A home-grown container.** More code than the domains it would serve, and
   no framework's lifecycle hooks map onto it.
+- **Type tokens with inversify's `ServiceIdentifier<T>`.** The same shape,
+  but `contracts` and `ports` would import from, and declare, the container
+  package to type an inert constant; the kernel's `ServiceToken<T>` keeps
+  them on the one package they already depend on.
 - **Keep the token untyped and cast at the resolution site.** Every
   `container.get` and every `useInjection` would repeat the generic, and a
   wrong one would compile.
@@ -269,9 +277,11 @@ a shared `ui-<platform>`) keeps it.
 
 ## Consequences for code
 
-- `contracts` and `ports` may
-  `import type { ServiceIdentifier } from 'inversify'` and nothing else from
-  it; a value import of `inversify` in either is a violation of TD-0001.
+- A token is cast `as ServiceToken<X>` with
+  `import type { ServiceToken } from '@tactical-ddd/core'`, merged into the
+  file's type import of the kernel when it has one. `contracts` and `ports`
+  import nothing from `inversify`; a value import of it in either is also a
+  violation of TD-0001.
 - Inside `core`: classes carry `@injectable()`; every constructor parameter
   carries `@inject(Token.$)` (or `@inject(Class)`); every binding ends in
   `.inSingletonScope()` unless a comment says why not.
@@ -292,11 +302,12 @@ a shared `ui-<platform>`) keeps it.
   it; a Lit application calls `provideContainer` with it before the module
   that defines its root element is loaded.
 - A library declares in its `package.json` what its files import. `contracts`
-  declares `inversify` and `@tactical-ddd/core`; `core` its `contracts`,
+  declares `@tactical-ddd/core`; `core` its `contracts`,
   `@tactical-ddd/core` and `inversify`; a scaffolded `features` its
   `contracts`, `inversify` and the bindings package; an
   `infrastructure-<platform>` library `inversify`. A `ports` library declares
-  nothing until its first port, which brings `inversify`; a library that
+  nothing until its first port, which brings `@tactical-ddd/core`. A generator
+  never removes an `inversify` an earlier release declared there; a library that
   imports its context's `ports` declares it from its first file that does
   (TD-0024).
 - The workspace declares `inversify` once, added by the generators only when
@@ -324,6 +335,15 @@ a shared `ui-<platform>`) keeps it.
   library and every other `Symbol.for(` of that key in the workspace, specs
   and applications included; a bare key declared by two owners is prefixed at
   each declaration and its other uses are logged, not guessed.
+- A workspace created before 0.6.0 typed its tokens with inversify's
+  `ServiceIdentifier`; the migration `kernel-service-token` moves every file
+  of a `scope:domain` or `scope:shared` library (its `contracts`, `ports`, a
+  port in `core`, the shared infrastructure's config port) whose type-only `ServiceIdentifier`
+  import serves only token casts to the kernel's `ServiceToken` (merged into
+  an existing kernel type import) and declares `@tactical-ddd/core` where the
+  manifest lacks it, keeping `inversify` and logging the `nx lint --fix`
+  that removes it from a library none of whose files imports it. A file that uses `ServiceIdentifier`
+  otherwise is logged and left.
 - Specs construct classes with `new` and hand-written doubles; decorators do
   not change how a class is tested. A spec that needs the container builds a
   fresh one and binds constants.
@@ -348,12 +368,11 @@ a shared `ui-<platform>`) keeps it.
   `.resolver` or `.interceptor` file.
 - `bind(<Other>Facade.$)` in a module of a different domain.
 - A constructor parameter in `core` without `@inject` beside it.
-- `import { … } from 'inversify'` (a value import) in a `contracts` or `ports`
-  library.
+- Any import from `inversify` in a `contracts` or `ports` library.
 - A `*ConfigPort` declared in a `contracts` library.
 - `import 'reflect-metadata'` anywhere, or `inversify-react` in a
   `package.json`.
-- A `Symbol.for(` token without `as ServiceIdentifier<`.
+- A `Symbol.for(` token without `as ServiceToken<`.
 - `useInjection(` or `new InjectionController(` with an explicit type
   argument: the token already carries it.
 - An `inversify` range below `^8` in a generated `package.json`.

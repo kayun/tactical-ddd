@@ -38,13 +38,12 @@ domain shape. `@tactical-ddd/core` ships `HttpResolver` for exactly that:
 
 ```ts
 // libs/auth/core/src/lib/application/ports/sign-in.port.ts
-import type { Resolver } from '@tactical-ddd/core';
-import type { ServiceIdentifier } from 'inversify';
+import type { Resolver, ServiceToken } from '@tactical-ddd/core';
 
 export type SignInPort = Resolver<Credentials, TokenSet>;
 
 export const SignInPort = {
-  $: Symbol.for('auth/SignInPort') as ServiceIdentifier<SignInPort>,
+  $: Symbol.for('auth/SignInPort') as ServiceToken<SignInPort>,
 };
 ```
 
@@ -137,7 +136,7 @@ status code (TD-0027).
 
 - A remote call gets a port in `core/src/lib/application/ports/<x>.port.ts`:
   `type XPort = Resolver<In, Out>` with a DI token cast to
-  `ServiceIdentifier<XPort>`. The adapter extends `HttpResolver` in
+  `ServiceToken<XPort>`. The adapter extends `HttpResolver` in
   `core/src/lib/infrastructure/resolvers/<x>.resolver.ts`, carries
   `@injectable()`, and its constructor takes the transport by
   `@inject(HttpTransport.$)` and passes it to `super`. `<name>CoreModule`

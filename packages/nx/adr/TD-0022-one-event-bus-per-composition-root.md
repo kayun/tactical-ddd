@@ -40,8 +40,8 @@ library's barrel:
 import type {
   DomainEvent,
   EventBus as KernelEventBus,
+  ServiceToken,
 } from '@tactical-ddd/core';
-import type { ServiceIdentifier } from 'inversify';
 
 export type { EventHandler } from '@tactical-ddd/core';
 
@@ -50,7 +50,7 @@ export type EventBus<TEvent extends DomainEvent = DomainEvent> =
   KernelEventBus<TEvent>;
 
 export const EventBus = {
-  $: Symbol.for('shared/EventBus') as ServiceIdentifier<EventBus>,
+  $: Symbol.for('shared/EventBus') as ServiceToken<EventBus>,
 };
 ```
 
@@ -262,7 +262,9 @@ subscribers that cannot see each other.
   `libs/shared/contracts/src/lib/interfaces/event-bus.interface.ts`, or a
   second bus token (`AppEventBus`, `<Name>EventBus.$`) in an app or a domain.
 - `bind(EventBus.$)` in a `ContainerModule` or anywhere but
-  `composition-root.ts`.
+  `composition-root.ts` — a `toConstantValue` double in a `*.module.spec.ts`,
+  which [TD-0017](./TD-0017-inversify-is-the-container.md) prescribes for a
+  token the module does not bind, excepted.
 - `new DomainEventBus(` without `onError`, or an `onError` that drops
   `event.type`.
 - `extends DomainEventBus`, or a class implementing `EventBus` with a method

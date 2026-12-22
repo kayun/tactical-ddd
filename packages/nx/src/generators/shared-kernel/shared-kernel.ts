@@ -175,13 +175,12 @@ export async function sharedKernelGenerator(
       { overwriteStrategy: OverwriteStrategy.Overwrite },
     );
 
-    // The port tokens are typed with `ServiceIdentifier` and the transport and
-    // bus aliases with the kernel's `HttpTransport` and `EventBus` — type-only
-    // imports, which `@nx/dependency-checks` counts all the same (TD-0001,
-    // TD-0016, TD-0017, TD-0022).
+    // The port tokens are typed with the kernel's `ServiceToken` and the
+    // transport and bus aliases with its `HttpTransport` and `EventBus` —
+    // type-only imports, which `@nx/dependency-checks` counts all the same;
+    // nothing here imports the container (TD-0001, TD-0016, TD-0017, TD-0022).
     declareDependencies(tree, contractsRoot, {
       [CORE_PACKAGE]: coreVersion(tree),
-      [INVERSIFY_PACKAGE]: inversifyVersion(tree),
     });
     // Type-only or not, the import has to resolve: the classic `node`
     // resolution an integrated workspace inherits cannot find the container's
@@ -300,8 +299,8 @@ export async function sharedKernelGenerator(
     // the port's types and the `HttpInterceptor.$` token of the contracts
     // library, the container's decorators, and `HttpError` and
     // `interceptTransport` of the kernel — values, so the kernel is declared
-    // (TD-0026, TD-0027); the config port types its token with
-    // `ServiceIdentifier`. The sibling library goes in through the workspace
+    // (TD-0026, TD-0027); the config port types its token with the kernel's
+    // `ServiceToken`. The sibling library goes in through the workspace
     // protocol (TD-0017).
     declareDependencies(tree, infrastructureRoot, {
       [contractsPackage]: workspacePackageRange(tree),

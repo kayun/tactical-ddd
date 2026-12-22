@@ -69,7 +69,7 @@ export type FetchHttpTransportConfigPort = Readonly<{
 export const FetchHttpTransportConfigPort = {
   $: Symbol.for(
     'shared/FetchHttpTransportConfigPort',
-  ) as ServiceIdentifier<FetchHttpTransportConfigPort>,
+  ) as ServiceToken<FetchHttpTransportConfigPort>,
 };
 ```
 
@@ -195,7 +195,10 @@ comments.
 - `FetchHttpTransport` in a file under `libs/*/core/**` or
   `libs/*/features/**`.
 - `bind(FetchHttpTransportConfigPort.$)` or `bind(HttpTransport.$)` outside an
-  application's composition root.
+  application's composition root — a `toConstantValue` double in a
+  `*.module.spec.ts`, which
+  [TD-0017](./TD-0017-inversify-is-the-container.md) prescribes for a token
+  the module does not bind, excepted.
 - `baseUrl` read from `process.env` or a literal inside
   `libs/shared/infrastructure/**`.
 - `baseUrl` and `request.url` concatenated into one string, or `fetch(` given
