@@ -43,9 +43,14 @@
         "{workspaceRoot}/packages/nx/adr/TD-*.md",
         "{workspaceRoot}/packages/nx/src/generators/domain/files/contracts/**/*",
         "{workspaceRoot}/packages/nx/src/generators/shared-kernel/files/contracts/**/*",
-        "{workspaceRoot}/packages/nx/src/generators/port/files/**/*",
+        "{workspaceRoot}/packages/nx/src/generators/port/files/port/**/*",
+        "{workspaceRoot}/packages/nx/src/generators/port/files/config-port/**/*",
         "{workspaceRoot}/packages/nx/src/generators/resolver/files/port/**/*",
         "{workspaceRoot}/packages/nx/src/generators/shared-kernel/files/infrastructure/**/*",
+        "{workspaceRoot}/packages/nx/src/generators/domain/files/core/**/*",
+        "{workspaceRoot}/packages/nx/src/generators/use-case/files/use-case/**/*",
+        "{workspaceRoot}/packages/nx/src/generators/resolver/files/resolver/**/*",
+        "{workspaceRoot}/packages/nx/src/generators/interceptor/files/domain/**/*",
         {
           "externalDependencies": [
             "jest",

@@ -1,7 +1,8 @@
 /**
- * Renders the generator templates the contracts and ports rules must accept
- * (A4.2: "the generated `contracts`, `ports` and `shared/contracts` templates,
- * rendered with `ejs` in the spec, are valid cases"). Test-only: it lives under
+ * Renders the generator templates the contracts, ports and core rules must
+ * accept (A4.2: "the generated `contracts`, `ports` and `shared/contracts`
+ * templates, rendered with `ejs` in the spec, are valid cases"; A4.3: the
+ * `core` templates, module, facade and barrel, as valid cases). Test-only: it lives under
  * `test/`, outside `src/**` and outside the lib build (ADR-0013), and imports
  * nothing from `@nx/*` or `@tactical-ddd/*`; the templates are read from disk
  * as text, the way `rule-harness.spec.ts` reads `packages/nx/adr`.
@@ -24,7 +25,19 @@
  *   `tokenOwner`, `esm`, `moduleName`, `contractsImport`, `runnerImport`);
  * - `shared-infrastructure` — `shared-kernel/shared-kernel.ts`, the
  *   `generateFiles` call of `shared/infrastructure` (`esm`, `prefix`,
- *   `contractsPackage`), which writes the config port of `FetchHttpTransport`.
+ *   `contractsPackage`), which writes the config port of `FetchHttpTransport`;
+ * - `domain-core` — `domain/domain.ts`, the `generateFiles` call of
+ *   `files/core` (`name`, `className`, `propertyName`, `interfaceName`,
+ *   `contractsPackage`, `esm`, `runnerImport`), rendered for a jest core with
+ *   globals (`runnerImport: ''`);
+ * - `use-case` — `use-case/use-case.ts`, the `files/use-case` call
+ *   (`fileName`, `className`, `esm`, `runnerImport`), sample `place-order`;
+ * - `resolver` — `resolver/resolver.ts`, the `files/resolver` call, with the
+ *   same `substitutions` object as `resolver-port`, so the two render as the
+ *   pair the generator writes;
+ * - `domain-interceptor` — `interceptor/interceptor.ts`, the `files/domain`
+ *   call of `writeDomainInterceptor` (`fileName`, `className`, `esm`,
+ *   `moduleName`, `contractsImport`, `runnerImport`), sample `auth`.
  *
  * Keeping them in step is the job of `render-template.spec.ts`: a template
  * that reads a substitution missing here fails to render (`x is not defined`).
@@ -42,7 +55,11 @@ export type TemplateGroup =
   | 'port'
   | 'config-port'
   | 'resolver-port'
-  | 'shared-infrastructure';
+  | 'shared-infrastructure'
+  | 'domain-core'
+  | 'use-case'
+  | 'resolver'
+  | 'domain-interceptor';
 
 /** The template directory of each group, relative to `TEMPLATES_ROOT`. */
 export const TEMPLATE_DIRECTORIES: Readonly<Record<TemplateGroup, string>> = {
@@ -52,6 +69,10 @@ export const TEMPLATE_DIRECTORIES: Readonly<Record<TemplateGroup, string>> = {
   'config-port': 'port/files/config-port',
   'resolver-port': 'resolver/files/port',
   'shared-infrastructure': 'shared-kernel/files/infrastructure',
+  'domain-core': 'domain/files/core',
+  'use-case': 'use-case/files/use-case',
+  resolver: 'resolver/files/resolver',
+  'domain-interceptor': 'interceptor/files/domain',
 };
 
 export interface RenderedTemplate {
@@ -66,7 +87,8 @@ export interface RenderOptions {
   readonly context?: string;
   /**
    * The port name, kebab-case. Default `payment-gateway` for `port`,
-   * `payment` for `config-port` and `sign-in` for `resolver-port`.
+   * `payment` for `config-port` and `sign-in` for `resolver-port` and
+   * `resolver`, which share one set of substitutions.
    */
   readonly port?: string;
   /** Where a `port` goes (TD-0025). Default `ports`; ignored by other groups. */
@@ -152,6 +174,30 @@ interface GroupTarget {
   readonly substitutions: Readonly<Record<string, unknown>>;
 }
 
+/**
+ * The one `substitutions` object `resolver.ts` hands to both its `files/port`
+ * and `files/resolver` calls, so the port and the resolver render as a pair.
+ */
+function resolverSubstitutions(
+  context: string,
+  esm: boolean,
+  port: string | undefined,
+): Readonly<Record<string, unknown>> {
+  const kebab = stripSuffix(port ?? 'sign-in', '-resolver');
+  const fileName = stripSuffix(kebab, '-port');
+  const className = toClassName(fileName);
+  return {
+    fileName,
+    typeName: `${className}Port`,
+    className,
+    tokenOwner: context,
+    esm,
+    moduleName: `${toPropertyName(context)}CoreModule`,
+    contractsImport: 'shared-contracts',
+    runnerImport: '',
+  };
+}
+
 function targetOf(group: TemplateGroup, options: RenderOptions): GroupTarget {
   const context = options.context ?? 'orders';
   const esm = options.esm ?? false;
@@ -207,24 +253,16 @@ function targetOf(group: TemplateGroup, options: RenderOptions): GroupTarget {
         },
       };
     }
-    case 'resolver-port': {
-      const kebab = stripSuffix(options.port ?? 'sign-in', '-resolver');
-      const fileName = stripSuffix(kebab, '-port');
-      const className = toClassName(fileName);
+    case 'resolver-port':
       return {
         targetDirectory: `libs/${context}/core/src/lib/application/ports`,
-        substitutions: {
-          fileName,
-          typeName: `${className}Port`,
-          className,
-          tokenOwner: context,
-          esm,
-          moduleName: coreModuleName,
-          contractsImport: 'shared-contracts',
-          runnerImport: '',
-        },
+        substitutions: resolverSubstitutions(context, esm, options.port),
       };
-    }
+    case 'resolver':
+      return {
+        targetDirectory: `libs/${context}/core/src/lib/infrastructure/resolvers`,
+        substitutions: resolverSubstitutions(context, esm, options.port),
+      };
     case 'shared-infrastructure':
       return {
         targetDirectory: 'libs/shared/infrastructure',
@@ -232,6 +270,43 @@ function targetOf(group: TemplateGroup, options: RenderOptions): GroupTarget {
           esm,
           prefix: '',
           contractsPackage: 'shared-contracts',
+        },
+      };
+    case 'domain-core':
+      return {
+        targetDirectory: `libs/${context}/core`,
+        substitutions: {
+          name: context,
+          className: toClassName(context),
+          propertyName: toPropertyName(context),
+          interfaceName: `${toClassName(context)}Facade`,
+          // `layerName(options, 'contracts')` with no organization prefix.
+          contractsPackage: `${context}-contracts`,
+          esm,
+          // `moduleSpecRunnerImport` of a jest core with globals.
+          runnerImport: '',
+        },
+      };
+    case 'use-case':
+      return {
+        targetDirectory: `libs/${context}/core/src/lib/application/use-cases`,
+        substitutions: {
+          fileName: 'place-order',
+          className: 'PlaceOrder',
+          esm,
+          runnerImport: '',
+        },
+      };
+    case 'domain-interceptor':
+      return {
+        targetDirectory: `libs/${context}/core/src/lib/infrastructure/interceptors`,
+        substitutions: {
+          fileName: 'auth',
+          className: 'Auth',
+          esm,
+          moduleName: coreModuleName,
+          contractsImport: 'shared-contracts',
+          runnerImport: '',
         },
       };
   }
