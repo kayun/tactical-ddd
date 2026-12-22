@@ -35,6 +35,17 @@
         ]
       }
     },
+    "test": {
+      "inputs": [
+        "default",
+        "^production",
+        "{workspaceRoot}/jest.preset.js",
+        "{workspaceRoot}/packages/nx/adr/TD-*.md",
+        {
+          "externalDependencies": ["jest", "@nx/jest", "ts-jest", "@swc/jest"]
+        }
+      ]
+    },
     "nx-release-publish": {
       "options": {
         "packageRoot": "dist/packages/eslint-plugin"

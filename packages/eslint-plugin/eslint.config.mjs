@@ -8,7 +8,12 @@ export default [
       '@nx/dependency-checks': [
         'error',
         {
-          ignoredFiles: ['{projectRoot}/eslint.config.{js,cjs,mjs,ts,cts,mts}'],
+          // `test/**` is outside the lib build and uses the root devDependencies
+          // `@typescript-eslint/parser` and `eslint`'s RuleTester.
+          ignoredFiles: [
+            '{projectRoot}/eslint.config.{js,cjs,mjs,ts,cts,mts}',
+            '{projectRoot}/test/**',
+          ],
           // `eslint` is the host the plugin runs in: a peer no source file imports.
           ignoredDependencies: ['eslint'],
         },

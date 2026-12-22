@@ -10,6 +10,7 @@
     "jest.config.cjs",
     "src/**/*.test.ts",
     "src/**/*.spec.ts",
+    "test/**/*.ts",
     "src/**/*.d.ts",
     "package.json"
   ],
