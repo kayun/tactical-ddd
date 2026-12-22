@@ -261,6 +261,18 @@ describe('classifyFilePath', () => {
     ])('reads the roles of %s', (relative, isSpec, isTesting) => {
       expect(library(relative)).toMatchObject({ isSpec, isTesting });
     });
+
+    it.each([
+      ['libs/orders/core/src/lib/orders-core.module.spec.ts', true],
+      ['libs/orders/core/src/lib/orders-core.module.test.mts', true],
+      ['libs/orders/core/src/lib/orders-core.module.ts', false],
+      [
+        'libs/billing/core/src/lib/application/order-placed.event-handler.spec.ts',
+        false,
+      ],
+    ])('reads whether %s is a module spec', (relative, isModuleSpec) => {
+      expect(library(relative).isModuleSpec).toBe(isModuleSpec);
+    });
   });
 
   describe('applications', () => {
@@ -314,6 +326,7 @@ describe('classifyFilePath', () => {
           kind: 'none',
           path: relative,
           isSpec: false,
+          isModuleSpec: false,
           isTesting: false,
           isEslintConfig: false,
         });
@@ -325,6 +338,7 @@ describe('classifyFilePath', () => {
         kind: 'none',
         path: 'eslint.config.mjs',
         isSpec: false,
+        isModuleSpec: false,
         isTesting: false,
         isEslintConfig: true,
       });

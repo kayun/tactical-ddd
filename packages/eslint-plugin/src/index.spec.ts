@@ -43,6 +43,7 @@ describe('@tactical-ddd/eslint-plugin', () => {
       'no-reflect-metadata',
       'no-resolver-port-outside-core',
       'no-use-case-in-adapter',
+      'one-event-bus',
       'ports-types-only',
       'token-key-names-its-owner',
       'token-typed-as-service-token',

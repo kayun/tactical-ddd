@@ -708,6 +708,35 @@ import type { PaymentPort } from '../application/ports/payment.port'; // allowed
 
 **Opting out:** set `'@tactical-ddd/no-use-case-in-adapter': 'off'` in the config block of the library concerned and record why in the workspace's `docs/adr/`. Never use an inline `eslint-disable` (TD-0028).
 
+### `@tactical-ddd/one-event-bus`
+
+An application has one event bus: the composition root builds it and binds it under the one token of the shared contracts. It reports, with one message per bullet:
+
+- [TD-0022](https://github.com/kayun/tactical-ddd/blob/main/packages/nx/adr/TD-0022-one-event-bus-per-composition-root.md), Signals #1: `new DomainEventBus(` (imported from `@tactical-ddd/core`) in a library file that is neither a spec (`*.spec.*`, `*.test.*`) nor a `*.testing.*` file, or a `new DomainEventBus(` in an application file other than its `src/composition-root.ts` that is neither a spec nor a `*.testing.*` file, or a second `new DomainEventBus(` in one application `src/composition-root.ts`.
+- [TD-0022](https://github.com/kayun/tactical-ddd/blob/main/packages/nx/adr/TD-0022-one-event-bus-per-composition-root.md), Signals #2: `Symbol.for('shared/EventBus')` anywhere but `libs/shared/contracts/src/lib/interfaces/event-bus.interface.ts`, and the lint half of "a second bus token": a variable whose name ends in `EventBus` and whose initialiser is a token (`{ $: … }`, `Symbol(…)`, `Symbol.for(…)`, a `… as ServiceToken<…>` cast included) declared in an application or a domain library (`AppEventBus`, `<Name>EventBus.$`). A second token of another shape is left to review.
+- [TD-0022](https://github.com/kayun/tactical-ddd/blob/main/packages/nx/adr/TD-0022-one-event-bus-per-composition-root.md), Signals #3: `bind(EventBus.$)` or `x.bind(EventBus.$)` anywhere but the application's `src/composition-root.ts`, `<Alias>.$` included when `<Alias>` was imported under the name `EventBus`.
+
+**The module-spec exception:** a `bind(EventBus.$)` in a `*.module.spec.*` file that is the object of a called `.toConstantValue(…)` is a double and is not reported; TD-0017 prescribes it for a token the module does not bind. A `.to(Fake)` in a module spec, a double in any other spec and any bind in a `*.testing.*` file are reported.
+
+**`type:testing` libraries:** TD-0022 #1 allows a bus in a `type:testing` library, a tag the rule cannot read (TD-0028: a file's AST and path only). The rule has no block there, and a `*.testing.*` file of any library stands in for it.
+
+**Where it is enabled:** every library layer (`contracts`, `ports`, `core`, `ui`, `features`, `infrastructure`, `utils`) and the application. ESLint configs are not checked.
+
+**What it leaves alone:** one `new DomainEventBus(` in the root, a bus built in a spec or a `*.testing.*` file, a `DomainEventBus` imported from elsewhere, type aliases and import aliases named `…EventBus`, a `<Name>EventBus` token in a shared library, a module spec's `toConstantValue` double, and a name reached without an import.
+
+```ts
+// libs/orders/core/src/lib/application/place-order.use-case.ts
+const bus = new DomainEventBus({ onError }); // reported: TD-0022
+```
+
+```ts
+// apps/web/src/composition-root.ts
+const bus = new DomainEventBus<AppEvent>({ onError }); // allowed
+container.bind(EventBus.$).toConstantValue(bus); // allowed
+```
+
+**Opting out:** set `'@tactical-ddd/one-event-bus': 'off'` in the config block of the library or application concerned and record why in the workspace's `docs/adr/`. Never use an inline `eslint-disable` (TD-0028).
+
 ### `@tactical-ddd/ports-types-only`
 
 A `ports` library holds port types and their `$` tokens only. It reports, with one message per bullet:

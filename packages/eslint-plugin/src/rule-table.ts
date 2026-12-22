@@ -224,6 +224,19 @@ export const RULE_TABLE: Readonly<Record<string, RuleTableRow>> = {
     cites: [{ record: 'TD-0004', signals: [5] }],
     layers: ['core'],
   },
+  'one-event-bus': {
+    cites: [{ record: 'TD-0022', signals: [1, 2, 3] }],
+    layers: [
+      'contracts',
+      'ports',
+      'core',
+      'ui',
+      'features',
+      'infrastructure',
+      'utils',
+      'application',
+    ],
+  },
   'ports-types-only': {
     cites: [
       { record: 'TD-0024', signals: [6] },

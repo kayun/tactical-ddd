@@ -40,6 +40,8 @@ interface FileRoles {
   readonly path: string;
   /** `*.spec.*` or `*.test.*` with a `[cm]?[jt]sx?` extension. */
   readonly isSpec: boolean;
+  /** `*.module.spec.*` or `*.module.test.*` with a `[cm]?[jt]sx?` extension. */
+  readonly isModuleSpec: boolean;
   /** `*.testing.*` with a `[cm]?[jt]sx?` extension. */
   readonly isTesting: boolean;
   /** `eslint.config.{js,mjs,cjs,ts,mts,cts}`, a project's or the root's. */
@@ -92,6 +94,7 @@ export type FilePath = LibraryFilePath | ApplicationFilePath | OtherFilePath;
 
 const DRIVE = /^([A-Za-z]):(?=\/|$)/;
 const SPEC = /\.(?:spec|test)\.[cm]?[jt]sx?$/;
+const MODULE_SPEC = /\.module\.(?:spec|test)\.[cm]?[jt]sx?$/;
 const TESTING = /\.testing\.[cm]?[jt]sx?$/;
 const ESLINT_CONFIG = /^eslint\.config\.(?:js|mjs|cjs|ts|mts|cts)$/;
 const VIRTUAL = /^<[^>]*>$/;
@@ -205,6 +208,7 @@ function rolesOf(path: string): FileRoles {
   return {
     path,
     isSpec: SPEC.test(basename),
+    isModuleSpec: MODULE_SPEC.test(basename),
     isTesting: TESTING.test(basename),
     isEslintConfig: ESLINT_CONFIG.test(basename),
   };

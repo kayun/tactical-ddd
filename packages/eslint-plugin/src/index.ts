@@ -25,6 +25,7 @@ import { noLifecycleOnFacade } from './rules/no-lifecycle-on-facade.js';
 import { noReflectMetadata } from './rules/no-reflect-metadata.js';
 import { noResolverPortOutsideCore } from './rules/no-resolver-port-outside-core.js';
 import { noUseCaseInAdapter } from './rules/no-use-case-in-adapter.js';
+import { oneEventBus } from './rules/one-event-bus.js';
 import { portsTypesOnly } from './rules/ports-types-only.js';
 import { tokenKeyNamesItsOwner } from './rules/token-key-names-its-owner.js';
 import { tokenTypedAsServiceToken } from './rules/token-typed-as-service-token.js';
@@ -59,6 +60,7 @@ const plugin = {
     'no-reflect-metadata': noReflectMetadata,
     'no-resolver-port-outside-core': noResolverPortOutsideCore,
     'no-use-case-in-adapter': noUseCaseInAdapter,
+    'one-event-bus': oneEventBus,
     'ports-types-only': portsTypesOnly,
     'token-key-names-its-owner': tokenKeyNamesItsOwner,
     'token-typed-as-service-token': tokenTypedAsServiceToken,
