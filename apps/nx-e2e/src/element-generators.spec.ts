@@ -11,10 +11,10 @@ import {
   type WorkspaceReader,
 } from './test-utils';
 
-// Booting a real Nx workspace, running eight generators (five of them twice)
-// and linting, testing and building the context is slow, so give the suite a
-// generous budget.
-jest.setTimeout(600_000);
+// Booting a real Nx workspace, running about twenty-two generators (nine of
+// them twice) and linting, testing and building two contexts is slow, so give
+// the suite a generous budget.
+jest.setTimeout(1_200_000);
 
 /** How many times `needle` occurs in `text`. */
 const occurrences = (text: string, needle: string): number =>
@@ -28,29 +28,42 @@ interface SecondRun {
 
 /**
  * End-to-end coverage for the element generators `port`, `adapter` and
- * `use-case` (ADR-0014 to ADR-0017, TD-0025 rows 1 and 2) in a real workspace.
+ * `use-case` (ADR-0014 to ADR-0017, TD-0025 rows 1 and 2), `resolver`,
+ * `interceptor` and `event` (ADR-0020, ADR-0021, ADR-0023) in a real workspace.
  *
  * A context gets `contracts` and `core`, then a Node `infrastructure` layer,
  * which brings its `ports` library. A port is placed in `ports` and its adapter
  * in `infrastructure-node`; a second port stays in `core` with its adapter
- * beside it; a use case goes into `core`. Every element generator runs twice,
- * and the second run must leave every file as it was. The suite asserts the
- * files and the `bind` lines in both modules, then lints, tests and builds the
- * context's projects exactly as the generators left them. It runs against both
- * project-linking strategies.
+ * beside it; a use case goes into `core`. The same context then gets a
+ * resolver and a domain interceptor in `core`; a second context, `billing`,
+ * subscribes to two facts of `orders`, the second of which extends the
+ * `OrdersEvent` union. Every element generator runs twice, and the second run
+ * must leave every file as it was. The suite asserts the files, the `bind`
+ * lines and the module specs, then lints, tests and builds both contexts'
+ * projects exactly as the generators left them (`test` relies on the module
+ * specs and on spec-less libraries passing with no tests, ADR-0018). It runs
+ * against both project-linking strategies.
  *
  * A failing assertion belongs to the task that delivered the generator:
- * `use-case` to A2/t3, `port` to A2/t4, `adapter` to A2/t5.
+ * `use-case` to A2/t3, `port` to A2/t4, `adapter` to A2/t5, `resolver` to
+ * A3/t3, `interceptor` to A3/t4, `event` to A3/t5, the module-spec lines to
+ * A3/t10 and the spec-less libraries to A3/t8.
  */
 describe.each(WORKSPACE_TYPES)(
   '@tactical-ddd/nx element generators (e2e) (%s)',
   (workspaceType) => {
     const PREFIX = '@eg-org';
     const CTX = 'orders';
+    const SUBSCRIBER = 'billing';
     const PORTS_PACKAGE = `${PREFIX}/${CTX}-ports`;
-    const PROJECTS = ['contracts', 'core', 'ports', 'infrastructure-node'].map(
-      (layer) => `${PREFIX}/${CTX}-${layer}`,
-    );
+    const PROJECTS = [
+      ...['contracts', 'core', 'ports', 'infrastructure-node'].map(
+        (layer) => `${PREFIX}/${CTX}-${layer}`,
+      ),
+      ...['contracts', 'core'].map(
+        (layer) => `${PREFIX}/${SUBSCRIBER}-${layer}`,
+      ),
+    ];
 
     // The element generator runs, labelled by generator and the task that
     // delivered it, in the order they run.
@@ -75,6 +88,38 @@ describe.each(WORKSPACE_TYPES)(
         `@tactical-ddd/nx:use-case place-order --domain=${CTX}`,
       ],
     ];
+
+    // The A3 element generator runs in `orders`, run before the subscriber
+    // context exists.
+    const A3_CONTEXT_RUNS: ReadonlyArray<
+      readonly [label: string, command: string]
+    > = [
+      [
+        'resolver (A3/t3)',
+        `@tactical-ddd/nx:resolver order-pricing --domain=${CTX}`,
+      ],
+      [
+        'interceptor --domain (A3/t4)',
+        `@tactical-ddd/nx:interceptor auth-header --domain=${CTX}`,
+      ],
+    ];
+
+    // The facts of `orders` that `billing` subscribes to; the second extends
+    // the union the first one created.
+    const A3_EVENT_RUNS: ReadonlyArray<
+      readonly [label: string, command: string]
+    > = [
+      [
+        'event, first fact (A3/t5)',
+        `@tactical-ddd/nx:event order-placed --domain=${CTX} --subscriber=${SUBSCRIBER}`,
+      ],
+      [
+        'event, second fact (A3/t5)',
+        `@tactical-ddd/nx:event order-cancelled --domain=${CTX} --subscriber=${SUBSCRIBER}`,
+      ],
+    ];
+
+    const ALL_RUNS = [...ELEMENT_RUNS, ...A3_CONTEXT_RUNS, ...A3_EVENT_RUNS];
 
     let projectDirectory: string;
     let ws: WorkspaceReader;
@@ -108,11 +153,15 @@ describe.each(WORKSPACE_TYPES)(
       return { before, after: ws.snapshotFiles(roots) };
     };
 
-    const lib = (...segments: string[]) => join('libs', CTX, ...segments);
-    const read = (...segments: string[]) =>
-      readFileSync(ws.resolve(lib(...segments)), 'utf-8');
-    const exists = (...segments: string[]) =>
-      existsSync(ws.resolve(lib(...segments)));
+    const libIn = (ctx: string, ...segments: string[]) =>
+      join('libs', ctx, ...segments);
+    const readIn = (ctx: string, ...segments: string[]) =>
+      readFileSync(ws.resolve(libIn(ctx, ...segments)), 'utf-8');
+    const existsIn = (ctx: string, ...segments: string[]) =>
+      existsSync(ws.resolve(libIn(ctx, ...segments)));
+    const lib = (...segments: string[]) => libIn(CTX, ...segments);
+    const read = (...segments: string[]) => readIn(CTX, ...segments);
+    const exists = (...segments: string[]) => existsIn(CTX, ...segments);
 
     const coreModule = () =>
       read('core', 'src', 'lib', `${CTX}-core.module.ts`);
@@ -146,6 +195,26 @@ describe.each(WORKSPACE_TYPES)(
       for (const [label, command] of ELEMENT_RUNS) {
         secondRuns.set(label, generateTwice(command));
       }
+
+      // `init` creates the shared kernel (ADR-0019); run it only when the
+      // workspace lacks it, under either linking strategy.
+      const sharedContracts = ['package.json', 'project.json'].map((file) =>
+        ws.resolve(join('libs', 'shared', 'contracts', file)),
+      );
+      if (!sharedContracts.some((file) => existsSync(file))) {
+        generate(
+          `@tactical-ddd/nx:shared-kernel --directory=libs/shared --prefix=${PREFIX} --linter=eslint --unitTestRunner=jest`,
+        );
+      }
+      for (const [label, command] of A3_CONTEXT_RUNS) {
+        secondRuns.set(label, generateTwice(command));
+      }
+      generate(
+        `@tactical-ddd/nx:domain ${SUBSCRIBER} --directory=libs/${SUBSCRIBER} --prefix=${PREFIX} --layers=contracts --layers=core --linter=eslint --unitTestRunner=jest --bundler=tsc --preset=none`,
+      );
+      for (const [label, command] of A3_EVENT_RUNS) {
+        secondRuns.set(label, generateTwice(command));
+      }
     });
 
     afterAll(() => {
@@ -153,7 +222,7 @@ describe.each(WORKSPACE_TYPES)(
     });
 
     describe('second run', () => {
-      it.each(ELEMENT_RUNS.map(([label]) => label))(
+      it.each(ALL_RUNS.map(([label]) => label))(
         '%s changes no file',
         (label) => {
           const run = secondRuns.get(label);
@@ -302,11 +371,211 @@ describe.each(WORKSPACE_TYPES)(
       });
     });
 
+    describe('A3 element generators', () => {
+      const CORE_LIB = ['core', 'src', 'lib'] as const;
+      const billingCoreModule = () =>
+        readIn(SUBSCRIBER, ...CORE_LIB, `${SUBSCRIBER}-core.module.ts`);
+      const EVENTS = ['contracts', 'src', 'lib', 'events'] as const;
+
+      describe('a resolver (ADR-0020)', () => {
+        it('writes the port, the resolver and its spec in core', () => {
+          expect(
+            exists(
+              ...CORE_LIB,
+              'application',
+              'ports',
+              'order-pricing.port.ts',
+            ),
+          ).toBe(true);
+          for (const file of [
+            'order-pricing.resolver.ts',
+            'order-pricing.resolver.spec.ts',
+          ]) {
+            expect(
+              exists(...CORE_LIB, 'infrastructure', 'resolvers', file),
+            ).toBe(true);
+          }
+        });
+
+        it('binds it once in the core module', () => {
+          expect(
+            occurrences(
+              coreModule(),
+              'bind(OrderPricingPort.$).to(OrderPricingResolver).inSingletonScope();',
+            ),
+          ).toBe(1);
+        });
+
+        it('declares the shared contracts in the core manifest', () => {
+          expect(ws.declaredPackages(lib('core'))).toContain(
+            `${PREFIX}/shared-contracts`,
+          );
+        });
+      });
+
+      describe('a domain interceptor (ADR-0021)', () => {
+        it('writes the interceptor and its spec in core', () => {
+          for (const file of [
+            'auth-header.interceptor.ts',
+            'auth-header.interceptor.spec.ts',
+          ]) {
+            expect(
+              exists(...CORE_LIB, 'infrastructure', 'interceptors', file),
+            ).toBe(true);
+          }
+        });
+
+        it('multi-binds it once in the core module', () => {
+          expect(
+            occurrences(
+              coreModule(),
+              'bind(HttpInterceptor.$).to(AuthHeaderInterceptor).inSingletonScope();',
+            ),
+          ).toBe(1);
+        });
+
+        it('writes nothing into the shared infrastructure', () => {
+          expect(
+            existsSync(
+              ws.resolve(
+                join(
+                  'libs',
+                  'shared',
+                  'infrastructure',
+                  'src',
+                  'lib',
+                  'auth-header.interceptor.ts',
+                ),
+              ),
+            ),
+          ).toBe(false);
+        });
+      });
+
+      describe('module specs (TD-0017)', () => {
+        it('resolves the resolver and the interceptor in the orders module spec', () => {
+          const spec = read(...CORE_LIB, `${CTX}-core.module.spec.ts`);
+
+          expect(spec).toContain('OrderPricingPort.$');
+          expect(spec).toContain('AuthHeaderInterceptor');
+        });
+
+        it('resolves both handlers in the billing module spec', () => {
+          const spec = readIn(
+            SUBSCRIBER,
+            ...CORE_LIB,
+            `${SUBSCRIBER}-core.module.spec.ts`,
+          );
+
+          expect(spec).toContain('OrderPlacedEventHandler');
+          expect(spec).toContain('OrderCancelledEventHandler');
+        });
+      });
+
+      describe('two facts of orders (ADR-0023, TD-0022)', () => {
+        const FACTS = [
+          ['order-placed', 'OrderPlaced'],
+          ['order-cancelled', 'OrderCancelled'],
+        ] as const;
+
+        it.each(FACTS)(
+          'declares %s in the publisher contracts as a type',
+          (file, fact) => {
+            const text = read(...EVENTS, `${file}.event.ts`);
+
+            expect(text).toContain(`'${CTX}.${fact}'`);
+            expect(text).not.toMatch(/\bclass\b/);
+            expect(
+              occurrences(
+                read('contracts', 'src', 'index.ts'),
+                `./lib/events/${file}.event`,
+              ),
+            ).toBe(1);
+          },
+        );
+
+        it('declares the OrdersEvent union once, naming both facts', () => {
+          const declarations = FACTS.map(([file]) =>
+            read(...EVENTS, `${file}.event.ts`),
+          ).filter((text) => text.includes('export type OrdersEvent'));
+
+          expect(declarations).toHaveLength(1);
+          expect(declarations[0]).toMatch(
+            /export type OrdersEvent =[\s\S]*\bOrderPlaced\b[\s\S]*;/,
+          );
+          expect(declarations[0]).toMatch(
+            /export type OrdersEvent =[\s\S]*\bOrderCancelled\b[\s\S]*;/,
+          );
+        });
+
+        it.each(FACTS)(
+          'writes the %s handler and its spec in the subscriber core',
+          (file) => {
+            for (const name of [
+              `${file}.event-handler.ts`,
+              `${file}.event-handler.spec.ts`,
+            ]) {
+              expect(
+                existsIn(
+                  SUBSCRIBER,
+                  ...CORE_LIB,
+                  'application',
+                  'event-handlers',
+                  name,
+                ),
+              ).toBe(true);
+            }
+          },
+        );
+
+        it.each(FACTS)(
+          'binds and starts the %s handler once in the subscriber module',
+          (_file, fact) => {
+            const module = billingCoreModule();
+
+            expect(
+              occurrences(
+                module,
+                `bind(${fact}EventHandler).toSelf().inSingletonScope();`,
+              ),
+            ).toBe(1);
+            expect(
+              occurrences(
+                module,
+                `stops.push(container.get(${fact}EventHandler).start());`,
+              ),
+            ).toBe(1);
+          },
+        );
+
+        it('declares the publisher contracts, and not its core, in the subscriber manifest', () => {
+          const declared = ws.declaredPackages(libIn(SUBSCRIBER, 'core'));
+
+          expect(
+            declared.filter((name) => name === `${PREFIX}/${CTX}-contracts`),
+          ).toEqual([`${PREFIX}/${CTX}-contracts`]);
+          expect(declared).not.toContain(`${PREFIX}/${CTX}-core`);
+        });
+
+        it('imports nothing of the publisher core in the subscriber', () => {
+          const files = ws.snapshotFiles([libIn(SUBSCRIBER)]);
+
+          expect(
+            Object.entries(files)
+              .filter(([, text]) => text.includes(`${PREFIX}/${CTX}-core`))
+              .map(([path]) => path),
+          ).toEqual([]);
+        });
+      });
+    });
+
     // Runs after the file assertions and before anything else touches the
     // workspace, so it checks exactly what the generators wrote.
     describe('lint, test and build', () => {
       // A clean lint also shows that `@nx/dependency-checks` finds neither a
-      // missing nor an unused declaration in the four manifests (TD-0024).
+      // missing nor an unused declaration in the six manifests (TD-0024), and
+      // that `billing-core` reaches `orders` only through its contracts
+      // (TD-0003).
       it('lints the context projects', () => {
         const first = ws.runManyOutput(['lint'], PROJECTS);
         // One immediate retry: the boundary lint flakes under plugin workers.
