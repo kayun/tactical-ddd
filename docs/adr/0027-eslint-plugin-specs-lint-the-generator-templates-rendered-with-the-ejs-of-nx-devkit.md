@@ -1,6 +1,6 @@
 # ADR-0027 — The eslint-plugin specs lint the generator templates rendered with the ejs version @nx/devkit uses
 
-- **Status:** proposed
+- **Status:** accepted
 - **Date:** 2026-12-22
 - **Scope:** how `@tactical-ddd/eslint-plugin` proves that the code the generators write passes its rules — the test helper `packages/eslint-plugin/test/render-template.ts`, its spec `render-template.spec.ts` and every rule spec that takes a `valid` case from it; the `ejs` and `@types/ejs` entries of the root `devDependencies`; the template globs and the `ejs` external dependency in the `test` inputs of `packages/eslint-plugin/project.json`; the sample outputs the `packages/nx` generator specs assert for the same templates. Which rules exist and what they report is [TD-0028](../../packages/nx/adr/TD-0028-a-signal-one-file-decides-is-a-lint-rule.md); what the plugin may import and ship is [ADR-0013](./0013-lint-rules-ship-as-their-own-eslint-plugin-package.md). A repository record: it describes how this repository tests a package it ships and is not shipped to scaffolded workspaces
 

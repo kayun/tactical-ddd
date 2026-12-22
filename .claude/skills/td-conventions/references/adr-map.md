@@ -134,7 +134,7 @@ architecture.
 ## Current records
 
 TD-0001 … TD-0029 (`packages/nx/adr/README.md`) and ADR-0001 … ADR-0027
-(`docs/adr/README.md`), all `accepted` except ADR-0027 (`proposed`). TD-0007 states, for 0.6.0, that a file inside a layer may also come from an
+(`docs/adr/README.md`), all `accepted`. TD-0007 states, for 0.6.0, that a file inside a layer may also come from an
 element generator, and library guides and the `tactical-ddd-*` skills are
 agent files under its sync rule. The rest are stated as they ship in 0.6.0
 with no amendment history. ADR-0011: the decorator compiler settings and the
@@ -201,7 +201,7 @@ the plugin exports it through `./rule-table` (plain data, loads no ESLint);
 `@tactical-ddd/nx` lists the plugin under `dependencies`, and
 `packages/nx/src/utils/lint-rules.ts` imports the table from that entry point
 and is the only source of the `@tactical-ddd/*` keys a generator or migration
-writes — no copy of the table anywhere; `RECORD_SLUGS` is the plugin's checked copy of the `packages/nx/adr` file names. ADR-0027 (proposed): the plugin's specs take generated code from `test/render-template.ts`, which reads the `domain`/`shared-kernel` contracts and `port` templates from disk and renders them with `ejs` pinned at root to the version `@nx/devkit` lists (5.0.1); the template globs and `ejs` are in the plugin's `test` inputs (no graph edge, no `implicitDependencies`); the substitutions are copied in `targetOf` and the `orders` sample paths and tokens are asserted by `render-template.spec.ts` and by the generator specs. TD-0028: which signals are
+writes — no copy of the table anywhere; `RECORD_SLUGS` is the plugin's checked copy of the `packages/nx/adr` file names. ADR-0027: the plugin's specs take generated code from `test/render-template.ts`, which reads the `domain`/`shared-kernel` contracts and `port` templates from disk and renders them with `ejs` pinned at root to the version `@nx/devkit` lists (5.0.1); the template globs and `ejs` are in the plugin's `test` inputs (no graph edge, no `implicitDependencies`); the substitutions are copied in `targetOf` and the `orders` sample paths and tokens are asserted by `render-template.spec.ts` and by the generator specs. TD-0028: which signals are
 `@tactical-ddd/*` lint rules, how a workspace turns one off, what a message
 states. TD-0029: what the workspace check reports, that it writes nothing
 and fails on a finding, how a workspace skips one. TD-0017 also states, for 0.6.0, that every `*.module.ts` in
