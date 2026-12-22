@@ -76,6 +76,14 @@ export const RULE_TABLE: Readonly<Record<string, RuleTableRow>> = {
     cites: [{ record: 'TD-0002', signals: [6] }],
     layers: ['contracts'],
   },
+  'inject-every-constructor-parameter': {
+    cites: [{ record: 'TD-0017', signals: [5] }],
+    layers: ['core'],
+  },
+  'loadable-by-constructors': {
+    cites: [{ record: 'TD-0008', signals: [4] }],
+    layers: ['core', 'ui', 'features', 'infrastructure', 'utils'],
+  },
   'no-config-port-in-contracts': {
     cites: [{ record: 'TD-0017', signals: [7] }],
     layers: ['contracts'],

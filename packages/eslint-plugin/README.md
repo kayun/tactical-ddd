@@ -203,6 +203,58 @@ export const OrdersFacade = {
 
 **Opting out:** set `'@tactical-ddd/facade-role-without-token': 'off'` in the config block of the library concerned and record why in the workspace's `docs/adr/`. Never use an inline `eslint-disable` (TD-0028).
 
+### `@tactical-ddd/inject-every-constructor-parameter`
+
+Every constructor parameter of an `@injectable()` class in a `core` library carries `@inject(Token.$)` (or `@inject(Class)`). It reports, with one message:
+
+- [TD-0017](https://github.com/kayun/tactical-ddd/blob/main/packages/nx/adr/TD-0017-inversify-is-the-container.md), Signals #5: a constructor parameter, plain or parameter property, of a class decorated `@injectable()` with no `@inject(…)` decorator. Decorate it with `@inject(Token.$)`, or `@inject(Class)` for a parameter typed by a class.
+
+**Where it is enabled:** the `core` layer (`core` and `core-<platform>` libraries), source files only; specs, `*.testing.*` files and ESLint configs are not checked.
+
+**What it leaves alone:** a class without `@injectable()`, such as an entity or value object built with `new`, is not checked, because the container never builds it. It also leaves alone a parameter decorated `@multiInject(…)` (a multi-binding, TD-0027), aliased imports of `inject`/`injectable`, the member form `inversify.inject(…)`, constructor overload signatures and files outside `core`. `@optional()` or `@unmanaged()` alone is reported.
+
+```ts
+// libs/orders/core/src/lib/application/use-cases/place-order.use-case.ts
+@injectable()
+export class PlaceOrderUseCase {
+  constructor(private readonly repository: OrderRepository) {} // reported: TD-0017
+}
+```
+
+```ts
+// libs/orders/core/src/lib/application/use-cases/place-order.use-case.ts
+@injectable()
+export class PlaceOrderUseCase {
+  constructor(
+    @inject(OrderRepository.$) private readonly repository: OrderRepository, // allowed
+  ) {}
+}
+```
+
+**Opting out:** set `'@tactical-ddd/inject-every-constructor-parameter': 'off'` in the config block of the library concerned and record why in the workspace's `docs/adr/`. Never use an inline `eslint-disable` (TD-0028).
+
+### `@tactical-ddd/loadable-by-constructors`
+
+A `Loadable` is built with `loading()`, `ready()` or `failed()` of `@tactical-ddd/core`, never written as an object literal. It reports, with one message:
+
+- [TD-0008](https://github.com/kayun/tactical-ddd/blob/main/packages/nx/adr/TD-0008-value-and-freshness-are-one-state.md), Signals #4: an object literal with a `status` property (identifier or string key) whose value is a `LoadStatus.<member>` member expression. Build it with `loading()`, `ready()` or `failed()` of `@tactical-ddd/core`.
+
+**Where it is enabled:** every library layer that holds code: `core`, `ui`, `features`, `infrastructure` and `utils` (`contracts` and `ports` hold types only and their own rules guard them); source files only; specs, `*.testing.*` files and ESLint configs are not checked.
+
+**What it leaves alone:** `{ status: LoadStatus.Ready }` in a type position, comparisons, `case LoadStatus.Ready:`, destructuring patterns, `status: 'ready'` string literals (the bullet names `LoadStatus.…`), an aliased `LoadStatus` import, computed keys, `contracts`/`ports` files and the application.
+
+```ts
+// libs/orders/core/src/lib/infrastructure/order.adapter.ts
+return { status: LoadStatus.Ready, value: order, stale: false }; // reported: TD-0008
+```
+
+```ts
+// libs/orders/core/src/lib/infrastructure/order.adapter.ts
+return ready(order); // allowed
+```
+
+**Opting out:** set `'@tactical-ddd/loadable-by-constructors': 'off'` in the config block of the library concerned and record why in the workspace's `docs/adr/`. Never use an inline `eslint-disable` (TD-0028).
+
 ### `@tactical-ddd/no-config-port-in-contracts`
 
 A config port is not declared in a `contracts` library. It reports, with one message:

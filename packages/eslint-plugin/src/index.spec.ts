@@ -24,6 +24,8 @@ describe('@tactical-ddd/eslint-plugin', () => {
       'domain-throws-domain-error',
       'facade-is-a-type-alias',
       'facade-role-without-token',
+      'inject-every-constructor-parameter',
+      'loadable-by-constructors',
       'no-config-port-in-contracts',
       'no-dev-time-import',
       'no-facade-in-use-case',
