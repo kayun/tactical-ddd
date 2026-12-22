@@ -141,6 +141,18 @@ export const RULE_TABLE: Readonly<Record<string, RuleTableRow>> = {
     cites: [{ record: 'TD-0008', signals: [4] }],
     layers: ['core', 'ui', 'features', 'infrastructure', 'utils'],
   },
+  'module-spec-loads-its-sibling': {
+    cites: [{ record: 'TD-0017', signals: [17] }],
+    layers: [
+      'contracts',
+      'ports',
+      'core',
+      'ui',
+      'features',
+      'infrastructure',
+      'utils',
+    ],
+  },
   'no-config-port-in-contracts': {
     cites: [{ record: 'TD-0017', signals: [7] }],
     layers: ['contracts'],
@@ -164,6 +176,10 @@ export const RULE_TABLE: Readonly<Record<string, RuleTableRow>> = {
       'utils',
       'application',
     ],
+  },
+  'no-explicit-injection-type': {
+    cites: [{ record: 'TD-0017', signals: [10] }],
+    layers: ['ui', 'features', 'application'],
   },
   'no-facade-in-use-case': {
     cites: [{ record: 'TD-0002', signals: [5] }],

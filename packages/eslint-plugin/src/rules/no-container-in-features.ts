@@ -35,36 +35,12 @@
 import { AST_NODE_TYPES, type TSESTree } from '@typescript-eslint/utils';
 import { createRule } from '../utils/create-rule.js';
 import { filePathOf } from '../utils/file-path.js';
+import {
+  isContainerReceiver,
+  isUseContainerCall,
+} from '../utils/module-syntax.js';
 
 type MessageId = 'containerCallInFeatures';
-
-const USE_CONTAINER = 'useContainer';
-
-/** `container`, `*Container`, `this.container` or `useContainer()`. */
-function isContainerReceiver(node: TSESTree.Expression): boolean {
-  switch (node.type) {
-    case AST_NODE_TYPES.Identifier:
-      return node.name === 'container' || node.name.endsWith('Container');
-    case AST_NODE_TYPES.MemberExpression:
-      return (
-        !node.computed &&
-        node.object.type === AST_NODE_TYPES.ThisExpression &&
-        node.property.type === AST_NODE_TYPES.Identifier &&
-        node.property.name === 'container'
-      );
-    case AST_NODE_TYPES.CallExpression:
-      return isUseContainerCall(node) && node.arguments.length === 0;
-    default:
-      return false;
-  }
-}
-
-function isUseContainerCall(node: TSESTree.CallExpression): boolean {
-  return (
-    node.callee.type === AST_NODE_TYPES.Identifier &&
-    node.callee.name === USE_CONTAINER
-  );
-}
 
 /** `node` sits inside a function passed as `useContainer`'s first argument. */
 function isInSelector(node: TSESTree.Node): boolean {

@@ -382,6 +382,31 @@ return ready(order); // allowed
 
 **Opting out:** set `'@tactical-ddd/loadable-by-constructors': 'off'` in the config block of the library concerned and record why in the workspace's `docs/adr/`. Never use an inline `eslint-disable` (TD-0028).
 
+### `@tactical-ddd/module-spec-loads-its-sibling`
+
+A container module is imported and loaded only by its sibling `*.module.spec.ts` and by the composition root. It reports, with one message:
+
+- [TD-0017](https://github.com/kayun/tactical-ddd/blob/main/packages/nx/adr/TD-0017-inversify-is-the-container.md), Signals #17: a `*.module.spec.ts` importing a `*.module` other than its sibling, or `composition-root`; `container.load(` or a value import of a `*.module` in any other library file. Each `libs/**/src/lib/<base>.module.ts` is imported and loaded by `<base>.module.spec.ts` beside it (`./<base>.module`) and by `apps/<app>/src/composition-root.ts`; a barrel re-exports it with `export * from './lib/<base>.module'`.
+
+The reported constructs: in a module spec (`<base>.module.spec.*` or `<base>.module.test.*`), a value import whose specifier ends in `composition-root`, or ends in `.module` and is not `./<base>.module` (with or without an extension); in any other non-spec library file, a value `import … from` or an `import()` with a string literal source whose specifier ends in `.module`, and `.load(…)` on a container receiver (an identifier named `container` or ending in `Container`, `this.container`, or `useContainer()`).
+
+**Where it is enabled:** every library layer (`contracts`, `ports`, `core`, `ui`, `features`, `infrastructure`, `utils`).
+
+**What it leaves alone:** `export * from` and `export { … } from` a module (a barrel re-exports it, as `core-barrel-exports-the-module` asks); `container.load(` in a module spec; every other spec and every `*.testing.*` file (a spec may build its own container); a library whose directory names no layer, such as `libs/<x>/testing`, which stands in for a `type:testing` library whose tag the rule cannot read; `container.load(` in a `features` library, which `@tactical-ddd/no-container-in-features` reports so that one node gets one report; `import type`; a module reached through a package barrel (`from '@acme/orders-core'`); a container under another name; and applications, where the composition root loads the modules. The other clauses of TD-0017 that need more than one file (rows 15, 16 and 18 of the TD-0028 appendix) belong to the workspace check of `@tactical-ddd/nx`, not to this plugin.
+
+```ts
+// libs/orders/features/src/lib/orders-features.module.spec.ts
+import { ordersCoreModule } from './orders-core.module'; // reported: TD-0017
+```
+
+```ts
+// libs/orders/features/src/lib/orders-features.module.spec.ts
+import { ordersFeaturesModule } from './orders-features.module'; // allowed
+container.load(ordersFeaturesModule); // allowed
+```
+
+**Opting out:** set `'@tactical-ddd/module-spec-loads-its-sibling': 'off'` in the config block of the library concerned and record why in the workspace's `docs/adr/`. Never use an inline `eslint-disable` (TD-0028).
+
 ### `@tactical-ddd/no-config-port-in-contracts`
 
 A config port is not declared in a `contracts` library. It reports, with one message:
@@ -462,6 +487,30 @@ import { AggregateRoot } from '@tactical-ddd/core'; // allowed
 ```
 
 **Opting out:** set `'@tactical-ddd/no-dev-time-import': 'off'` in the config block of the library concerned and record why in the workspace's `docs/adr/`. Never use an inline `eslint-disable` (TD-0028).
+
+### `@tactical-ddd/no-explicit-injection-type`
+
+The facade is resolved through its token alone. It reports, with one message:
+
+- [TD-0017](https://github.com/kayun/tactical-ddd/blob/main/packages/nx/adr/TD-0017-inversify-is-the-container.md), Signals #10: `useInjection(` or `new InjectionController(` with an explicit type argument. The token `<Name>Facade.$` is a `ServiceToken` and carries the type; the `features` generator writes `useInjection(<Name>Facade.$)` and `super(host, <Name>Facade.$)`.
+
+The reported constructs: a call `useInjection<…>(…)`, where `useInjection` is the identifier or the name it was imported under (`useInjection as inject`), or a member `x.useInjection<…>(…)`; and `new InjectionController<…>(…)` under the same callee test. The rule does not check which package the name comes from.
+
+**Where it is enabled:** the `features` and `ui` layers and the application, specs included (the bullet names no exception).
+
+**What it leaves alone:** `class … extends InjectionController<X>`, a superclass type argument that the Lit `features` template writes for `<Name>FacadeController`; other hooks with a type argument (`useWatch<X>(…)`); computed members such as `di['useInjection']<X>(…)`; and every other layer.
+
+```ts
+// libs/orders/features/src/lib/hooks/use-orders-facade.ts
+export const useOrdersFacade = () => useInjection<OrdersFacade>(OrdersFacade.$); // reported: TD-0017
+```
+
+```ts
+// libs/orders/features/src/lib/hooks/use-orders-facade.ts
+export const useOrdersFacade = () => useInjection(OrdersFacade.$); // allowed
+```
+
+**Opting out:** set `'@tactical-ddd/no-explicit-injection-type': 'off'` in the config block of the library or application concerned and record why in the workspace's `docs/adr/`. Never use an inline `eslint-disable` (TD-0028).
 
 ### `@tactical-ddd/no-facade-in-use-case`
 
@@ -752,7 +801,7 @@ The HTTP transport and its config are bound by the application's composition roo
 
 The reported construct is a call of `bind(…)` or `x.bind(…)` whose first argument is `HttpTransport.$` or `FetchHttpTransportConfigPort.$`, or `<Alias>.$` where `<Alias>` was imported under one of those names.
 
-**The spec exception:** a call in a spec (`*.spec.*`, `*.test.*`) that is the object of a called `.toConstantValue(…)` is a double and is not reported. The bullet names a `*.module.spec.ts`; the rule reads it as any spec, after TD-0017 Consequences ("a spec that needs the container builds a fresh one and binds constants"), because the scaffolded `fetch-http-transport.adapter.spec.ts` binds `FetchHttpTransportConfigPort.$` that way. A `.to(Fake)` in a spec and any bind in a `*.testing.*` file are reported.
+**The spec exception:** a call in a spec (`*.spec.*`, `*.test.*`) that is the object of a called `.toConstantValue(…)` is a double and is not reported. The bullet excepts a double in a spec, after TD-0017 Consequences ("a spec that needs the container builds a fresh one and binds constants"); the scaffolded `fetch-http-transport.adapter.spec.ts` binds `FetchHttpTransportConfigPort.$` that way. A `.to(Fake)` in a spec and any bind in a `*.testing.*` file are reported.
 
 **Token split:** `@tactical-ddd/config-port-bound-by-root` leaves `FetchHttpTransportConfigPort` to this rule, so one node is reported once.
 

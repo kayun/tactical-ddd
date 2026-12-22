@@ -13,9 +13,11 @@ import { httpTransportInSharedInfrastructure } from './rules/http-transport-in-s
 import { injectEveryConstructorParameter } from './rules/inject-every-constructor-parameter.js';
 import { interceptorsBoundByTheModule } from './rules/interceptors-bound-by-the-module.js';
 import { loadableByConstructors } from './rules/loadable-by-constructors.js';
+import { moduleSpecLoadsItsSibling } from './rules/module-spec-loads-its-sibling.js';
 import { noConfigPortInContracts } from './rules/no-config-port-in-contracts.js';
 import { noContainerInFeatures } from './rules/no-container-in-features.js';
 import { noDevTimeImport } from './rules/no-dev-time-import.js';
+import { noExplicitInjectionType } from './rules/no-explicit-injection-type.js';
 import { noFacadeInUseCase } from './rules/no-facade-in-use-case.js';
 import { noHttpErrorInApplication } from './rules/no-http-error-in-application.js';
 import { noHttpInStartHook } from './rules/no-http-in-start-hook.js';
@@ -45,9 +47,11 @@ const plugin = {
     'inject-every-constructor-parameter': injectEveryConstructorParameter,
     'interceptors-bound-by-the-module': interceptorsBoundByTheModule,
     'loadable-by-constructors': loadableByConstructors,
+    'module-spec-loads-its-sibling': moduleSpecLoadsItsSibling,
     'no-config-port-in-contracts': noConfigPortInContracts,
     'no-container-in-features': noContainerInFeatures,
     'no-dev-time-import': noDevTimeImport,
+    'no-explicit-injection-type': noExplicitInjectionType,
     'no-facade-in-use-case': noFacadeInUseCase,
     'no-http-error-in-application': noHttpErrorInApplication,
     'no-http-in-start-hook': noHttpInStartHook,

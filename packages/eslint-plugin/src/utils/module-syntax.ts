@@ -113,3 +113,35 @@ export function boundTokenOwner(
   }
   return token.object.name;
 }
+
+/** `useContainer(…)` called by its bare name. */
+export function isUseContainerCall(node: TSESTree.CallExpression): boolean {
+  return (
+    node.callee.type === AST_NODE_TYPES.Identifier &&
+    node.callee.name === 'useContainer'
+  );
+}
+
+/**
+ * A container receiver, recognised by its syntax alone since a rule has no
+ * type information (TD-0028): an identifier named `container` or ending in
+ * `Container`, `this.container`, or `useContainer()` called with no argument.
+ * A container under any other name is not one.
+ */
+export function isContainerReceiver(node: TSESTree.Expression): boolean {
+  switch (node.type) {
+    case AST_NODE_TYPES.Identifier:
+      return node.name === 'container' || node.name.endsWith('Container');
+    case AST_NODE_TYPES.MemberExpression:
+      return (
+        !node.computed &&
+        node.object.type === AST_NODE_TYPES.ThisExpression &&
+        node.property.type === AST_NODE_TYPES.Identifier &&
+        node.property.name === 'container'
+      );
+    case AST_NODE_TYPES.CallExpression:
+      return isUseContainerCall(node) && node.arguments.length === 0;
+    default:
+      return false;
+  }
+}

@@ -5,7 +5,9 @@ import {
   hasFunctionKeyword,
   importedNames,
   isBareSpecifier,
+  isContainerReceiver,
   isPackage,
+  isUseContainerCall,
   isValueImport,
   type ModuleNode,
 } from './module-syntax.js';
@@ -124,5 +126,51 @@ describe('boundTokenOwner', () => {
     ['rebind(X.$);', undefined],
   ])('%s gives %s', (code, expected) => {
     expect(boundTokenOwner(call(code))).toBe(expected);
+  });
+});
+
+describe('isContainerReceiver', () => {
+  /** The receiver of the `.load(…)` call in `code`. */
+  function receiver(code: string): TSESTree.Expression {
+    const node = parseNodes(code).find(
+      (candidate): candidate is TSESTree.MemberExpression =>
+        candidate.type === AST_NODE_TYPES.MemberExpression &&
+        candidate.property.type === AST_NODE_TYPES.Identifier &&
+        candidate.property.name === 'load',
+    );
+    if (node === undefined) throw new Error(`no .load in "${code}"`);
+    return node.object;
+  }
+
+  it.each([
+    ['container.load(m);', true],
+    ['appContainer.load(m);', true],
+    ['class A { f() { this.container.load(m); } }', true],
+    ['useContainer().load(m);', true],
+    ['useContainer(select).load(m);', false],
+    ['this[container].load(m);', false],
+    ['foo.load(m);', false],
+  ])('%s: %s', (code, expected) => {
+    expect(isContainerReceiver(receiver(code))).toBe(expected);
+  });
+});
+
+describe('isUseContainerCall', () => {
+  function call(code: string): TSESTree.CallExpression {
+    const node = parseNodes(code).find(
+      (candidate): candidate is TSESTree.CallExpression =>
+        candidate.type === AST_NODE_TYPES.CallExpression,
+    );
+    if (node === undefined) throw new Error(`no call in "${code}"`);
+    return node;
+  }
+
+  it.each([
+    ['useContainer();', true],
+    ['useContainer((c) => c.get(X.$));', true],
+    ['di.useContainer();', false],
+    ['useInjection(X.$);', false],
+  ])('%s: %s', (code, expected) => {
+    expect(isUseContainerCall(call(code))).toBe(expected);
   });
 });
