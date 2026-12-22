@@ -12,7 +12,12 @@
  * `shared-infrastructure-platform` groups under every platform (node, web,
  * native) and the `shared-infrastructure` group
  * (`fetch-http-transport.adapter.ts`, rendered since A4.2, now under the A4.4
- * infrastructure rules too); a later stage adds its groups there. The rule
+ * infrastructure rules too); the A4.5 groups: `composition-root` under every
+ * set of shared libraries (contracts and infrastructure, contracts alone,
+ * none: the bus live with and without the transport, and commented out),
+ * `event` with and without the publisher's union, `event-handler` and
+ * `event-handler-spec` (`event-bus.interface.ts` is rendered by
+ * `shared-contracts` since A4.2); a later stage adds its groups there. The rule
  * set of each layer comes with a violation case, so that zero messages on a
  * template means the rules ran.
  *
@@ -35,6 +40,7 @@ import {
   type InfrastructurePlatform,
   type RenderOptions,
   type RenderedTemplate,
+  type SharedLibraries,
   type TemplateGroup,
 } from './render-template.js';
 
@@ -92,11 +98,17 @@ interface Case {
 
 const PRESETS: readonly FeaturesPreset[] = ['react', 'vue', 'lit'];
 const PLATFORMS: readonly InfrastructurePlatform[] = ['node', 'web', 'native'];
+const SHARED_LIBRARIES: readonly SharedLibraries[] = [
+  'contracts-and-infrastructure',
+  'contracts',
+  'none',
+];
 
 /**
  * Every group of `TEMPLATE_DIRECTORIES`; `port` in both placements,
  * `domain-features` under every preset, the infrastructure groups under
- * every platform.
+ * every platform, `composition-root` under every set of shared libraries,
+ * `event` with and without the union.
  */
 const CASES: readonly Case[] = (
   Object.keys(TEMPLATE_DIRECTORIES) as TemplateGroup[]
@@ -128,16 +140,30 @@ const CASES: readonly Case[] = (
         group,
         options: { platform },
       }));
+    case 'composition-root':
+      return SHARED_LIBRARIES.map((sharedLibraries) => ({
+        title: `${group}, shared ${sharedLibraries}`,
+        group,
+        options: { sharedLibraries },
+      }));
+    case 'event':
+      return [true, false].map((declareUnion) => ({
+        title: `${group}, declareUnion ${declareUnion}`,
+        group,
+        options: { declareUnion },
+      }));
     default:
       return [{ title: group, group, options: {} }];
   }
 });
 
 describe('the cases', () => {
-  it('covers the A4.4 groups', () => {
+  it('covers the A4.4 and A4.5 groups', () => {
     expect(CASES.map((c) => c.title)).toEqual(
       expect.arrayContaining([
-        'composition-root',
+        'composition-root, shared contracts-and-infrastructure',
+        'composition-root, shared contracts',
+        'composition-root, shared none',
         'composition-root-spec',
         'domain-features, preset react',
         'domain-features, preset vue',
@@ -145,6 +171,11 @@ describe('the cases', () => {
         'domain-infrastructure, platform web',
         'shared-infrastructure-platform, platform web',
         'shared-infrastructure',
+        'shared-contracts',
+        'event, declareUnion true',
+        'event, declareUnion false',
+        'event-handler',
+        'event-handler-spec',
       ]),
     );
   });

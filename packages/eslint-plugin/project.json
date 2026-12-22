@@ -56,6 +56,9 @@
         "{workspaceRoot}/packages/nx/src/generators/domain/files/features/**/*",
         "{workspaceRoot}/packages/nx/src/generators/domain/files/infrastructure/**/*",
         "{workspaceRoot}/packages/nx/src/generators/shared-kernel/files/infrastructure-platform/**/*",
+        "{workspaceRoot}/packages/nx/src/generators/event/files/**/*",
+        "{workspaceRoot}/packages/nx/src/generators/event/handler-files/handler/**/*",
+        "{workspaceRoot}/packages/nx/src/generators/event/handler-files/spec/**/*",
         {
           "externalDependencies": [
             "jest",

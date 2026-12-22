@@ -5,7 +5,10 @@
  * in the spec, are valid cases"; A4.3: the `core` templates, module, facade
  * and barrel, as valid cases; A4.4: the composition root and its spec, the
  * `features` library of every preset and the `infrastructure-<platform>`
- * libraries, as valid cases). Test-only: it lives under
+ * libraries, as valid cases; A4.5: the generated root with the event bus live
+ * and commented out, `event-bus.interface.ts` of the shared contracts and the
+ * fact, handler and handler spec the `event` generator writes, as valid
+ * cases). Test-only: it lives under
  * `test/`, outside `src/**` and outside the lib build (ADR-0013), and imports
  * nothing from `@nx/*` or `@tactical-ddd/*`; the templates are read from disk
  * as text, the way `rule-harness.spec.ts` reads `packages/nx/adr`.
@@ -44,8 +47,11 @@
  * - `composition-root` — `composition-root/composition-root.ts`, the
  *   `files/src` call (`domains`, `modules`, `startHooks`,
  *   `sharedContractsPackage`, `sharedInfrastructurePackage`), rendered for an
- *   application `web` loading the shared kernel and the `orders` core and
- *   features (A4.4);
+ *   application `web` loading the `orders` core and features (A4.4) and the
+ *   shared libraries `sharedLibraries` names: both (the default; the bus and
+ *   the HTTP transport bound live), the shared contracts alone (the bus live,
+ *   no transport, as `discoverFetchHttpTransport` is not asked) or none (the
+ *   bus commented out, CLAUDE §7.3), each missing package passed as `''`;
  * - `composition-root-spec` — `composition-root/composition-root.ts`, the
  *   `files/spec` call of the root's spec (`facades` as `facadesToResolve`
  *   returns them, `runnerImport`, `esm`);
@@ -60,7 +66,20 @@
  * - `shared-infrastructure-platform` — `shared-kernel/shared-kernel.ts`, the
  *   `files/infrastructure-platform` call (`platform`, `platformClassName`,
  *   `contractsPackage`, `prefix`, `esm`, `runnerImport`), one platform per
- *   render.
+ *   render;
+ * - `event` — `event/event.ts`, the `files` call of the fact (`fileName`,
+ *   `factName`, `eventType`, `unionName`, `domain`, `declareUnion`), written
+ *   into the publisher's contracts under `lib/events` (`EVENTS_DIRECTORY`),
+ *   sample fact `order-placed` of `orders`, with and without the union;
+ * - `event-handler` and `event-handler-spec` — `event/event.ts`, the
+ *   `handler-files/handler` and `handler-files/spec` calls, with the one
+ *   `substitutions` object the generator hands to both (`factName`,
+ *   `eventType`, `unionName`, `subscriber`, `subscriberClassName`,
+ *   `moduleName`, `handlerFileName`, `handlerClassName`,
+ *   `publisherContractsImport`, `sharedContractsImport`, `esm`,
+ *   `runnerImport`), written into the subscriber's core under
+ *   `lib/application/event-handlers` (`HANDLERS_DIRECTORY`), sample subscriber
+ *   `billing` of the `orders` fact.
  *
  * Keeping them in step is the job of `render-template.spec.ts`: a template
  * that reads a substitution missing here fails to render (`x is not defined`).
@@ -87,10 +106,23 @@ export type TemplateGroup =
   | 'composition-root-spec'
   | 'domain-features'
   | 'domain-infrastructure'
-  | 'shared-infrastructure-platform';
+  | 'shared-infrastructure-platform'
+  | 'event'
+  | 'event-handler'
+  | 'event-handler-spec';
 
 /** The UI presets with a `features` template directory. */
 export type FeaturesPreset = 'react' | 'vue' | 'lit';
+
+/**
+ * The shared libraries a workspace has when its composition root is written:
+ * `libs/shared/contracts` and `libs/shared/infrastructure` (with the fetch
+ * transport), the contracts alone, or neither.
+ */
+export type SharedLibraries =
+  | 'contracts-and-infrastructure'
+  | 'contracts'
+  | 'none';
 
 /** The platforms an `infrastructure-<platform>` library is written for. */
 export type InfrastructurePlatform = 'node' | 'web' | 'native';
@@ -117,6 +149,9 @@ export const TEMPLATE_DIRECTORIES: Readonly<Record<TemplateGroup, string>> = {
   'domain-infrastructure': 'domain/files/infrastructure',
   'shared-infrastructure-platform':
     'shared-kernel/files/infrastructure-platform',
+  event: 'event/files',
+  'event-handler': 'event/handler-files/handler',
+  'event-handler-spec': 'event/handler-files/spec',
 };
 
 export interface RenderedTemplate {
@@ -146,6 +181,26 @@ export interface RenderOptions {
    * `shared-infrastructure-platform`. Default `node`; ignored by other groups.
    */
   readonly platform?: InfrastructurePlatform;
+  /**
+   * The shared libraries of `composition-root`. Default
+   * `contracts-and-infrastructure`; ignored by other groups.
+   */
+  readonly sharedLibraries?: SharedLibraries;
+  /**
+   * The fact of `event`, `event-handler` and `event-handler-spec`, kebab-case.
+   * Default `order-placed`. `context` is its publisher.
+   */
+  readonly fact?: string;
+  /**
+   * The subscriber context of `event-handler` and `event-handler-spec`,
+   * kebab-case. Default `billing`; ignored by other groups.
+   */
+  readonly subscriber?: string;
+  /**
+   * `event` declares the publisher's union (its first fact). Default `true`;
+   * ignored by other groups.
+   */
+  readonly declareUnion?: boolean;
 }
 
 /** `payment-gateway` → `PaymentGateway`. */
@@ -250,6 +305,35 @@ function resolverSubstitutions(
 }
 
 /**
+ * The one `substitutions` object `event.ts` hands to both its
+ * `handler-files/handler` and `handler-files/spec` calls, for the default
+ * handler name (`handlerNames` with no action), packages without an
+ * organization prefix and a jest core with globals.
+ */
+function eventHandlerSubstitutions(
+  context: string,
+  subscriber: string,
+  fact: string,
+  esm: boolean,
+): Readonly<Record<string, unknown>> {
+  const factName = toClassName(fact);
+  return {
+    factName,
+    eventType: `${context}.${factName}`,
+    unionName: `${toClassName(context)}Event`,
+    subscriber,
+    subscriberClassName: toClassName(subscriber),
+    moduleName: `${toPropertyName(subscriber)}CoreModule`,
+    handlerFileName: fact,
+    handlerClassName: `${factName}EventHandler`,
+    publisherContractsImport: `${context}-contracts`,
+    sharedContractsImport: 'shared-contracts',
+    esm,
+    runnerImport: '',
+  };
+}
+
+/**
  * The directory `generateFiles` is given for a group, relative to
  * `TEMPLATES_ROOT`: `TEMPLATE_DIRECTORIES[group]`, plus the preset directory
  * for `domain-features` (as `resolve(__dirname, 'files/features', group)`).
@@ -269,6 +353,8 @@ function targetOf(group: TemplateGroup, options: RenderOptions): GroupTarget {
   const esm = options.esm ?? false;
   const coreModuleName = `${toPropertyName(context)}CoreModule`;
   const platform = options.platform ?? 'node';
+  const fact = options.fact ?? 'order-placed';
+  const subscriber = options.subscriber ?? 'billing';
   switch (group) {
     case 'domain-contracts':
       return {
@@ -392,14 +478,22 @@ function targetOf(group: TemplateGroup, options: RenderOptions): GroupTarget {
         contractsPackage: `${context}-contracts`,
         facade: `${className}Facade`,
       };
+      // The transport package is looked for only when the shared contracts
+      // exist; a missing package is passed as `''` (`?? ''`).
+      const sharedLibraries =
+        options.sharedLibraries ?? 'contracts-and-infrastructure';
       return {
         targetDirectory: 'apps/web/src',
         substitutions: {
           domains: [domain],
           modules: [domain.coreModule, domain.featuresModule],
           startHooks: [domain.startHook],
-          sharedContractsPackage: 'shared-contracts',
-          sharedInfrastructurePackage: 'shared-infrastructure',
+          sharedContractsPackage:
+            sharedLibraries === 'none' ? '' : 'shared-contracts',
+          sharedInfrastructurePackage:
+            sharedLibraries === 'contracts-and-infrastructure'
+              ? 'shared-infrastructure'
+              : '',
         },
       };
     }
@@ -456,6 +550,33 @@ function targetOf(group: TemplateGroup, options: RenderOptions): GroupTarget {
           esm,
           runnerImport: '',
         },
+      };
+    case 'event': {
+      const factName = toClassName(fact);
+      return {
+        // `contracts.sourceRoot` + `EVENTS_DIRECTORY`.
+        targetDirectory: `libs/${context}/contracts/src/lib/events`,
+        substitutions: {
+          fileName: fact,
+          factName,
+          eventType: `${context}.${factName}`,
+          unionName: `${toClassName(context)}Event`,
+          domain: context,
+          declareUnion: options.declareUnion ?? true,
+        },
+      };
+    }
+    case 'event-handler':
+    case 'event-handler-spec':
+      return {
+        // `core.sourceRoot` + `HANDLERS_DIRECTORY`.
+        targetDirectory: `libs/${subscriber}/core/src/lib/application/event-handlers`,
+        substitutions: eventHandlerSubstitutions(
+          context,
+          subscriber,
+          fact,
+          esm,
+        ),
       };
   }
 }

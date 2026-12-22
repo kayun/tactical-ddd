@@ -190,6 +190,16 @@ const CASES: readonly Case[] = [
     kind: 'application',
     app: 'web',
   },
+  ...(['contracts', 'none'] as const).map(
+    (sharedLibraries): ApplicationCase => ({
+      title: `composition root, shared libraries ${sharedLibraries}`,
+      group: 'composition-root',
+      options: { sharedLibraries },
+      filenames: ['apps/web/src/composition-root.ts'],
+      kind: 'application',
+      app: 'web',
+    }),
+  ),
   {
     title: 'composition root spec',
     group: 'composition-root-spec',
@@ -246,7 +256,48 @@ const CASES: readonly Case[] = [
       platform,
     }),
   ),
+  ...[true, false].map(
+    (declareUnion): LibraryCase => ({
+      title: `event, declareUnion ${declareUnion}`,
+      group: 'event',
+      options: { declareUnion },
+      filenames: ['libs/orders/contracts/src/lib/events/order-placed.event.ts'],
+      layer: 'contracts',
+      scope: 'context',
+      context: 'orders',
+      libFolder: 'events',
+    }),
+  ),
+  {
+    title: 'event handler',
+    group: 'event-handler',
+    options: {},
+    filenames: [
+      'libs/billing/core/src/lib/application/event-handlers/order-placed.event-handler.ts',
+    ],
+    layer: 'core',
+    scope: 'context',
+    context: 'billing',
+    libFolder: 'application',
+  },
+  {
+    title: 'event handler spec',
+    group: 'event-handler-spec',
+    options: {},
+    filenames: [
+      'libs/billing/core/src/lib/application/event-handlers/order-placed.event-handler.spec.ts',
+    ],
+    layer: 'core',
+    scope: 'context',
+    context: 'billing',
+    libFolder: 'application',
+  },
 ];
+
+/** The lines of `code` that are not `//` comments. */
+function codeLines(code: string): string[] {
+  return code.split('\n').filter((line) => !line.trimStart().startsWith('//'));
+}
 
 function byFilename(
   rendered: readonly RenderedTemplate[],
@@ -494,6 +545,95 @@ describe('substitutions', () => {
     );
   });
 
+  it('binds the bus live without the transport when only the shared contracts exist', () => {
+    const code = byFilename(
+      renderGroup('composition-root', { sharedLibraries: 'contracts' }),
+      'apps/web/src/composition-root.ts',
+    );
+    expect(code).toContain("import { EventBus } from 'shared-contracts';");
+    expect(code).toContain('const bus = new DomainEventBus<AppEvent>({');
+    expect(code).toMatch(
+      /^ {2}container\.bind\(EventBus\.\$\)\.toConstantValue\(bus\);$/m,
+    );
+    for (const line of codeLines(code)) {
+      expect(line).not.toContain('FetchHttpTransport');
+    }
+    expect(code).not.toContain("'shared-infrastructure'");
+  });
+
+  it('comments the bus out when no shared contracts exist', () => {
+    const code = byFilename(
+      renderGroup('composition-root', { sharedLibraries: 'none' }),
+      'apps/web/src/composition-root.ts',
+    );
+    expect(code).toContain('// const bus = new DomainEventBus<AppEvent>(');
+    expect(code).toContain(
+      '// container.bind(EventBus.$).toConstantValue(bus);',
+    );
+    for (const line of codeLines(code)) {
+      expect(line).not.toContain('DomainEventBus');
+      expect(line).not.toContain('EventBus.$');
+    }
+    expect(code).not.toContain("'shared-contracts'");
+    expect(code).not.toContain("'shared-infrastructure'");
+  });
+
+  it.each([true, false])(
+    'types the orders fact by its context (declareUnion: %s)',
+    (declareUnion) => {
+      const code = byFilename(
+        renderGroup('event', { declareUnion }),
+        'libs/orders/contracts/src/lib/events/order-placed.event.ts',
+      );
+      expect(code).toContain("'orders.OrderPlaced'");
+      expect(code).toContain('export type OrderPlaced = DomainEvent<');
+      if (declareUnion) {
+        expect(code).toContain('export type OrdersEvent = OrderPlaced;');
+      } else {
+        expect(code).not.toContain('OrdersEvent');
+      }
+    },
+  );
+
+  it('names the billing handler of the orders fact', () => {
+    const code = byFilename(
+      renderGroup('event-handler'),
+      'libs/billing/core/src/lib/application/event-handlers/order-placed.event-handler.ts',
+    );
+    expect(code).toContain('export class OrderPlacedEventHandler {');
+    expect(code).toContain(
+      '@inject(EventBus.$) private readonly bus: EventBus<OrdersEvent>',
+    );
+    expect(code).toContain("this.bus.on('orders.OrderPlaced',");
+    expect(code).toContain("import { EventBus } from 'shared-contracts';");
+    expect(code).toContain("from 'orders-contracts';");
+    expect(code).toContain('billingCoreModule');
+    expect(code).toContain('startBilling');
+  });
+
+  it.each([
+    [
+      false,
+      "import { OrderPlacedEventHandler } from './order-placed.event-handler';",
+    ],
+    [
+      true,
+      "import { OrderPlacedEventHandler } from './order-placed.event-handler.js';",
+    ],
+  ] as const)(
+    'tests the billing handler beside it (esm: %s)',
+    (esm, siblingImport) => {
+      const code = byFilename(
+        renderGroup('event-handler-spec', { esm }),
+        'libs/billing/core/src/lib/application/event-handlers/order-placed.event-handler.spec.ts',
+      );
+      expect(code).toContain("describe('OrderPlacedEventHandler'");
+      expect(code).toContain(siblingImport);
+      expect(code).toContain("type: 'orders.OrderPlaced',");
+      expect(code).not.toMatch(/import \{ describe, expect, it \}/);
+    },
+  );
+
   it.each([
     [false, "import { initAppContainer } from './composition-root';"],
     [true, "import { initAppContainer } from './composition-root.js';"],
@@ -683,6 +823,9 @@ describe('template directories', () => {
       'domain/files/infrastructure/src/index.ts',
       'domain/files/infrastructure/src/lib/__name__-infrastructure-__platform__.module.spec.ts.template',
       'domain/files/infrastructure/src/lib/__name__-infrastructure-__platform__.module.ts',
+      'event/files/__fileName__.event.ts.template',
+      'event/handler-files/handler/__handlerFileName__.event-handler.ts.template',
+      'event/handler-files/spec/__handlerFileName__.event-handler.spec.ts.template',
       'interceptor/files/domain/__fileName__.interceptor.ts.template',
       'port/files/config-port/__fileName__.port.ts.template',
       'port/files/port/__fileName__.port.ts.template',
