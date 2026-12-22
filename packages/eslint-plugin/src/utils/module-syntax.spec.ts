@@ -12,6 +12,7 @@ import {
   lastSegment,
   localNamesOf,
   type ModuleNode,
+  packageNameOf,
 } from './module-syntax.js';
 
 function moduleNode(code: string): ModuleNode {
@@ -56,6 +57,24 @@ describe('isBareSpecifier', () => {
     ['/abs/x', false],
   ])('%s: %s', (source, expected) => {
     expect(isBareSpecifier(source)).toBe(expected);
+  });
+});
+
+describe('packageNameOf', () => {
+  it.each([
+    ['@acme/shared-infrastructure-node', '@acme/shared-infrastructure-node'],
+    [
+      '@acme/shared-infrastructure-web/src/lib/x',
+      '@acme/shared-infrastructure-web',
+    ],
+    ['shared-infrastructure-native', 'shared-infrastructure-native'],
+    ['pkg/sub/path', 'pkg'],
+    ['node:fs', 'node:fs'],
+    ['./x', undefined],
+    ['../x/y', undefined],
+    ['/abs/x', undefined],
+  ])('%s gives %j', (specifier, name) => {
+    expect(packageNameOf(specifier)).toBe(name);
   });
 });
 

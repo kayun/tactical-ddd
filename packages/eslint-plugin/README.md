@@ -836,6 +836,28 @@ export type OrdersFacade = Facade<{
 
 **Opting out:** set `'@tactical-ddd/no-lifecycle-on-facade': 'off'` in the config block of the library concerned and record why in the workspace's `docs/adr/`. Never use an inline `eslint-disable` (TD-0028).
 
+### `@tactical-ddd/no-platform-reexport`
+
+The platform-free shared infrastructure re-exports no platform variant. It reports, with one message:
+
+- [TD-0020](https://github.com/kayun/tactical-ddd/blob/main/packages/nx/adr/TD-0020-platform-specific-layers-are-separate-libraries.md), Signals #6, its lint half: an `export … from` (type-only included) or an `export * from` in `libs/shared/infrastructure/src/index.ts` whose specifier names a package ending with `shared-infrastructure-node`, `shared-infrastructure-web` or `shared-infrastructure-native`, under any scope or none (a syntax rule does not know the workspace prefix). Import the platform library in an application on its platform; the shared barrel exports only code every platform can load. The bullet's other half, a `./node`-style entry in a shared library's `package.json` `exports`, is the workspace check's (`no-platform-entry-point`), not this rule's.
+
+**Where it is enabled:** the `infrastructure` layer; the rule checks one file, the barrel (`src/index.ts`) of `libs/shared/infrastructure`, the shared library without a platform suffix.
+
+**What it leaves alone:** a platform barrel (`libs/shared/infrastructure-node/src/index.ts`) and every other file, an `import` followed by a local `export { x }`, relative paths (`@nx/enforce-module-boundaries` owns which library a path reaches), packages such as `@acme/shared-infrastructure` or `@acme/shared-infrastructure-nodes`, and the `./node` entry of a `package.json` (the `no-platform-entry-point` check).
+
+```ts
+// libs/shared/infrastructure/src/index.ts
+export * from '@acme/shared-infrastructure-node'; // reported: TD-0020
+```
+
+```ts
+// libs/shared/infrastructure/src/index.ts
+export * from './lib/fetch-http-transport.adapter'; // allowed
+```
+
+**Opting out:** set `'@tactical-ddd/no-platform-reexport': 'off'` in the config block of the library concerned and record why in the workspace's `docs/adr/`. Never use an inline `eslint-disable` (TD-0028).
+
 ### `@tactical-ddd/no-reflect-metadata`
 
 No file imports `reflect-metadata`. It reports, with one message:
@@ -887,6 +909,30 @@ export const SignInPort = {
 ```
 
 **Opting out:** set `'@tactical-ddd/no-resolver-port-outside-core': 'off'` in the config block of the library concerned and record why in the workspace's `docs/adr/`. Never use an inline `eslint-disable` (TD-0028).
+
+### `@tactical-ddd/no-runtime-platform-switch`
+
+A `ui` or `features` library does not choose at run time which module to load for its platform. It reports, with one message:
+
+- [TD-0020](https://github.com/kayun/tactical-ddd/blob/main/packages/nx/adr/TD-0020-platform-specific-layers-are-separate-libraries.md), Signals #9: `Platform.OS`, `typeof window` or `typeof process` in the test of an `if`, of a conditional expression or of a `switch` (its discriminant or a case test), when a branch of that statement holds an `import()` or a `require()` call. Each such load is reported once, on the call, anywhere inside the branch. Put each variant in its own `ui-<platform>` or `features-<platform>` library and let the application on that platform load it.
+
+**Where it is enabled:** the `ui` and `features` layers (any platform suffix), files under `<root>/src/`, specs included.
+
+**What it leaves alone:** a probe whose branch loads nothing (`if (typeof window === 'undefined') return;`), a load outside a probed statement or in its test, `Platform.select`, `.native.tsx` files, `Platform['OS']`, `typeof globalThis.window` and `require` reached under another name.
+
+```ts
+// libs/orders/features/src/lib/orders.view.ts
+if (Platform.OS === 'ios') {
+  require('./orders.ios'); // reported: TD-0020
+}
+```
+
+```ts
+// libs/orders/features/src/lib/orders.view.ts
+const storage = typeof window !== 'undefined' ? window.localStorage : undefined; // allowed
+```
+
+**Opting out:** set `'@tactical-ddd/no-runtime-platform-switch': 'off'` in the config block of the library concerned and record why in the workspace's `docs/adr/`. Never use an inline `eslint-disable` (TD-0028).
 
 ### `@tactical-ddd/no-testing-import-in-source`
 

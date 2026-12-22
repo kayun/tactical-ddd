@@ -29,8 +29,10 @@ import { noHttpErrorInApplication } from './rules/no-http-error-in-application.j
 import { noHttpInStartHook } from './rules/no-http-in-start-hook.js';
 import { noInlineDisable } from './rules/no-inline-disable.js';
 import { noLifecycleOnFacade } from './rules/no-lifecycle-on-facade.js';
+import { noPlatformReexport } from './rules/no-platform-reexport.js';
 import { noReflectMetadata } from './rules/no-reflect-metadata.js';
 import { noResolverPortOutsideCore } from './rules/no-resolver-port-outside-core.js';
+import { noRuntimePlatformSwitch } from './rules/no-runtime-platform-switch.js';
 import { noTestingImportInSource } from './rules/no-testing-import-in-source.js';
 import { noUseCaseInAdapter } from './rules/no-use-case-in-adapter.js';
 import { oneEventBus } from './rules/one-event-bus.js';
@@ -72,8 +74,10 @@ const plugin = {
     'no-http-in-start-hook': noHttpInStartHook,
     'no-inline-disable': noInlineDisable,
     'no-lifecycle-on-facade': noLifecycleOnFacade,
+    'no-platform-reexport': noPlatformReexport,
     'no-reflect-metadata': noReflectMetadata,
     'no-resolver-port-outside-core': noResolverPortOutsideCore,
+    'no-runtime-platform-switch': noRuntimePlatformSwitch,
     'no-testing-import-in-source': noTestingImportInSource,
     'no-use-case-in-adapter': noUseCaseInAdapter,
     'one-event-bus': oneEventBus,

@@ -270,6 +270,10 @@ export const RULE_TABLE: Readonly<Record<string, RuleTableRow>> = {
     cites: [{ record: 'TD-0017', signals: [12] }],
     layers: ['contracts'],
   },
+  'no-platform-reexport': {
+    cites: [{ record: 'TD-0020', signals: [6] }],
+    layers: ['infrastructure'],
+  },
   'no-reflect-metadata': {
     cites: [{ record: 'TD-0017', signals: [8] }],
     layers: [
@@ -286,6 +290,10 @@ export const RULE_TABLE: Readonly<Record<string, RuleTableRow>> = {
   'no-resolver-port-outside-core': {
     cites: [{ record: 'TD-0025', signals: [3] }],
     layers: ['contracts', 'ports'],
+  },
+  'no-runtime-platform-switch': {
+    cites: [{ record: 'TD-0020', signals: [9] }],
+    layers: ['ui', 'features'],
   },
   'no-testing-import-in-source': {
     cites: [{ record: 'TD-0023', signals: [7] }],

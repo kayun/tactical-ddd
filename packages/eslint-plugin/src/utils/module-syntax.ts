@@ -27,6 +27,20 @@ export function isBareSpecifier(source: string): boolean {
 }
 
 /**
+ * The package a bare specifier names: its first two `/`-separated segments
+ * when it is scoped (`@s/p/src/x` gives `@s/p`), its first segment otherwise
+ * (`p/x` gives `p`, `node:fs` gives `node:fs`); `undefined` for a relative or
+ * absolute path.
+ */
+export function packageNameOf(specifier: string): string | undefined {
+  if (!isBareSpecifier(specifier)) return undefined;
+  const segments = specifier.split('/');
+  return specifier.startsWith('@')
+    ? segments.slice(0, 2).join('/')
+    : segments[0];
+}
+
+/**
  * The text after the last `/` of a module specifier, or the whole specifier
  * when it has none (`./x/y.testing` gives `y.testing`, `pkg/` gives `''`).
  */
