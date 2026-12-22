@@ -1,0 +1,22 @@
+import manifest from '../package.json' with { type: 'json' };
+import plugin from './index.js';
+
+describe('@tactical-ddd/eslint-plugin', () => {
+  it('exports only meta and rules', () => {
+    expect(Object.keys(plugin).sort()).toEqual(['meta', 'rules']);
+    expect(plugin).not.toHaveProperty('configs');
+    expect(plugin).not.toHaveProperty('processors');
+  });
+
+  it('names itself after the package', () => {
+    expect(plugin.meta.name).toBe('@tactical-ddd/eslint-plugin');
+  });
+
+  it('carries the version of its own manifest', () => {
+    expect(plugin.meta.version).toBe(manifest.version);
+  });
+
+  it('ships no rule yet', () => {
+    expect(plugin.rules).toEqual({});
+  });
+});

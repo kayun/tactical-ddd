@@ -1,0 +1,44 @@
+{
+  "name": "@tactical-ddd/eslint-plugin",
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "sourceRoot": "packages/eslint-plugin/src",
+  "projectType": "library",
+  "tags": [],
+  "targets": {
+    "build": {
+      "executor": "nx:run-commands",
+      "dependsOn": ["compile"],
+      "outputs": ["{workspaceRoot}/dist/packages/eslint-plugin"],
+      "options": {
+        "command": "node tools/scripts/sync-publish-package-json.mjs packages/eslint-plugin dist/packages/eslint-plugin"
+      }
+    },
+    "compile": {
+      "executor": "@nx/js:swc",
+      "outputs": ["{options.outputPath}"],
+      "options": {
+        "outputPath": "dist/packages/eslint-plugin",
+        "main": "packages/eslint-plugin/src/index.ts",
+        "tsConfig": "packages/eslint-plugin/tsconfig.lib.json",
+        "stripLeadingPaths": false,
+        "assets": [
+          {
+            "input": "./packages/eslint-plugin",
+            "glob": "LICENSE",
+            "output": "."
+          },
+          {
+            "input": "./packages/eslint-plugin",
+            "glob": "README.md",
+            "output": "."
+          }
+        ]
+      }
+    },
+    "nx-release-publish": {
+      "options": {
+        "packageRoot": "dist/packages/eslint-plugin"
+      }
+    }
+  }
+}

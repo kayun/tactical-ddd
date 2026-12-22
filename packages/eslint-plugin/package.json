@@ -1,0 +1,47 @@
+{
+  "name": "@tactical-ddd/eslint-plugin",
+  "version": "0.5.0",
+  "description": "ESLint rules for workspaces structured around tactical Domain-Driven Design: each rule checks one file's syntax and path against one record.",
+  "homepage": "https://github.com/kayun/tactical-ddd/tree/main/packages/eslint-plugin",
+  "license": "MIT",
+  "keywords": [
+    "eslint",
+    "eslintplugin",
+    "eslint-plugin",
+    "ddd",
+    "domain-driven-design",
+    "tactical-ddd",
+    "architecture",
+    "typescript"
+  ],
+  "author": {
+    "name": "Artyom Kayun",
+    "email": "kayun.artem@gmail.com",
+    "url": "https://github.com/kayun"
+  },
+  "repository": {
+    "url": "https://github.com/kayun/tactical-ddd/tree/main/packages/eslint-plugin"
+  },
+  "type": "module",
+  "main": "./src/index.js",
+  "module": "./src/index.js",
+  "types": "./src/index.d.ts",
+  "exports": {
+    "./package.json": "./package.json",
+    ".": {
+      "types": "./src/index.d.ts",
+      "import": "./src/index.js",
+      "default": "./src/index.js"
+    }
+  },
+  "files": [
+    "**/*",
+    "!**/*.tsbuildinfo"
+  ],
+  "dependencies": {
+    "@typescript-eslint/utils": "^8.67.0"
+  },
+  "peerDependencies": {
+    "eslint": "^8.57.0 || ^9.0.0"
+  }
+}
