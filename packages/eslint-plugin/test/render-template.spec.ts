@@ -4,6 +4,7 @@ import {
   TEMPLATE_DIRECTORIES,
   isTypeScriptTemplate,
   listTemplateFiles,
+  renderAllGroups,
   renderGroup,
   type FeaturesPreset,
   type InfrastructurePlatform,
@@ -843,5 +844,27 @@ describe('template directories', () => {
       'shared-kernel/files/infrastructure/src/lib/fetch-http-transport.adapter.ts.template',
       'use-case/files/use-case/__fileName__.use-case.ts.template',
     ]);
+  });
+});
+
+describe('renderAllGroups', () => {
+  const all = renderAllGroups();
+  const filenames = new Set(all.map(({ filename }) => filename));
+
+  it.each(Object.keys(TEMPLATE_DIRECTORIES) as TemplateGroup[])(
+    'holds every file %s renders with its defaults',
+    (group) => {
+      const rendered = renderGroup(group);
+      expect(rendered.length).toBeGreaterThan(0);
+      for (const { filename } of rendered) {
+        expect(filenames.has(filename)).toBe(true);
+      }
+    },
+  );
+
+  it('renders more files than there are groups', () => {
+    expect(all.length).toBeGreaterThan(
+      Object.keys(TEMPLATE_DIRECTORIES).length,
+    );
   });
 });

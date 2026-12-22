@@ -31,6 +31,7 @@ import { noInlineDisable } from './rules/no-inline-disable.js';
 import { noLifecycleOnFacade } from './rules/no-lifecycle-on-facade.js';
 import { noReflectMetadata } from './rules/no-reflect-metadata.js';
 import { noResolverPortOutsideCore } from './rules/no-resolver-port-outside-core.js';
+import { noTestingImportInSource } from './rules/no-testing-import-in-source.js';
 import { noUseCaseInAdapter } from './rules/no-use-case-in-adapter.js';
 import { oneEventBus } from './rules/one-event-bus.js';
 import { portsTypesOnly } from './rules/ports-types-only.js';
@@ -73,6 +74,7 @@ const plugin = {
     'no-lifecycle-on-facade': noLifecycleOnFacade,
     'no-reflect-metadata': noReflectMetadata,
     'no-resolver-port-outside-core': noResolverPortOutsideCore,
+    'no-testing-import-in-source': noTestingImportInSource,
     'no-use-case-in-adapter': noUseCaseInAdapter,
     'one-event-bus': oneEventBus,
     'ports-types-only': portsTypesOnly,

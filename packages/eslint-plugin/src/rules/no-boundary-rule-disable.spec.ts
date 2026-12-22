@@ -1,51 +1,13 @@
 import {
-  renderGroup,
+  renderAllGroups,
   TEMPLATE_DIRECTORIES,
-  type FeaturesPreset,
-  type InfrastructurePlatform,
-  type RenderedTemplate,
-  type SharedLibraries,
-  type TemplateGroup,
 } from '../../test/render-template.js';
 import { ruleTester } from '../../test/rule-tester.js';
 import { recordUrl } from '../utils/create-rule.js';
 import { noBoundaryRuleDisable } from './no-boundary-rule-disable.js';
 
-const PRESETS: readonly FeaturesPreset[] = ['react', 'vue', 'lit'];
-const PLATFORMS: readonly InfrastructurePlatform[] = ['node', 'web', 'native'];
-const SHARED_LIBRARIES: readonly SharedLibraries[] = [
-  'contracts-and-infrastructure',
-  'contracts',
-  'none',
-];
-
-/** Every rendered template group, with the option variants of `test/templates.spec.ts` (ADR-0027). */
-const RENDERED: readonly RenderedTemplate[] = (
-  Object.keys(TEMPLATE_DIRECTORIES) as TemplateGroup[]
-).flatMap((group): RenderedTemplate[] => {
-  switch (group) {
-    case 'port':
-      return [
-        ...renderGroup(group, { placement: 'ports' }),
-        ...renderGroup(group, { placement: 'core' }),
-      ];
-    case 'domain-features':
-      return PRESETS.flatMap((preset) => renderGroup(group, { preset }));
-    case 'domain-infrastructure':
-    case 'shared-infrastructure-platform':
-      return PLATFORMS.flatMap((platform) => renderGroup(group, { platform }));
-    case 'composition-root':
-      return SHARED_LIBRARIES.flatMap((sharedLibraries) =>
-        renderGroup(group, { sharedLibraries }),
-      );
-    case 'event':
-      return [true, false].flatMap((declareUnion) =>
-        renderGroup(group, { declareUnion }),
-      );
-    default:
-      return renderGroup(group);
-  }
-});
+/** Every rendered template group with its option variants (ADR-0027). */
+const RENDERED = renderAllGroups();
 
 const BOUNDARIES = '@nx/enforce-module-boundaries';
 const RESTRICTED = 'no-restricted-imports';

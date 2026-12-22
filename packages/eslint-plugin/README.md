@@ -888,6 +888,28 @@ export const SignInPort = {
 
 **Opting out:** set `'@tactical-ddd/no-resolver-port-outside-core': 'off'` in the config block of the library concerned and record why in the workspace's `docs/adr/`. Never use an inline `eslint-disable` (TD-0028).
 
+### `@tactical-ddd/no-testing-import-in-source`
+
+A test double is a `*.testing.ts`, imported only by specs, other `*.testing.ts` files and `type:testing` libraries. It reports, with one message:
+
+- [TD-0023](https://github.com/kayun/tactical-ddd/blob/main/packages/nx/adr/TD-0023-a-files-role-is-in-its-name.md), Signals #7: an import declaration (type-only included), an `export … from`, an `export * from`, an `import()`, a `require()` or an `import x = require()` whose string-literal specifier ends in a segment `<name>.testing` or `<name>.testing.<[cm]?[jt]sx?>`, in a file that is neither a spec nor a `*.testing.*` file. Give source code the real implementation, bound in its module; keep the double for the specs.
+
+**Where it is enabled:** every library layer (`contracts`, `ports`, `core`, `ui`, `features`, `infrastructure`, `utils`) and the application, files under `<root>/src/` only; specs (`*.spec.*`, `*.test.*`), `*.testing.*` files and ESLint configs are not checked. A `type:testing` library gets no key in the generated config, so the rule never reads the tag. It decides from the specifier alone — no tsconfig paths, no project graph (TD-0028).
+
+**What it leaves alone:** `testing` anywhere but the last segment's `.testing` suffix (`@acme/testing-utils`, `@acme/orders/testing`, `./testing/helpers`, `./orders.testing-data`, `./orders.testing.json`), `typeof import('…')`, a specifier that is not a string literal, and `require` reached under another name.
+
+```ts
+// libs/orders/core/src/lib/application/orders.facade.ts
+import { InMemoryOrders } from './in-memory-orders.testing'; // reported: TD-0023
+```
+
+```ts
+// libs/orders/core/src/lib/application/orders.facade.spec.ts
+import { InMemoryOrders } from './in-memory-orders.testing'; // allowed
+```
+
+**Opting out:** set `'@tactical-ddd/no-testing-import-in-source': 'off'` in the config block of the library or application concerned and record why in the workspace's `docs/adr/`. Never use an inline `eslint-disable` (TD-0028).
+
 ### `@tactical-ddd/no-use-case-in-adapter`
 
 An adapter under `infrastructure/` does not import the use cases of its own library. It reports, with one message:

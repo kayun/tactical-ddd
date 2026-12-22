@@ -27,6 +27,14 @@ export function isBareSpecifier(source: string): boolean {
 }
 
 /**
+ * The text after the last `/` of a module specifier, or the whole specifier
+ * when it has none (`./x/y.testing` gives `y.testing`, `pkg/` gives `''`).
+ */
+export function lastSegment(specifier: string): string {
+  return specifier.slice(specifier.lastIndexOf('/') + 1);
+}
+
+/**
  * True unless the declaration is `import type`/`export type`, or every one
  * of its (at least one) specifiers is an inline `type` specifier. A
  * side-effect import, `export *` and a value re-export are value imports.

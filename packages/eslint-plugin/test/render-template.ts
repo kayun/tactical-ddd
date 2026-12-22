@@ -599,3 +599,49 @@ export function renderGroup(
       ),
     );
 }
+
+const PRESETS: readonly FeaturesPreset[] = ['react', 'vue', 'lit'];
+const PLATFORMS: readonly InfrastructurePlatform[] = ['node', 'web', 'native'];
+const SHARED_LIBRARIES: readonly SharedLibraries[] = [
+  'contracts-and-infrastructure',
+  'contracts',
+  'none',
+];
+
+/**
+ * Every template group rendered with the option variants of
+ * `test/templates.spec.ts`: the two `port` placements, every preset, every
+ * platform, every set of shared libraries and the `event` union declared or
+ * not; every other group with its defaults. The valid cases a rule that runs
+ * in every layer takes from the templates (ADR-0027).
+ */
+export function renderAllGroups(): RenderedTemplate[] {
+  return (Object.keys(TEMPLATE_DIRECTORIES) as TemplateGroup[]).flatMap(
+    (group): RenderedTemplate[] => {
+      switch (group) {
+        case 'port':
+          return [
+            ...renderGroup(group, { placement: 'ports' }),
+            ...renderGroup(group, { placement: 'core' }),
+          ];
+        case 'domain-features':
+          return PRESETS.flatMap((preset) => renderGroup(group, { preset }));
+        case 'domain-infrastructure':
+        case 'shared-infrastructure-platform':
+          return PLATFORMS.flatMap((platform) =>
+            renderGroup(group, { platform }),
+          );
+        case 'composition-root':
+          return SHARED_LIBRARIES.flatMap((sharedLibraries) =>
+            renderGroup(group, { sharedLibraries }),
+          );
+        case 'event':
+          return [true, false].flatMap((declareUnion) =>
+            renderGroup(group, { declareUnion }),
+          );
+        default:
+          return renderGroup(group);
+      }
+    },
+  );
+}

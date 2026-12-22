@@ -287,6 +287,19 @@ export const RULE_TABLE: Readonly<Record<string, RuleTableRow>> = {
     cites: [{ record: 'TD-0025', signals: [3] }],
     layers: ['contracts', 'ports'],
   },
+  'no-testing-import-in-source': {
+    cites: [{ record: 'TD-0023', signals: [7] }],
+    layers: [
+      'contracts',
+      'ports',
+      'core',
+      'ui',
+      'features',
+      'infrastructure',
+      'utils',
+      'application',
+    ],
+  },
   'no-use-case-in-adapter': {
     cites: [{ record: 'TD-0004', signals: [5] }],
     layers: ['core'],

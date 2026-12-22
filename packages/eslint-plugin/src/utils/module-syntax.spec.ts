@@ -9,6 +9,7 @@ import {
   isPackage,
   isUseContainerCall,
   isValueImport,
+  lastSegment,
   localNamesOf,
   type ModuleNode,
 } from './module-syntax.js';
@@ -55,6 +56,17 @@ describe('isBareSpecifier', () => {
     ['/abs/x', false],
   ])('%s: %s', (source, expected) => {
     expect(isBareSpecifier(source)).toBe(expected);
+  });
+});
+
+describe('lastSegment', () => {
+  it.each([
+    ['a', 'a'],
+    ['@s/p', 'p'],
+    ['./x/y.testing', 'y.testing'],
+    ['pkg/', ''],
+  ])('%s gives %j', (specifier, last) => {
+    expect(lastSegment(specifier)).toBe(last);
   });
 });
 

@@ -47,6 +47,7 @@ import { filePathOf, toPosixPath } from '../utils/file-path.js';
 import {
   isPackage,
   isValueImport,
+  lastSegment,
   type ModuleNode,
 } from '../utils/module-syntax.js';
 
@@ -60,11 +61,6 @@ const SHARED_UTILS = 'shared-utils';
 function directoryOf(path: string): string {
   const index = path.lastIndexOf('/');
   return index < 0 ? '' : path.slice(0, index);
-}
-
-/** The last `/`-separated segment of a specifier. */
-function lastSegment(specifier: string): string {
-  return specifier.slice(specifier.lastIndexOf('/') + 1);
 }
 
 /** `path` is `root` or a path below it. */

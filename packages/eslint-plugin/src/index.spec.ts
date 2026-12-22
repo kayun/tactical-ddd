@@ -49,6 +49,7 @@ describe('@tactical-ddd/eslint-plugin', () => {
       'no-lifecycle-on-facade',
       'no-reflect-metadata',
       'no-resolver-port-outside-core',
+      'no-testing-import-in-source',
       'no-use-case-in-adapter',
       'one-event-bus',
       'ports-types-only',

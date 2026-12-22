@@ -32,6 +32,7 @@ import { filePathOf } from '../utils/file-path.js';
 import {
   isBareSpecifier,
   isPackage,
+  lastSegment,
   localNamesOf,
 } from '../utils/module-syntax.js';
 
@@ -54,11 +55,6 @@ const BUS_PORT = 'EventBus';
 const CONTRACTS_SUFFIX = 'contracts';
 
 type ClassNode = TSESTree.ClassDeclaration | TSESTree.ClassExpression;
-
-/** The last `/`-separated segment of a specifier. */
-function lastSegment(specifier: string): string {
-  return specifier.slice(specifier.lastIndexOf('/') + 1);
-}
 
 /** The kernel, or a contracts package that re-exports its port. */
 function isPortSource(source: string): boolean {

@@ -38,6 +38,7 @@ import { filePathOf } from '../utils/file-path.js';
 import {
   isBareSpecifier,
   isPackage,
+  lastSegment,
   localNamesOf,
 } from '../utils/module-syntax.js';
 
@@ -53,11 +54,6 @@ const REPOSITORY_TYPE_SUFFIXES = ['Repository', 'RepositoryPort'] as const;
 const CONSTRUCTOR_CLAUSE = 'takes `EventBus` in its constructor';
 
 type ClassNode = TSESTree.ClassDeclaration | TSESTree.ClassExpression;
-
-/** The last `/`-separated segment of a specifier. */
-function lastSegment(specifier: string): string {
-  return specifier.slice(specifier.lastIndexOf('/') + 1);
-}
 
 /** The kernel, or a contracts package that re-exports its port. */
 function isBusSource(source: string): boolean {
