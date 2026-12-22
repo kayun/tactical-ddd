@@ -1,0 +1,58 @@
+{
+  "$schema": "https://json-schema.org/schema",
+  "$id": "AdapterGenerator",
+  "title": "Tactical DDD: Adapter Generator",
+  "type": "object",
+  "properties": {
+    "domain": {
+      "type": "string",
+      "description": "Context (bounded context) name: the `domain:<name>` tag of its libraries.",
+      "x-prompt": "Which context should the adapter be added to?"
+    },
+    "name": {
+      "type": "string",
+      "description": "Adapter name in kebab-case, e.g. stripe-payment-gateway (the file is <name>.adapter.ts).",
+      "pattern": "^[A-Za-z][A-Za-z0-9]*(-[A-Za-z0-9]+)*$",
+      "$default": {
+        "$source": "argv",
+        "index": 0
+      },
+      "x-prompt": "What is the adapter called?"
+    },
+    "port": {
+      "type": "string",
+      "description": "The kebab name of the existing port the adapter implements, e.g. payment-gateway (the port generator's name).",
+      "pattern": "^[A-Za-z][A-Za-z0-9]*(-[A-Za-z0-9]+)*$",
+      "x-prompt": "Which port does the adapter implement?"
+    },
+    "platform": {
+      "type": "string",
+      "description": "Run-time platform of the adapter (TD-0025 row 2): it is written to infrastructure-<platform>/src/lib/<name>.adapter.ts and bound in that library's module, for a port of the ports library. `core` (or leaving it out) writes a core adapter of a core port: core/src/lib/infrastructure/adapters/<name>.adapter.ts, bound in the core module (row 1).",
+      "enum": ["core", "node", "web", "native"],
+      "x-prompt": {
+        "message": "Which library does the adapter live in?",
+        "type": "list",
+        "items": [
+          {
+            "value": "core",
+            "label": "core - the context's core, for a core port (TD-0025 row 1)"
+          },
+          {
+            "value": "node",
+            "label": "node - infrastructure-node, for a ports port (TD-0025 row 2)"
+          },
+          {
+            "value": "web",
+            "label": "web - infrastructure-web, for a ports port (TD-0025 row 2)"
+          },
+          {
+            "value": "native",
+            "label": "native - infrastructure-native, for a ports port (TD-0025 row 2)"
+          }
+        ]
+      }
+    }
+  },
+  "required": ["domain", "name", "port"],
+  "additionalProperties": false
+}

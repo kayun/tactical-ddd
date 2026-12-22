@@ -1,0 +1,18 @@
+import { injectable } from 'inversify';
+
+import type { <%= portType %> } from '<%= portSpecifier %>';
+
+/**
+<% if (platform) { -%>
+ * The <%= platform %> adapter of `<%= portType %>` (TD-0025 row 2). It imports
+ * the port from the context's ports package, never from `core` (TD-0024), and
+ * `<%= moduleName %>` binds it to the port's token. The platform SDK it
+ * calls is imported here only.
+<% } else { -%>
+ * The adapter of `<%= portType %>`, a port of this `core` (TD-0025 row 1).
+ * `<%= moduleName %>` binds it to the port's token; nothing else names it
+ * (TD-0004), and the barrel does not export it (TD-0017).
+<% } -%>
+ */
+@injectable()
+export class <%= className %>Adapter implements <%= portType %> {}

@@ -1,0 +1,13 @@
+<% if (runnerImport) { -%>
+import { describe, expect, it } from '<%= runnerImport %>';
+
+<% } -%>
+import { <%= className %>Adapter } from './<%= fileName %>.adapter<% if (esm) { %>.js<% } %>';
+
+// What `<%= portType %>` promises is what this spec pins down; the platform
+// SDK the adapter calls is replaced here, never in the adapter (TD-0025).
+describe('<%= className %>Adapter', () => {
+  it('is created', () => {
+    expect(new <%= className %>Adapter()).toBeInstanceOf(<%= className %>Adapter);
+  });
+});
