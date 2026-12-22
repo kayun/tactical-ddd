@@ -35,7 +35,9 @@ screen legitimately asks.
 ## Decision
 
 A facade declares its methods in three groups, using `Facade` from
-[`@tactical-ddd/core`](https://www.npmjs.com/package/@tactical-ddd/core):
+[`@tactical-ddd/core`](https://www.npmjs.com/package/@tactical-ddd/core) — or
+each role interface it is the intersection of does
+([TD-0002](./TD-0002-facade-is-the-only-public-surface.md)):
 
 ```ts
 // @tactical-ddd/core — the three method types (the outcome bound is TD-0010's)
@@ -181,12 +183,12 @@ returns a `Loadable`.
 - Inside a domain, use cases and repository ports return values and throw. They
   do not see `Loadable` at all.
 - A consumer that needs only part of a facade types its dependency with a
-  slice of the facade's spec: `QueriesOf<Spec>` (queries and watches — the
+  slice of the facade's spec, or with a role the facade is the intersection of (TD-0002): `QueriesOf<Spec>` (queries and watches — the
   read-only side), `WatchesOf<Spec>` or `CommandsOf<Spec>`, all from
   `@tactical-ddd/core`. The spec is then declared in `contracts` as its own type,
-  `<Name>FacadeSpec`, and the facade is `Facade<<Name>FacadeSpec>`. A slice is a
-  narrower type over the same binding: it is still injected with
-  `<Name>Facade.$`, and no slice has a token of its own.
+  `<Name>FacadeSpec`, and the facade is `Facade<<Name>FacadeSpec>`. A slice and a
+  role are narrower types over the same binding: both are injected with
+  `<Name>Facade.$`, and neither has a token of its own.
 
 ## Signals you are violating it
 

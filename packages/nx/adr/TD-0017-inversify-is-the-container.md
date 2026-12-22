@@ -358,7 +358,7 @@ a shared `ui-<platform>`) keeps it.
   argument: the token already carries it.
 - An `inversify` range below `^8` in a generated `package.json`.
 - `initialize`, `start`, `stop`, `shutdown` or `dispose` declared on a
-  `<Name>Facade` interface in `contracts`, or a facade token injected with a
+  `<Name>Facade` interface in `contracts` or on a role it is the intersection of, or a facade token injected with a
   concrete class type.
 - A start hook or its disposer that names `HttpInterceptor` or the transport.
 - A `Symbol.for('<Name>')` token key without its owner prefix (`<context>/`
