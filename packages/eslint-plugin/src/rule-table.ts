@@ -52,6 +52,14 @@ export const RULE_TABLE: Readonly<Record<string, RuleTableRow>> = {
     ],
     layers: ['contracts'],
   },
+  'core-barrel-exports-the-module': {
+    cites: [
+      { record: 'TD-0002', signals: [4] },
+      { record: 'TD-0017', signals: [3] },
+      { record: 'TD-0027', signals: [4] },
+    ],
+    layers: ['core'],
+  },
   'facade-is-a-type-alias': {
     cites: [{ record: 'TD-0002', signals: [6] }],
     layers: ['contracts'],
@@ -79,6 +87,10 @@ export const RULE_TABLE: Readonly<Record<string, RuleTableRow>> = {
       'utils',
       'application',
     ],
+  },
+  'no-facade-in-use-case': {
+    cites: [{ record: 'TD-0002', signals: [5] }],
+    layers: ['core'],
   },
   'no-lifecycle-on-facade': {
     cites: [{ record: 'TD-0017', signals: [12] }],

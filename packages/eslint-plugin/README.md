@@ -62,6 +62,35 @@ export const OrdersFacade = {
 
 **Opting out:** set `'@tactical-ddd/contracts-types-only': 'off'` in the config block of the library concerned and record why in the workspace's `docs/adr/`. Never use an inline `eslint-disable` (TD-0028).
 
+### `@tactical-ddd/core-barrel-exports-the-module`
+
+The barrel of a `core` library exports the container module file and its start hook, and nothing else. It reports, with one message per bullet:
+
+- [TD-0002](https://github.com/kayun/tactical-ddd/blob/main/packages/nx/adr/TD-0002-facade-is-the-only-public-surface.md), Signals #4: a re-export whose specifier ends `.facade`, `.use-case` or `.port`, any other specifier that is not a `.module` (a bare package included), a local declaration (`export const`, `export class`, `export type`, `export default <expression>`, `export =`) and a local `export { a }` of a name not imported from a module specifier.
+- [TD-0017](https://github.com/kayun/tactical-ddd/blob/main/packages/nx/adr/TD-0017-inversify-is-the-container.md), Signals #3: a re-export whose specifier ends `.repository` or `.resolver`; the adapter is bound to its port in `<name>-core.module.ts`.
+- [TD-0027](https://github.com/kayun/tactical-ddd/blob/main/packages/nx/adr/TD-0027-the-http-boundary-interceptors-by-multi-binding-and-one-http-error.md), Signals #4: a re-export whose specifier ends `.interceptor`; the interceptor is bound with `bind(HttpInterceptor.$)` in `<name>-core.module.ts`.
+
+The bullets overlap, and the more specific one wins, so each export gets one report: TD-0027 #4 takes `.interceptor`, TD-0002 #4 takes `.facade`, `.use-case`, `.port` and every other export, and TD-0017 #3 keeps `.repository` and `.resolver`, which no other bullet names. A specifier is read by its last `/` segment with one `.js`, `.ts`, `.mjs`, `.cjs`, `.mts` or `.cts` removed; an import specifier is not a file name, so this is not a TD-0023 name signal.
+
+**Where it is enabled:** the `core` layer (`core` and `core-<platform>` libraries), the barrel `src/index.ts` only; specs, `*.testing.*` files and ESLint configs are not checked.
+
+**What it leaves alone:** a side-effect `import './x'`, every file that is not the barrel, the barrel of a library of another layer, and the names inside a re-export of a `.module` specifier, which are not inspected.
+
+```ts
+// libs/orders/core/src/index.ts
+export * from './lib/orders-core.module';
+export * from './lib/application/orders.facade'; // reported: TD-0002
+export * from './lib/infrastructure/orders.repository'; // reported: TD-0017
+export * from './lib/infrastructure/interceptors/auth.interceptor'; // reported: TD-0027
+```
+
+```ts
+// libs/orders/core/src/index.ts
+export * from './lib/orders-core.module'; // allowed
+```
+
+**Opting out:** set `'@tactical-ddd/core-barrel-exports-the-module': 'off'` in the config block of the library concerned and record why in the workspace's `docs/adr/`. Never use an inline `eslint-disable` (TD-0028).
+
 ### `@tactical-ddd/facade-is-a-type-alias`
 
 A facade is a `type` alias, never an `interface`. It reports, with one message:
@@ -174,6 +203,36 @@ import { AggregateRoot } from '@tactical-ddd/core'; // allowed
 ```
 
 **Opting out:** set `'@tactical-ddd/no-dev-time-import': 'off'` in the config block of the library concerned and record why in the workspace's `docs/adr/`. Never use an inline `eslint-disable` (TD-0028).
+
+### `@tactical-ddd/no-facade-in-use-case`
+
+A use case composes use cases and ports, never the facade of its own domain. It reports, with one message:
+
+- [TD-0002](https://github.com/kayun/tactical-ddd/blob/main/packages/nx/adr/TD-0002-facade-is-the-only-public-surface.md), Signals #5: a use case that injects `<Name>Facade`. A use case is a class whose name ends `UseCase` (for a nameless class expression, the variable it is bound to) or that implements or extends `UseCase` / `x.UseCase`, the kernel use-case type. A parameter of its constructor (parameter properties and defaults included) is reported once when its type is `<Name>Facade` or `Core<Name>Facade` (`x.<Name>Facade` included), or when it is decorated with `@inject(<Name>Facade.$)`. Inject the use cases and ports it needs by their tokens; only features and the composition root resolve the facade.
+
+**Where it is enabled:** the `core` layer (`core` and `core-<platform>` libraries), source files under `src/` only; specs, `*.testing.*` files and ESLint configs are not checked. The decision comes from identifiers, never from the `use-cases/` folder name.
+
+**What it leaves alone:** class properties, `@multiInject`, `Symbol.for(…)` tokens, the kernel role helper `Facade<…>`, role types whose name does not end `Facade`, classes that are not use cases (a saga, the facade itself) and the folder a class sits in.
+
+```ts
+// libs/orders/core/src/lib/application/use-cases/place-order.use-case.ts
+@injectable()
+export class PlaceOrderUseCase implements UseCase<[], Promise<void>> {
+  constructor(@inject(OrdersFacade.$) private readonly orders: OrdersFacade) {} // reported: TD-0002
+}
+```
+
+```ts
+// libs/orders/core/src/lib/application/use-cases/place-order.use-case.ts
+@injectable()
+export class PlaceOrderUseCase implements UseCase<[], Promise<void>> {
+  constructor(
+    @inject(PaymentGatewayPort.$) private readonly payments: PaymentGatewayPort, // allowed
+  ) {}
+}
+```
+
+**Opting out:** set `'@tactical-ddd/no-facade-in-use-case': 'off'` in the config block of the library concerned and record why in the workspace's `docs/adr/`. Never use an inline `eslint-disable` (TD-0028).
 
 ### `@tactical-ddd/no-lifecycle-on-facade`
 

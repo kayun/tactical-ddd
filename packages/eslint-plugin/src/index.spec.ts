@@ -19,10 +19,12 @@ describe('@tactical-ddd/eslint-plugin', () => {
   it('ships its rules', () => {
     expect(Object.keys(plugin.rules)).toEqual([
       'contracts-types-only',
+      'core-barrel-exports-the-module',
       'facade-is-a-type-alias',
       'facade-role-without-token',
       'no-config-port-in-contracts',
       'no-dev-time-import',
+      'no-facade-in-use-case',
       'no-lifecycle-on-facade',
       'no-reflect-metadata',
       'no-resolver-port-outside-core',
