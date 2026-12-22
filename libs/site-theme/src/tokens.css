@@ -39,8 +39,8 @@
   --td-danger-text: #5b231b;
   --td-cell-off: #dde2eb;
 
-  --td-layer-contracts: #0b7482;
-  --td-layer-ports: #6d44c9;
+  --td-layer-contracts: #6d44c9;
+  --td-layer-ports: #0b7482;
   --td-layer-utils: #6b7183;
   --td-layer-core: #0b7a5c;
   --td-layer-infrastructure: #4e5a78;
@@ -49,8 +49,8 @@
   --td-layer-testing: #8a5a2b;
   --td-layer-app: #15192b;
 
-  --td-layer-contracts-tint: #e7f3f5;
-  --td-layer-ports-tint: #f0ebfb;
+  --td-layer-contracts-tint: #f0ebfb;
+  --td-layer-ports-tint: #e7f3f5;
   --td-layer-core-tint: #e6f4ee;
   --td-layer-infrastructure-tint: #edeff4;
   --td-layer-ui-tint: #fbf3e1;
@@ -83,8 +83,8 @@
   --td-danger-text: #f4c7c2;
   --td-cell-off: #2e3550;
 
-  --td-layer-contracts: #3cc4d4;
-  --td-layer-ports: #b49bff;
+  --td-layer-contracts: #b49bff;
+  --td-layer-ports: #3cc4d4;
   --td-layer-utils: #9aa1b4;
   --td-layer-core: #4cc99a;
   --td-layer-infrastructure: #a3afcb;
@@ -93,8 +93,8 @@
   --td-layer-testing: #d9a26b;
   --td-layer-app: #e6e9f2;
 
-  --td-layer-contracts-tint: #10282e;
-  --td-layer-ports-tint: #221c3a;
+  --td-layer-contracts-tint: #221c3a;
+  --td-layer-ports-tint: #10282e;
   --td-layer-core-tint: #112a22;
   --td-layer-infrastructure-tint: #1c2233;
   --td-layer-ui-tint: #2b2416;
