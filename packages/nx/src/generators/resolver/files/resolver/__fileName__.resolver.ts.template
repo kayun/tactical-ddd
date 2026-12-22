@@ -1,0 +1,31 @@
+import { HttpMethod, HttpResolver } from '@tactical-ddd/core';
+import { HttpTransport } from '<%= contractsImport %>';
+import { inject, injectable } from 'inversify';
+
+import type {
+  <%= className %>Input,
+  <%= className %>Output,
+} from '../../application/ports/<%= fileName %>.port<% if (esm) { %>.js<% } %>';
+
+/**
+ * One endpoint, `<%= typeName %>` (TD-0016). It speaks to the `HttpTransport`
+ * port of the shared contracts, never to its adapter (TD-0018), and
+ * `<%= moduleName %>` binds it to `<%= typeName %>.$`. Credentials and
+ * common headers are the transport's business; override `failure` to turn an
+ * `HttpError` into a failure the port declares (TD-0027).
+ */
+@injectable()
+export class <%= className %>Resolver extends HttpResolver<
+  <%= className %>Input,
+  <%= className %>Output
+> {
+  protected readonly method = HttpMethod.Get;
+
+  constructor(@inject(HttpTransport.$) transport: HttpTransport) {
+    super(transport);
+  }
+
+  protected url(): string {
+    return '/<%= fileName %>';
+  }
+}

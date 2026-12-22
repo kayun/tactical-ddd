@@ -1,15 +1,9 @@
-import {
-  formatFiles,
-  joinPathFragments,
-  names,
-  readJson,
-  type Tree,
-} from '@nx/devkit';
+import { formatFiles, joinPathFragments, names, type Tree } from '@nx/devkit';
 import { posix, resolve } from 'path';
 
 import type { AdapterGeneratorSchema } from './schema';
 import { ModuleFormat, type PlatformOption } from '../../types';
-import { declareDependencies } from '../../utils/declare-dependencies';
+import { declareWorkspacePackage } from '../../utils/declare-dependencies';
 import { elementNames, generateElementFiles } from '../../utils/element-files';
 import { info, warning } from '../../utils/logger';
 import { addBinding } from '../../utils/module-bindings';
@@ -135,7 +129,13 @@ export async function adapterGenerator(
   });
 
   if (platform !== undefined) {
-    declarePortsPackage(tree, placement.library.root, found.library.importPath);
+    // The adapter imports the context's ports package (TD-0024).
+    const portsPackage = found.library.importPath;
+    if (declareWorkspacePackage(tree, placement.library.root, portsPackage)) {
+      info(
+        `Declared ${portsPackage}@${workspacePackageRange(tree)} in ${joinPathFragments(placement.library.root, 'package.json')}.`,
+      );
+    }
   }
 
   await formatFiles(tree);
@@ -352,37 +352,6 @@ function bindAdapter(
         `lines to it by hand:\n  ${lines}`,
     );
   }
-}
-
-/**
- * Declares the ports package in the infrastructure library's manifest: the
- * adapter imports its port from it (TD-0024). A range already declared is
- * kept; a library without a manifest is left alone.
- */
-function declarePortsPackage(
-  tree: Tree,
-  root: string,
-  portsPackage: string,
-): void {
-  const manifest = joinPathFragments(root, 'package.json');
-  if (!tree.exists(manifest)) {
-    return;
-  }
-
-  const pkg = readJson<{
-    dependencies?: Record<string, string>;
-    peerDependencies?: Record<string, string>;
-  }>(tree, manifest);
-  if (
-    pkg.dependencies?.[portsPackage] !== undefined ||
-    pkg.peerDependencies?.[portsPackage] !== undefined
-  ) {
-    return;
-  }
-
-  const range = workspacePackageRange(tree);
-  declareDependencies(tree, root, { [portsPackage]: range });
-  info(`Declared ${portsPackage}@${range} in ${manifest}.`);
 }
 
 /** A `./`-prefixed relative path from one directory to another. */

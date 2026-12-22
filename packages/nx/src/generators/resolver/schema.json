@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/schema",
+  "$id": "ResolverGenerator",
+  "title": "Tactical DDD: Resolver Generator",
+  "type": "object",
+  "properties": {
+    "domain": {
+      "type": "string",
+      "description": "Context (bounded context) name: the `domain:<name>` tag of its libraries.",
+      "x-prompt": "Which context should the resolver be added to?"
+    },
+    "name": {
+      "type": "string",
+      "description": "Endpoint name in kebab-case, e.g. sign-in (the files are <name>.port.ts and <name>.resolver.ts).",
+      "pattern": "^[A-Za-z][A-Za-z0-9]*(-[A-Za-z0-9]+)*$",
+      "$default": {
+        "$source": "argv",
+        "index": 0
+      },
+      "x-prompt": "Which endpoint does the resolver call?"
+    }
+  },
+  "required": ["domain", "name"],
+  "additionalProperties": false
+}

@@ -39,6 +39,11 @@
       "factory": "./src/generators/adapter/adapter",
       "schema": "./src/generators/adapter/schema.json",
       "description": "Add an adapter for an existing port: core/src/lib/infrastructure/adapters/<name>.adapter.ts bound in <name>CoreModule (a core port), or with --platform infrastructure-<platform>/src/lib/<name>.adapter.ts bound in <name><Platform>InfrastructureModule (a ports port; the ports package is declared in that library's manifest). The port must exist and the infrastructure library is never created; never overwrites a file; nothing is exported from a barrel"
+    },
+    "resolver": {
+      "factory": "./src/generators/resolver/resolver",
+      "schema": "./src/generators/resolver/schema.json",
+      "description": "Add an HTTP resolver for one endpoint to a context's core (TD-0016): core/src/lib/application/ports/<name>.port.ts (type <Name>Port = Resolver<In, Out> with placeholder In/Out types and its $ token) and core/src/lib/infrastructure/resolvers/<name>.resolver.ts (an @injectable() HttpResolver taking HttpTransport.$ from the shared contracts) with its spec, bound in <name>CoreModule; declares the shared contracts package in the core manifest. Requires the shared kernel; never overwrites a file; nothing is exported from the barrel"
     }
   }
 }

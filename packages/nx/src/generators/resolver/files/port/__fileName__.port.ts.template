@@ -1,0 +1,23 @@
+import type { Resolver } from '@tactical-ddd/core';
+import type { ServiceIdentifier } from 'inversify';
+
+/** What the endpoint takes: replace with the endpoint's shapes. */
+export type <%= className %>Input = Readonly<Record<never, never>>;
+
+/** What the domain gets back: replace with the endpoint's shapes. */
+export type <%= className %>Output = unknown;
+
+/**
+ * The port of one remote call (TD-0016, TD-0025 row 8). `<%= className %>Resolver`
+ * in `infrastructure/resolvers/` implements it and `<%= moduleName %>` binds
+ * it. It stays inside `core`: the barrel does not export it (TD-0017).
+ */
+export type <%= typeName %> = Resolver<<%= className %>Input, <%= className %>Output>;
+
+/**
+ * DI token of the port (TD-0017): the cast ties the token to the type it
+ * resolves to, so a binding or a resolution needs no type argument.
+ */
+export const <%= typeName %> = {
+  $: Symbol.for('<%= typeName %>') as ServiceIdentifier<<%= typeName %>>,
+};

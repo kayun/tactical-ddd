@@ -1,0 +1,34 @@
+<% if (runnerImport) { -%>
+import { describe, expect, it } from '<%= runnerImport %>';
+
+<% } -%>
+import type { HttpRequest } from '@tactical-ddd/core';
+import type { HttpTransport } from '<%= contractsImport %>';
+
+import { <%= className %>Resolver } from './<%= fileName %>.resolver<% if (esm) { %>.js<% } %>';
+
+/** A transport that records what it is sent and answers with nothing. */
+class RecordingTransport implements HttpTransport {
+  readonly requests: HttpRequest[] = [];
+
+  send<TResponse>(request: HttpRequest): Promise<TResponse> {
+    this.requests.push(request);
+    return Promise.resolve(undefined as TResponse);
+  }
+}
+
+// What the endpoint is — its verb and url — is what this spec pins down; the
+// transport is replaced here, never in the resolver (TD-0016).
+describe('<%= className %>Resolver', () => {
+  it('sends one request to its endpoint', async () => {
+    const transport = new RecordingTransport();
+
+    await new <%= className %>Resolver(transport).resolve({});
+
+    expect(transport.requests).toHaveLength(1);
+    expect(transport.requests[0]).toMatchObject({
+      method: 'GET',
+      url: '/<%= fileName %>',
+    });
+  });
+});
