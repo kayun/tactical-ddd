@@ -30,6 +30,7 @@ import {
 } from '../../utils/decorator-compiler-options';
 import { applyJestConfigNodeTypes } from '../../utils/jest-config-types';
 import { applyContainerJestTransform } from '../../utils/jest-container-transform';
+import { applyPassWithNoTests } from '../../utils/pass-with-no-tests';
 import { applyNodeBuiltinsBlockOrWarn } from '../../utils/eslint-module-boundaries';
 import { addDomLibToTsConfig } from '../../utils/dom-lib';
 import {
@@ -228,6 +229,8 @@ export async function sharedKernelGenerator(
     // `tsconfig.json`, which names no types — TypeScript 6 (Nx 24) then finds no
     // `module` in it and the test target fails before a spec runs.
     applyJestConfigNodeTypes(tree, utilsRoot);
+    // The sample spec goes below and `files/utils` brings none (ADR-0018).
+    applyPassWithNoTests(tree, utilsRoot);
 
     tree.delete(`${utilsRoot}/src/lib/shared-utils.ts`);
     tree.delete(`${utilsRoot}/src/lib/shared-utils.spec.ts`);
@@ -481,6 +484,8 @@ async function generateInfrastructurePlatform(
   if (installTransform) {
     tasks.push(installTransform);
   }
+  // A module and its barrel, no spec (TD-0020, ADR-0018).
+  applyPassWithNoTests(tree, root);
 
   applyPlatformLintRules(tree, options, root, platform);
 
@@ -529,6 +534,8 @@ async function generateUiPlatform(
     }),
   );
   applyJestConfigNodeTypes(tree, root);
+  // The sample spec goes below and `files/ui-platform` brings none (ADR-0018).
+  applyPassWithNoTests(tree, root);
 
   tree.delete(`${root}/src/lib/shared-${base}.ts`);
   tree.delete(`${root}/src/lib/shared-${base}.spec.ts`);

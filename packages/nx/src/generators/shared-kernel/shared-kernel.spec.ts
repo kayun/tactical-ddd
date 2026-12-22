@@ -2180,4 +2180,121 @@ describe('shared-kernel generator', () => {
       });
     });
   });
+
+  describe('libraries without a spec (ADR-0018)', () => {
+    const TEST_CONFIG_FILES = [
+      'jest.config.cts',
+      'jest.config.ts',
+      'jest.config.cjs',
+      'jest.config.js',
+      'jest.config.mjs',
+      'vitest.config.ts',
+      'vitest.config.mts',
+      'vite.config.ts',
+      'vite.config.mts',
+    ];
+
+    /** The library's test configs, by path, with their content. */
+    const testConfigs = (root: string): Record<string, string> =>
+      Object.fromEntries(
+        TEST_CONFIG_FILES.map((file) => `${root}/${file}`)
+          .filter((path) => tree.exists(path))
+          .map((path) => [path, tree.read(path, 'utf-8') ?? '']),
+      );
+
+    /** The one config that names the runner, with its content. */
+    const testConfig = (root: string): string => {
+      const configs = Object.values(testConfigs(root)).filter((content) =>
+        /jest|test\s*:/.test(content),
+      );
+      expect(configs).toHaveLength(1);
+      return configs[0] ?? '';
+    };
+
+    const occurrences = (content: string): number =>
+      content.split('passWithNoTests').length - 1;
+
+    const SPECLESS = [
+      'libs/shared/utils',
+      'libs/shared/infrastructure-node',
+      'libs/shared/infrastructure-web',
+      'libs/shared/infrastructure-native',
+      'libs/shared/ui-web',
+      'libs/shared/ui-native',
+    ];
+
+    describe.each(['jest', 'vitest'] as const)('with %s', (unitTestRunner) => {
+      const options: SharedKernelGeneratorSchema = {
+        ...baseOptions,
+        unitTestRunner,
+        platforms: ['node', 'web', 'native'],
+      };
+
+      it('lets every library created without a spec pass with no tests, once', async () => {
+        await sharedKernelGenerator(tree, options);
+
+        for (const root of SPECLESS) {
+          const config = testConfig(root);
+          expect({ root, count: occurrences(config) }).toEqual({
+            root,
+            count: 1,
+          });
+          expect(config).toContain('passWithNoTests: true');
+        }
+      });
+
+      it('leaves the infrastructure library, which brings its own spec, and contracts alone', async () => {
+        await sharedKernelGenerator(tree, options);
+
+        expect(occurrences(testConfig('libs/shared/infrastructure'))).toBe(0);
+        expect(
+          tree.exists(
+            'libs/shared/infrastructure/src/lib/fetch-http-transport.adapter.spec.ts',
+          ),
+        ).toBe(true);
+        expect(testConfigs('libs/shared/contracts')).toEqual({});
+      });
+
+      it('keeps the environment ADR-0006 gives each library', async () => {
+        await sharedKernelGenerator(tree, options);
+
+        if (unitTestRunner === 'vitest') {
+          expect(testConfig('libs/shared/ui-web')).toContain(
+            "environment: 'jsdom'",
+          );
+          expect(testConfig('libs/shared/utils')).toContain(
+            "environment: 'node'",
+          );
+        } else {
+          expect(testConfig('libs/shared/utils')).toContain(
+            "testEnvironment: 'node'",
+          );
+        }
+      });
+
+      it('changes no test config on a second run', async () => {
+        await sharedKernelGenerator(tree, options);
+        const before = SPECLESS.map(testConfigs);
+
+        await sharedKernelGenerator(tree, options);
+
+        expect(SPECLESS.map(testConfigs)).toEqual(before);
+      });
+    });
+
+    it('writes no test config under the runner none', async () => {
+      await sharedKernelGenerator(tree, {
+        ...baseOptions,
+        unitTestRunner: 'none',
+        platforms: ['node', 'web', 'native'],
+      });
+
+      for (const root of SPECLESS) {
+        expect({ root, configs: testConfigs(root) }).toEqual({
+          root,
+          configs: {},
+        });
+      }
+    });
+  });
 });

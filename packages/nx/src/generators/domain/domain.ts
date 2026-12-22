@@ -64,6 +64,7 @@ import {
 import { applyContainerJestTransform } from '../../utils/jest-container-transform';
 import { litRuntimeDependencies } from '../../utils/lit-runtime';
 import { applyJestConfigNodeTypes } from '../../utils/jest-config-types';
+import { applyPassWithNoTests } from '../../utils/pass-with-no-tests';
 import { declareDependencies } from '../../utils/declare-dependencies';
 import { addDomLibToTsConfig } from '../../utils/dom-lib';
 import { workspacePackageRange } from '../../utils/workspace-package-range';
@@ -299,6 +300,9 @@ export async function domainGenerator(
     // `tsconfig.json`, which names no types — TypeScript 6 (Nx 24) then finds no
     // `module` in it and the test target fails before a spec runs.
     applyJestConfigNodeTypes(tree, coreRoot);
+    // The sample spec goes below and `files/core` brings none, so the test
+    // target passes with no spec until the first one (ADR-0018).
+    applyPassWithNoTests(tree, coreRoot);
 
     const type = resolveLibraryModuleFormat(tree, coreRoot);
 
@@ -424,6 +428,9 @@ export async function domainGenerator(
     if (installTransform) {
       tasks.push(installTransform);
     }
+    // `scaffoldFeatures` deleted the sample spec and the templates bring none
+    // (ADR-0018). `ui` keeps the framework's sample spec, so it is not here.
+    applyPassWithNoTests(tree, featuresRoot);
   }
 
   // `writesInfrastructure` already holds both; named again so the compiler
@@ -443,6 +450,8 @@ export async function domainGenerator(
       }),
     );
     applyJestConfigNodeTypes(tree, infrastructureRoot);
+    // A module and its barrel, no spec (TD-0020, ADR-0018).
+    applyPassWithNoTests(tree, infrastructureRoot);
 
     const type = resolveLibraryModuleFormat(tree, infrastructureRoot);
     const sample = layerBaseName(

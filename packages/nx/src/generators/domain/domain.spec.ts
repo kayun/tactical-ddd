@@ -3801,4 +3801,121 @@ describe('domain generator', () => {
   // The React (web) runtime policy is unit-tested directly against
   // `reactRuntimeDependencies` (see react-runtime.spec.ts) and the end-to-end
   // wiring (skipPackageJson + the deferral) is covered by the e2e suite.
+
+  describe('libraries without a spec (ADR-0018)', () => {
+    const TEST_CONFIG_FILES = [
+      'jest.config.cts',
+      'jest.config.ts',
+      'jest.config.cjs',
+      'jest.config.js',
+      'jest.config.mjs',
+      'vitest.config.ts',
+      'vitest.config.mts',
+      'vite.config.ts',
+      'vite.config.mts',
+    ];
+
+    /** The library's test configs, by path, with their content. */
+    const testConfigs = (root: string): Record<string, string> =>
+      Object.fromEntries(
+        TEST_CONFIG_FILES.map((file) => `${root}/${file}`)
+          .filter((path) => tree.exists(path))
+          .map((path) => [path, tree.read(path, 'utf-8') ?? '']),
+      );
+
+    /** The one config that names the runner, with its content. */
+    const testConfig = (root: string): string => {
+      const configs = Object.values(testConfigs(root)).filter((content) =>
+        /jest|test\s*:/.test(content),
+      );
+      expect(configs).toHaveLength(1);
+      return configs[0] ?? '';
+    };
+
+    const occurrences = (content: string): number =>
+      content.split('passWithNoTests').length - 1;
+
+    const SPECLESS = [
+      'libs/orders/core',
+      'libs/orders/infrastructure-node',
+      // `--platform` suffixes features (TD-0020).
+      'libs/orders/features-node',
+    ];
+
+    describe.each(['jest', 'vitest'] as const)('with %s', (unitTestRunner) => {
+      const options: DomainGeneratorSchema = {
+        ...baseOptions,
+        unitTestRunner,
+        platform: 'node',
+        layers: ['contracts', 'core', 'features', 'infrastructure'],
+      };
+
+      it('lets core, infrastructure-node and features-node pass with no tests, once', async () => {
+        await domainGenerator(tree, options);
+
+        for (const root of SPECLESS) {
+          const config = testConfig(root);
+          expect({ root, count: occurrences(config) }).toEqual({
+            root,
+            count: 1,
+          });
+          expect(config).toContain('passWithNoTests: true');
+        }
+      });
+
+      it('writes no test config for contracts and ports', async () => {
+        await domainGenerator(tree, options);
+
+        expect(testConfigs('libs/orders/contracts')).toEqual({});
+        expect(testConfigs('libs/orders/ports')).toEqual({});
+      });
+
+      it('changes no test config on a second run', async () => {
+        await domainGenerator(tree, options);
+        const before = SPECLESS.map(testConfigs);
+
+        await domainGenerator(tree, options);
+
+        expect(SPECLESS.map(testConfigs)).toEqual(before);
+      });
+    });
+
+    it('keeps the container transform entries of a jest config', async () => {
+      await domainGenerator(tree, {
+        ...baseOptions,
+        platform: 'node',
+        layers: ['contracts', 'core', 'infrastructure'],
+      });
+
+      for (const root of [
+        'libs/orders/core',
+        'libs/orders/infrastructure-node',
+      ]) {
+        const config = testConfig(root);
+        expect(config).toContain('passWithNoTests: true');
+        expect(config).toContain('transformIgnorePatterns');
+        expect(config).toContain('@tactical-ddd/core');
+      }
+    });
+
+    it('leaves ui alone: it keeps the sample spec of its generator', async () => {
+      await domainGenerator(tree, { ...baseOptions, layers: ['ui'] });
+
+      expect(tree.exists('libs/orders/ui/src/lib/orders-ui.spec.ts')).toBe(
+        true,
+      );
+      expect(occurrences(testConfig('libs/orders/ui'))).toBe(0);
+    });
+
+    it('lets the features library of the lit preset pass with no tests', async () => {
+      await domainGenerator(tree, {
+        ...baseOptions,
+        preset: 'lit',
+        unitTestRunner: 'vitest',
+        layers: ['features'],
+      });
+
+      expect(occurrences(testConfig('libs/orders/features'))).toBe(1);
+    });
+  });
 });

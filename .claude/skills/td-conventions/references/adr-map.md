@@ -38,6 +38,7 @@ architecture.
 | `packages/nx/src/generators/port/**`, the `port` entry of `packages/nx/generators.json`                                                                                                                                                         | ADR-0016, ADR-0017 (`portNames`), TD-0025, TD-0024, ADR-0007, ADR-0015, TD-0017, TD-0023, TD-0007, CLAUDE §3                                              |
 | `packages/nx/src/generators/adapter/**`, the `adapter` entry of `packages/nx/generators.json`, `portNames` in `port.ts`                                                                                                                         | ADR-0017, TD-0025, TD-0024, TD-0020, ADR-0015, ADR-0014, ADR-0016, ADR-0005, TD-0017, TD-0004, TD-0007, CLAUDE §3                                         |
 | `packages/nx/src/utils/jest-container-transform.ts` (`kernel` option, `KERNEL_*` patterns), `writeRootSpec` in `composition-root.ts`                                                                                                            | ADR-0008, TD-0017, TD-0007                                                                                                                                |
+| `packages/nx/src/utils/pass-with-no-tests.ts`, the `applyPassWithNoTests` steps (jest/vitest config) of `domain.ts` and `shared-kernel.ts`                                                                                                      | ADR-0018, ADR-0006, TD-0020, TD-0007                                                                                                                      |
 | `writeRootSpec`, `appTestRunner`, `facadesToResolve` and the `contracts` entry of `discoverDomains` in `composition-root.ts`, `packages/nx/src/generators/composition-root/files/spec/**`                                                       | ADR-0009, TD-0003, TD-0017, TD-0007                                                                                                                       |
 | `packages/nx/src/generators/agents-context-sync/**`, `packages/nx/adr/**`                                                                                                                                                                       | `packages/nx/adr/README.md` index kept; every record it cites, TD-0019 (context map), TD-0023 (guide)                                                     |
 | `packages/nx/src/utils/context-map.ts`, `ensureContextMap` in `agents-context-sync.ts`                                                                                                                                                          | TD-0019, TD-0007                                                                                                                                          |
@@ -92,6 +93,7 @@ architecture.
 | how a generator finds a context's existing libraries, a library's import path, barrel or module file, a context outside `libs/<context>`                                           | ADR-0015, TD-0019, TD-0020, TD-0006, TD-0029                           |
 | the `port` generator's `placement` option or default, an element generator that creates a library, the `inversify` entry a generator adds to a `ports` manifest                    | ADR-0016, TD-0025, TD-0024, ADR-0007, ADR-0015                         |
 | the `adapter` generator's `--platform` option or prompt, which port an adapter may implement, the ports package an adapter run declares in an `infrastructure-<platform>` manifest | ADR-0017, TD-0025, TD-0024, ADR-0005, ADR-0015, ADR-0016               |
+| a library created with a test runner and no spec, `passWithNoTests` in a generated jest/vitest config                                                                              | ADR-0018, ADR-0006, TD-0007                                            |
 | the documentation site (`apps/docs`), bilingual MDX pages, the landing page, the site theme or image                                                                               | ADR-0001, ADR-0010, TD-0007                                            |
 | the supported Nx range, an Nx-version-specific branch in a generator, the e2e matrix                                                                                               | ADR-0004, TD-0007                                                      |
 | a new folder under `libs/`, a context name, app config or navigation in a library, `docs/context-map.md`                                                                           | TD-0019, TD-0003                                                       |
@@ -112,8 +114,8 @@ architecture.
 
 ## Current records
 
-TD-0001 … TD-0029 (`packages/nx/adr/README.md`) and ADR-0001 … ADR-0017
-(`docs/adr/README.md`), all `accepted`. TD-0007 states, for 0.6.0, that a file inside a layer may also come from an
+TD-0001 … TD-0029 (`packages/nx/adr/README.md`) and ADR-0001 … ADR-0018
+(`docs/adr/README.md`), all `accepted` except ADR-0018, which is `proposed`. TD-0007 states, for 0.6.0, that a file inside a layer may also come from an
 element generator, and library guides and the `tactical-ddd-*` skills are
 agent files under its sync rule. The rest are stated as they ship in 0.6.0
 with no amendment history. ADR-0011: the decorator compiler settings and the
@@ -128,7 +130,10 @@ missing `ports` library through `domain` only beside `<directory>/core`, the
 one library an element generator creates (ADR-0015 states when an element generator may compose `domain`). ADR-0017: the `adapter` generator
 places an adapter by TD-0025 row 1 (`--platform=core` or none) or row 2 (a
 platform) of an existing, non-config port, declares the ports package in the
-`infrastructure-<platform>` manifest, and never creates a library. TD-0028: which signals are
+`infrastructure-<platform>` manifest, and never creates a library. ADR-0018 (proposed): a library `domain` or
+`shared-kernel` creates with a test runner and no spec gets
+`passWithNoTests: true` in its own jest/vitest config through
+`utils/pass-with-no-tests.ts`; existing workspaces are not migrated. TD-0028: which signals are
 `@tactical-ddd/*` lint rules, how a workspace turns one off, what a message
 states. TD-0029: what the workspace check reports, that it writes nothing
 and fails on a finding, how a workspace skips one.
