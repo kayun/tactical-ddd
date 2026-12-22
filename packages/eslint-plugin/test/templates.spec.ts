@@ -17,9 +17,13 @@
  * none: the bus live with and without the transport, and commented out),
  * `event` with and without the publisher's union, `event-handler` and
  * `event-handler-spec` (`event-bus.interface.ts` is rendered by
- * `shared-contracts` since A4.2); a later stage adds its groups there. The rule
- * set of each layer comes with a violation case, so that zero messages on a
- * template means the rules ran.
+ * `shared-contracts` since A4.2); the A4.6 rules (`platform-free-layers`,
+ * `no-platform-reexport`, `no-runtime-platform-switch`,
+ * `no-boundary-rule-disable`, `no-inline-disable`,
+ * `no-testing-import-in-source`) join every group's set through `RULE_TABLE`,
+ * with no new group; a later stage adds its groups there. The rule set of each
+ * layer comes with a violation case, so that zero messages on a template means
+ * the rules ran; the A4.6 rules have one per layer they cover.
  *
  * Test-only: under `test/`, outside `src/**` and the lib build (ADR-0013). The
  * generated code comes from `renderGroup` alone (ADR-0027); the layer → keys
@@ -242,6 +246,10 @@ describe('the rule set of a layer', () => {
         'no-bus-subclass',
         'event-type-prefixed',
         'no-foreign-event-emitter',
+        'platform-free-layers',
+        'no-boundary-rule-disable',
+        'no-inline-disable',
+        'no-testing-import-in-source',
       ]),
     );
     const filenames = renderGroup('event', {}).map((file) => file.filename);
@@ -255,7 +263,14 @@ describe('the rule set of a layer', () => {
 
   it('is every ports rule for a ports file', () => {
     const ports = rulesOf('ports');
-    expect(ports.length).toBeGreaterThan(0);
+    expect(ports).toEqual(
+      expect.arrayContaining([
+        'platform-free-layers',
+        'no-boundary-rule-disable',
+        'no-inline-disable',
+        'no-testing-import-in-source',
+      ]),
+    );
     expect(
       rulesOf(layerOf('libs/orders/ports/src/lib/payment-gateway.port.ts')),
     ).toEqual(ports);
@@ -280,6 +295,10 @@ describe('the rule set of a layer', () => {
         'no-bus-subclass',
         'no-foreign-event-emitter',
         'no-bus-in-repository',
+        'platform-free-layers',
+        'no-boundary-rule-disable',
+        'no-inline-disable',
+        'no-testing-import-in-source',
       ]),
     );
     expect(rulesOf(layerOf('libs/orders/core/src/lib/domain/x.ts'))).toEqual(
@@ -313,6 +332,9 @@ describe('the rule set of a layer', () => {
         'one-event-bus',
         'event-bus-reports-errors',
         'no-bus-subclass',
+        'no-boundary-rule-disable',
+        'no-inline-disable',
+        'no-testing-import-in-source',
       ]),
     );
     expect(rulesOf(layerOf('apps/web/src/composition-root.ts'))).toEqual(
@@ -338,6 +360,10 @@ describe('the rule set of a layer', () => {
         'one-event-bus',
         'event-bus-reports-errors',
         'no-bus-subclass',
+        'no-runtime-platform-switch',
+        'no-boundary-rule-disable',
+        'no-inline-disable',
+        'no-testing-import-in-source',
       ]),
     );
     expect(
@@ -362,6 +388,11 @@ describe('the rule set of a layer', () => {
         'event-bus-reports-errors',
         'no-bus-subclass',
         'no-bus-in-repository',
+        'platform-free-layers',
+        'no-platform-reexport',
+        'no-boundary-rule-disable',
+        'no-inline-disable',
+        'no-testing-import-in-source',
       ]),
     );
     expect(
@@ -518,5 +549,85 @@ describe('the rule set of a layer', () => {
     ]);
     expect(messages[0]).toMatchObject({ severity: 2 });
     expect(messages[0]?.message).toMatch(/^TD-0015: /);
+  });
+  it.each([
+    {
+      layer: 'contracts',
+      filename: 'libs/orders/contracts/src/lib/x.ts',
+      code: "import type { X } from './x.testing';\nexport type Y = X;\n",
+      rule: 'no-testing-import-in-source',
+      record: 'TD-0023',
+    },
+    {
+      layer: 'ports',
+      filename: 'libs/orders/ports/src/lib/x.port.ts',
+      code: "import type { Root } from 'react-dom/client';\nexport type P = Readonly<{ root: Root }>;\n",
+      rule: 'platform-free-layers',
+      record: 'TD-0020',
+    },
+    {
+      layer: 'core',
+      filename: 'libs/orders/core/src/lib/application/x.ts',
+      code: "import { Platform } from 'react-native';\nexport const os = Platform.OS;\n",
+      rule: 'platform-free-layers',
+      record: 'TD-0004',
+    },
+    {
+      layer: 'features',
+      filename: 'libs/orders/features/src/lib/orders.view.ts',
+      code: "export async function f() { switch (Platform.OS) { case 'web': await import('./w'); } }\n",
+      rule: 'no-runtime-platform-switch',
+      record: 'TD-0020',
+    },
+    {
+      layer: 'infrastructure',
+      filename: 'libs/shared/infrastructure/src/index.ts',
+      code: "export * from '@acme/shared-infrastructure-node';\n",
+      rule: 'no-platform-reexport',
+      record: 'TD-0020',
+    },
+    {
+      layer: 'application',
+      filename: 'apps/web/src/composition-root.ts',
+      code: '// eslint-disable-next-line @tactical-ddd/one-event-bus\nexport const x = 1;\n',
+      rule: 'no-inline-disable',
+      record: 'TD-0028',
+    },
+  ])(
+    'reports $rule in a $layer file, so zero messages means the A4.6 $layer rules ran',
+    ({ filename, code, rule, record }) => {
+      const messages = linter.verify(
+        code,
+        configOf(rulesOf(layerOf(filename))),
+        filename,
+      );
+      expect(messages.map((m) => m.ruleId)).toEqual([`${PREFIX}/${rule}`]);
+      expect(messages[0]).toMatchObject({ severity: 2 });
+      expect(messages[0]?.message).toMatch(new RegExp(`^${record}: `));
+    },
+  );
+
+  it('reports a disabled boundary rule in the composition root, so zero messages means no-boundary-rule-disable ran', () => {
+    const filename = 'apps/web/src/composition-root.ts';
+    const messages = linter.verify(
+      '// eslint-disable-next-line @nx/enforce-module-boundaries\nexport const x = 1;\n',
+      configOf(rulesOf(layerOf(filename))),
+      filename,
+    );
+    // ESLint 8 also reports the directive's key, `@nx/...`, as a rule it has
+    // no definition for (the config here registers only this plugin): that
+    // message is the linter's, so only the plugin's messages are asserted.
+    const ours = messages.filter((m) => m.ruleId?.startsWith(`${PREFIX}/`));
+    expect(ours.map((m) => m.ruleId)).toEqual([
+      `${PREFIX}/no-boundary-rule-disable`,
+    ]);
+    expect(ours[0]).toMatchObject({ severity: 2 });
+    expect(ours[0]?.message).toMatch(/^TD-0006: /);
+    expect(messages.filter((m) => !ours.includes(m))).toEqual([
+      expect.objectContaining({
+        ruleId: '@nx/enforce-module-boundaries',
+        message: expect.stringContaining('was not found'),
+      }),
+    ]);
   });
 });
