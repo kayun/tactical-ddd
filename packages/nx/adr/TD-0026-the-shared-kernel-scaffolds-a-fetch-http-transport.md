@@ -196,7 +196,7 @@ comments.
   `libs/*/features/**`.
 - `bind(FetchHttpTransportConfigPort.$)` or `bind(HttpTransport.$)` outside an
   application's composition root — a `toConstantValue` double in a
-  `*.module.spec.ts`, which
+  spec, which
   [TD-0017](./TD-0017-inversify-is-the-container.md) prescribes for a token
   the module does not bind, excepted.
 - `baseUrl` read from `process.env` or a literal inside
