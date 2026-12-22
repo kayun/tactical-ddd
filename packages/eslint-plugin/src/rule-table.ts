@@ -96,4 +96,12 @@ export const RULE_TABLE: Readonly<Record<string, RuleTableRow>> = {
     ],
     layers: ['ports'],
   },
+  'token-key-names-its-owner': {
+    cites: [{ record: 'TD-0017', signals: [14] }],
+    layers: ['contracts', 'ports', 'core', 'infrastructure'],
+  },
+  'token-typed-as-service-token': {
+    cites: [{ record: 'TD-0017', signals: [9] }],
+    layers: ['contracts', 'ports', 'core', 'infrastructure'],
+  },
 };

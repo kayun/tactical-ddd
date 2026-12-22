@@ -6,6 +6,8 @@ import { noDevTimeImport } from './rules/no-dev-time-import.js';
 import { noReflectMetadata } from './rules/no-reflect-metadata.js';
 import { noResolverPortOutsideCore } from './rules/no-resolver-port-outside-core.js';
 import { portsTypesOnly } from './rules/ports-types-only.js';
+import { tokenKeyNamesItsOwner } from './rules/token-key-names-its-owner.js';
+import { tokenTypedAsServiceToken } from './rules/token-typed-as-service-token.js';
 
 const plugin = {
   meta: packageMeta,
@@ -16,6 +18,8 @@ const plugin = {
     'no-reflect-metadata': noReflectMetadata,
     'no-resolver-port-outside-core': noResolverPortOutsideCore,
     'ports-types-only': portsTypesOnly,
+    'token-key-names-its-owner': tokenKeyNamesItsOwner,
+    'token-typed-as-service-token': tokenTypedAsServiceToken,
   },
 } satisfies TSESLint.FlatConfig.Plugin;
 

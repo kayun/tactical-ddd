@@ -201,3 +201,56 @@ export const DraftStoragePort = {
 ```
 
 **Opting out:** set `'@tactical-ddd/ports-types-only': 'off'` in the config block of the library concerned and record why in the workspace's `docs/adr/`. Never use an inline `eslint-disable` (TD-0028).
+
+### `@tactical-ddd/token-key-names-its-owner`
+
+A token key starts with the prefix of the library that owns it. It reports, with one message:
+
+- [TD-0017](https://github.com/kayun/tactical-ddd/blob/main/packages/nx/adr/TD-0017-inversify-is-the-container.md), Signals #14: a `Symbol.for('<Name>')` token key without its owner prefix (`<context>/` or `shared/`). The key is the first argument of `Symbol.for(…)` when it is a string literal or a template literal without `${}`; it is reported, on the argument, when it has no `<segment>/` prefix. The message suggests the prefix the path names: `shared/` in `libs/shared/*`, `<context>/` in `libs/<context>/*` (nested context directories included). The generators write the prefixed key; the migration `context-scoped-tokens` prefixes the keys of a workspace created before 0.6.0.
+
+**Where it is enabled:** the layers that declare tokens, `contracts`, `ports`, `core` and `infrastructure` (any platform suffix, `libs/shared/*` included), in a library under a context or `shared` directory. Specs, `*.testing.*` files and ESLint configs are not checked.
+
+**What it leaves alone:** non-literal keys (`Symbol.for(key)`, ``Symbol.for(`${owner}/X`)``), a key that already has a prefix even when it names another owner (TD-0017 defines the owner by the `domain:` tag, which a rule cannot read, and a file may use another owner's key), the cast (TD-0017 #9, `@tactical-ddd/token-typed-as-service-token`), libraries directly under `libs/`, the other layers and the application.
+
+```ts
+// libs/orders/ports/src/lib/clock.port.ts
+export const ClockPort = {
+  $: Symbol.for('ClockPort') as ServiceToken<ClockPort>, // reported: TD-0017
+};
+```
+
+```ts
+// libs/orders/ports/src/lib/clock.port.ts
+export const ClockPort = {
+  $: Symbol.for('orders/ClockPort') as ServiceToken<ClockPort>, // allowed
+};
+```
+
+**Opting out:** set `'@tactical-ddd/token-key-names-its-owner': 'off'` in the config block of the library concerned and record why in the workspace's `docs/adr/`. Never use an inline `eslint-disable` (TD-0028).
+
+### `@tactical-ddd/token-typed-as-service-token`
+
+A DI token is cast `as ServiceToken<X>`. It reports, with one message:
+
+- [TD-0017](https://github.com/kayun/tactical-ddd/blob/main/packages/nx/adr/TD-0017-inversify-is-the-container.md), Signals #9: a `Symbol.for(` token without `as ServiceToken<`. Every `Symbol.for(…)` call that is not directly cast `as ServiceToken<…>` is reported on the call: a bare call, `as ServiceIdentifier<X>`, `satisfies ServiceToken<X>`, `<ServiceToken<X>>Symbol.for(…)` and `as unknown as ServiceToken<X>` alike, whatever the key. The cast uses `import type { ServiceToken } from '@tactical-ddd/core'`, as `nx g @tactical-ddd/nx:domain` and `nx g @tactical-ddd/nx:port` write it; the migration `kernel-service-token` moves a workspace created before 0.6.0.
+
+**Where it is enabled:** the layers that declare tokens, `contracts`, `ports`, `core` and `infrastructure` (any platform suffix, `libs/shared/*` included). Specs, `*.testing.*` files and ESLint configs are not checked.
+
+**What it leaves alone:** the key and its owner prefix (TD-0017 #14, `@tactical-ddd/token-key-names-its-owner`), `Symbol(…)`, `Symbol.iterator` and `Symbol['for'](…)`, the `ServiceToken` import, the other layers (`ui`, `features`, `utils`) and the application.
+
+```ts
+// libs/orders/contracts/src/lib/orders.facade.ts
+export const OrdersFacade = {
+  $: Symbol.for('orders/OrdersFacade'), // reported: TD-0017
+};
+```
+
+```ts
+// libs/orders/contracts/src/lib/orders.facade.ts
+import type { ServiceToken } from '@tactical-ddd/core';
+export const OrdersFacade = {
+  $: Symbol.for('orders/OrdersFacade') as ServiceToken<OrdersFacade>, // allowed
+};
+```
+
+**Opting out:** set `'@tactical-ddd/token-typed-as-service-token': 'off'` in the config block of the library concerned and record why in the workspace's `docs/adr/`. Never use an inline `eslint-disable` (TD-0028).

@@ -24,6 +24,8 @@ describe('@tactical-ddd/eslint-plugin', () => {
       'no-reflect-metadata',
       'no-resolver-port-outside-core',
       'ports-types-only',
+      'token-key-names-its-owner',
+      'token-typed-as-service-token',
     ]);
   });
 });
