@@ -5,8 +5,11 @@
  * scaffolded workspace's `eslint.config` enables them, and must yield no
  * message. The groups are those of `TEMPLATE_DIRECTORIES`: the contracts and
  * ports groups (A4.2), the core groups `domain-core` (module, facade,
- * barrel), `use-case`, `resolver` and `domain-interceptor` (A4.3); a later
- * stage adds its groups there.
+ * barrel), `use-case`, `resolver` and `domain-interceptor` (A4.3), the
+ * application groups `composition-root` and `composition-root-spec`, the
+ * `domain-features` group under every preset and the `domain-infrastructure`
+ * and `shared-infrastructure-platform` groups under every platform (A4.4); a
+ * later stage adds its groups there.
  *
  * Test-only: under `test/`, outside `src/**` and the lib build (ADR-0013). The
  * generated code comes from `renderGroup` alone (ADR-0027); the layer → keys
@@ -23,6 +26,8 @@ import { classifyFilePath } from '../src/utils/file-path.js';
 import {
   TEMPLATE_DIRECTORIES,
   renderGroup,
+  type FeaturesPreset,
+  type InfrastructurePlatform,
   type RenderOptions,
   type RenderedTemplate,
   type TemplateGroup,
@@ -59,9 +64,15 @@ function configOf(names: readonly string[]): TSESLint.FlatConfig.ConfigArray {
   ];
 }
 
-/** The layer of a rendered file, from its path (TD-0028); fails off a library. */
+/**
+ * The layer of a rendered file, from its path (TD-0028): a library's layer, or
+ * `application` for a file of an application; fails off both.
+ */
 function layerOf(filename: string): RuleLayer {
   const path = classifyFilePath(filename, process.cwd());
+  if (path.kind === 'application') {
+    return 'application';
+  }
   if (path.kind !== 'library' || path.layer === undefined) {
     throw new Error(`${filename} is not a file of a library layer`);
   }
@@ -74,12 +85,20 @@ interface Case {
   readonly options: RenderOptions;
 }
 
-/** Every group of `TEMPLATE_DIRECTORIES`; `port` in both placements. */
+const PRESETS: readonly FeaturesPreset[] = ['react', 'vue', 'lit'];
+const PLATFORMS: readonly InfrastructurePlatform[] = ['node', 'web', 'native'];
+
+/**
+ * Every group of `TEMPLATE_DIRECTORIES`; `port` in both placements,
+ * `domain-features` under every preset, the infrastructure groups under
+ * every platform.
+ */
 const CASES: readonly Case[] = (
   Object.keys(TEMPLATE_DIRECTORIES) as TemplateGroup[]
-).flatMap((group): Case[] =>
-  group === 'port'
-    ? [
+).flatMap((group): Case[] => {
+  switch (group) {
+    case 'port':
+      return [
         {
           title: 'port, placement ports',
           group,
@@ -90,9 +109,24 @@ const CASES: readonly Case[] = (
           group,
           options: { placement: 'core' },
         },
-      ]
-    : [{ title: group, group, options: {} }],
-);
+      ];
+    case 'domain-features':
+      return PRESETS.map((preset) => ({
+        title: `${group}, preset ${preset}`,
+        group,
+        options: { preset },
+      }));
+    case 'domain-infrastructure':
+    case 'shared-infrastructure-platform':
+      return PLATFORMS.map((platform) => ({
+        title: `${group}, platform ${platform}`,
+        group,
+        options: { platform },
+      }));
+    default:
+      return [{ title: group, group, options: {} }];
+  }
+});
 
 describe.each(CASES)('$title templates', ({ group, options }) => {
   describe.each([false, true])('esm: %s', (esm) => {
@@ -175,6 +209,44 @@ describe('the rule set of a layer', () => {
     expect(
       rulesOf(layerOf('libs/orders/core-web/src/lib/application/x.ts')),
     ).toEqual(core);
+  });
+
+  it('is every application rule for the composition root and its spec', () => {
+    const application = rulesOf('application');
+    expect(application.length).toBeGreaterThan(0);
+    expect(rulesOf(layerOf('apps/web/src/composition-root.ts'))).toEqual(
+      application,
+    );
+    expect(rulesOf(layerOf('apps/web/src/composition-root.spec.ts'))).toEqual(
+      application,
+    );
+  });
+
+  it('is every features rule for a features file', () => {
+    const features = rulesOf('features');
+    expect(features.length).toBeGreaterThan(0);
+    expect(
+      rulesOf(
+        layerOf('libs/orders/features/src/lib/orders-features.module.ts'),
+      ),
+    ).toEqual(features);
+  });
+
+  it('is every infrastructure rule for a platform infrastructure file', () => {
+    const infrastructure = rulesOf('infrastructure');
+    expect(infrastructure.length).toBeGreaterThan(0);
+    expect(
+      rulesOf(layerOf('libs/orders/infrastructure-web/src/index.ts')),
+    ).toEqual(infrastructure);
+    expect(
+      rulesOf(layerOf('libs/shared/infrastructure-node/src/index.ts')),
+    ).toEqual(infrastructure);
+  });
+
+  it('fails off a library and an application', () => {
+    expect(() => layerOf('tools/scripts/x.ts')).toThrow(
+      'tools/scripts/x.ts is not a file of a library layer',
+    );
   });
 
   it('reports a core violation, so zero messages means the core rules ran', () => {

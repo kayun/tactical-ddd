@@ -51,6 +51,11 @@
         "{workspaceRoot}/packages/nx/src/generators/use-case/files/use-case/**/*",
         "{workspaceRoot}/packages/nx/src/generators/resolver/files/resolver/**/*",
         "{workspaceRoot}/packages/nx/src/generators/interceptor/files/domain/**/*",
+        "{workspaceRoot}/packages/nx/src/generators/composition-root/files/src/**/*",
+        "{workspaceRoot}/packages/nx/src/generators/composition-root/files/spec/**/*",
+        "{workspaceRoot}/packages/nx/src/generators/domain/files/features/**/*",
+        "{workspaceRoot}/packages/nx/src/generators/domain/files/infrastructure/**/*",
+        "{workspaceRoot}/packages/nx/src/generators/shared-kernel/files/infrastructure-platform/**/*",
         {
           "externalDependencies": [
             "jest",

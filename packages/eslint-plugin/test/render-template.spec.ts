@@ -5,21 +5,52 @@ import {
   isTypeScriptTemplate,
   listTemplateFiles,
   renderGroup,
+  type FeaturesPreset,
+  type InfrastructurePlatform,
   type RenderOptions,
   type RenderedTemplate,
   type TemplateGroup,
 } from './render-template.js';
 
-interface Case {
+interface CaseBase {
   readonly title: string;
   readonly group: TemplateGroup;
   readonly options: RenderOptions;
   readonly filenames: readonly string[];
-  readonly layer: 'contracts' | 'ports' | 'core' | 'infrastructure';
+}
+
+/** A group written into a library. */
+interface LibraryCase extends CaseBase {
+  readonly kind?: 'library';
+  readonly layer:
+    | 'contracts'
+    | 'ports'
+    | 'core'
+    | 'features'
+    | 'infrastructure';
   readonly scope: 'context' | 'shared';
   readonly context: string | undefined;
   readonly libFolder?: string;
+  readonly platform?: InfrastructurePlatform;
 }
+
+/** A group written into the sources of the application `apps/web`. */
+interface ApplicationCase extends CaseBase {
+  readonly kind: 'application';
+  readonly app: 'web';
+}
+
+type Case = LibraryCase | ApplicationCase;
+
+const PRESETS: readonly FeaturesPreset[] = ['react', 'vue', 'lit'];
+const PLATFORMS: readonly InfrastructurePlatform[] = ['node', 'web', 'native'];
+
+/** The file of a `features` library that hands the facade to the framework. */
+const FEATURES_ENTRY: Readonly<Record<FeaturesPreset, string>> = {
+  react: 'lib/hooks/use-orders-facade.ts',
+  vue: 'lib/composables/use-orders-facade.ts',
+  lit: 'lib/controllers/orders-facade.controller.ts',
+};
 
 const CASES: readonly Case[] = [
   {
@@ -151,6 +182,70 @@ const CASES: readonly Case[] = [
     context: 'orders',
     libFolder: 'infrastructure',
   },
+  {
+    title: 'composition root',
+    group: 'composition-root',
+    options: {},
+    filenames: ['apps/web/src/composition-root.ts'],
+    kind: 'application',
+    app: 'web',
+  },
+  {
+    title: 'composition root spec',
+    group: 'composition-root-spec',
+    options: {},
+    filenames: ['apps/web/src/composition-root.spec.ts'],
+    kind: 'application',
+    app: 'web',
+  },
+  ...PRESETS.map(
+    (preset): LibraryCase => ({
+      title: `domain features, preset ${preset}`,
+      group: 'domain-features',
+      options: { preset },
+      filenames: [
+        'libs/orders/features/src/index.ts',
+        'libs/orders/features/src/lib/orders-features.module.ts',
+        'libs/orders/features/src/lib/orders-features.module.spec.ts',
+        `libs/orders/features/src/${FEATURES_ENTRY[preset]}`,
+      ],
+      layer: 'features',
+      scope: 'context',
+      context: 'orders',
+    }),
+  ),
+  ...PLATFORMS.map(
+    (platform): LibraryCase => ({
+      title: `domain infrastructure, platform ${platform}`,
+      group: 'domain-infrastructure',
+      options: { platform },
+      filenames: [
+        `libs/orders/infrastructure-${platform}/src/index.ts`,
+        `libs/orders/infrastructure-${platform}/src/lib/orders-infrastructure-${platform}.module.ts`,
+        `libs/orders/infrastructure-${platform}/src/lib/orders-infrastructure-${platform}.module.spec.ts`,
+      ],
+      layer: 'infrastructure',
+      scope: 'context',
+      context: 'orders',
+      platform,
+    }),
+  ),
+  ...PLATFORMS.map(
+    (platform): LibraryCase => ({
+      title: `shared infrastructure, platform ${platform}`,
+      group: 'shared-infrastructure-platform',
+      options: { platform },
+      filenames: [
+        `libs/shared/infrastructure-${platform}/src/index.ts`,
+        `libs/shared/infrastructure-${platform}/src/lib/shared-infrastructure-${platform}.module.ts`,
+        `libs/shared/infrastructure-${platform}/src/lib/shared-infrastructure-${platform}.module.spec.ts`,
+      ],
+      layer: 'infrastructure',
+      scope: 'shared',
+      context: undefined,
+      platform,
+    }),
+  ),
 ];
 
 function byFilename(
@@ -186,9 +281,20 @@ describe.each(CASES)('$title templates', (testCase) => {
       }
     });
 
-    it('classifies every filename as the expected library file', () => {
+    it('classifies every filename as the expected file', () => {
       for (const { filename } of rendered) {
-        expect(classifyFilePath(filename, process.cwd())).toMatchObject({
+        const path = classifyFilePath(filename, process.cwd());
+        if (testCase.kind === 'application') {
+          expect(path).toMatchObject({
+            kind: 'application',
+            path: filename,
+            app: testCase.app,
+            isSource: true,
+            isCompositionRoot: filename === 'apps/web/src/composition-root.ts',
+          });
+          continue;
+        }
+        expect(path).toMatchObject({
           kind: 'library',
           path: filename,
           isSource: true,
@@ -198,6 +304,9 @@ describe.each(CASES)('$title templates', (testCase) => {
           ...(testCase.libFolder === undefined
             ? {}
             : { libFolder: testCase.libFolder }),
+          ...(testCase.platform === undefined
+            ? {}
+            : { platform: testCase.platform }),
         });
       }
     });
@@ -361,6 +470,103 @@ describe('substitutions', () => {
     expect(code).toContain('ordersCoreModule');
   });
 
+  it('loads the orders modules, starts orders and binds the transport in the root', () => {
+    const code = byFilename(
+      renderGroup('composition-root'),
+      'apps/web/src/composition-root.ts',
+    );
+    expect(code).toContain(
+      "import { ordersCoreModule, startOrders } from 'orders-core';",
+    );
+    expect(code).toContain(
+      "import { ordersFeaturesModule } from 'orders-features';",
+    );
+    expect(code).toContain(
+      "import { EventBus, HttpTransport } from 'shared-contracts';",
+    );
+    expect(code).toContain("} from 'shared-infrastructure';");
+    expect(code).toMatch(
+      /container\.load\(\s*ordersCoreModule,\s*ordersFeaturesModule,\s*\);/,
+    );
+    expect(code).toContain('startOrders(container),');
+    expect(code).toContain(
+      'container.bind(HttpTransport.$).to(FetchHttpTransport)',
+    );
+  });
+
+  it.each([
+    [false, "import { initAppContainer } from './composition-root';"],
+    [true, "import { initAppContainer } from './composition-root.js';"],
+  ] as const)(
+    'resolves the orders facade in the root spec (esm: %s)',
+    (esm, rootImport) => {
+      const code = byFilename(
+        renderGroup('composition-root-spec', { esm }),
+        'apps/web/src/composition-root.spec.ts',
+      );
+      expect(code).toContain(
+        "import { OrdersFacade } from 'orders-contracts';",
+      );
+      expect(code).toContain(
+        'expect(app.container.get(OrdersFacade.$)).toBeDefined();',
+      );
+      expect(code).toContain(rootImport);
+      expect(code).not.toMatch(/import \{ describe, expect, it \}/);
+    },
+  );
+
+  it.each([
+    ['react', 'export const useOrdersFacade = (): OrdersFacade =>'],
+    ['vue', 'useInjection(OrdersFacade.$)'],
+    [
+      'lit',
+      'export class OrdersFacadeController extends InjectionController<OrdersFacade>',
+    ],
+  ] as const)(
+    'names the features module and the %s facade entry',
+    (preset, entry) => {
+      const rendered = renderGroup('domain-features', { preset });
+      expect(
+        byFilename(
+          rendered,
+          'libs/orders/features/src/lib/orders-features.module.ts',
+        ),
+      ).toContain('export const ordersFeaturesModule = new ContainerModule(');
+      const code = byFilename(
+        rendered,
+        `libs/orders/features/src/${FEATURES_ENTRY[preset]}`,
+      );
+      expect(code).toContain(entry);
+      expect(code).toContain("from 'orders-contracts'");
+    },
+  );
+
+  it.each([
+    ['node', 'Node'],
+    ['web', 'Web'],
+    ['native', 'Native'],
+  ] as const)(
+    'names the %s infrastructure modules of the domain and the shared kernel',
+    (platform, className) => {
+      expect(
+        byFilename(
+          renderGroup('domain-infrastructure', { platform }),
+          `libs/orders/infrastructure-${platform}/src/lib/orders-infrastructure-${platform}.module.ts`,
+        ),
+      ).toContain(
+        `export const orders${className}InfrastructureModule = new ContainerModule(`,
+      );
+      expect(
+        byFilename(
+          renderGroup('shared-infrastructure-platform', { platform }),
+          `libs/shared/infrastructure-${platform}/src/lib/shared-infrastructure-${platform}.module.ts`,
+        ),
+      ).toContain(
+        `export const shared${className}InfrastructureModule = new ContainerModule(`,
+      );
+    },
+  );
+
   it('writes no token in the core templates: they bind the contracts tokens', () => {
     for (const group of [
       'domain-core',
@@ -371,6 +577,23 @@ describe('substitutions', () => {
       for (const { code } of renderGroup(group)) {
         expect(code).not.toContain('Symbol.for(');
       }
+    }
+  });
+
+  it('writes no token in the root, features or infrastructure templates', () => {
+    const rendered = [
+      ...renderGroup('composition-root'),
+      ...renderGroup('composition-root-spec'),
+      ...PRESETS.flatMap((preset) =>
+        renderGroup('domain-features', { preset }),
+      ),
+      ...PLATFORMS.flatMap((platform) => [
+        ...renderGroup('domain-infrastructure', { platform }),
+        ...renderGroup('shared-infrastructure-platform', { platform }),
+      ]),
+    ];
+    for (const { code } of rendered) {
+      expect(code).not.toContain('Symbol.for(');
     }
   });
 
@@ -386,6 +609,47 @@ describe('substitutions', () => {
       expect(commonJs).not.toContain('.js');
     },
   );
+
+  it.each([
+    ...PRESETS.map(
+      (preset) =>
+        [
+          `domain-features (${preset})`,
+          'domain-features',
+          { preset },
+          'libs/orders/features/src/index.ts',
+        ] as const,
+    ),
+    ...PLATFORMS.flatMap((platform) => [
+      [
+        `domain-infrastructure (${platform})`,
+        'domain-infrastructure',
+        { platform },
+        `libs/orders/infrastructure-${platform}/src/index.ts`,
+      ] as const,
+      [
+        `shared-infrastructure-platform (${platform})`,
+        'shared-infrastructure-platform',
+        { platform },
+        `libs/shared/infrastructure-${platform}/src/index.ts`,
+      ] as const,
+    ]),
+  ])(
+    'ends the %s barrel specifiers in .js only for an ES module',
+    (_title, group, options, barrel) => {
+      const esm = byFilename(
+        renderGroup(group, { ...options, esm: true }),
+        barrel,
+      );
+      const commonJs = byFilename(
+        renderGroup(group, { ...options, esm: false }),
+        barrel,
+      );
+      expect(esm).toMatch(/\.module\.js';/);
+      expect(commonJs).toMatch(/\.module';/);
+      expect(commonJs).not.toContain('.js');
+    },
+  );
 });
 
 describe('template directories', () => {
@@ -396,12 +660,29 @@ describe('template directories', () => {
         .map((file) => `${directory}/${file}`),
     );
     expect(onDisk.sort()).toEqual([
+      'composition-root/files/spec/composition-root.spec.ts.template',
+      'composition-root/files/src/composition-root.ts.template',
       'domain/files/contracts/src/index.ts',
       'domain/files/contracts/src/lib/interfaces/__name__-facade.interface.ts.template',
       'domain/files/core/src/index.ts',
       'domain/files/core/src/lib/__name__-core.module.spec.ts.template',
       'domain/files/core/src/lib/__name__-core.module.ts',
       'domain/files/core/src/lib/application/__name__.facade.ts.template',
+      'domain/files/features/lit/src/index.ts',
+      'domain/files/features/lit/src/lib/__name__-features.module.spec.ts.template',
+      'domain/files/features/lit/src/lib/__name__-features.module.ts',
+      'domain/files/features/lit/src/lib/controllers/__name__-facade.controller.ts.template',
+      'domain/files/features/react/src/index.ts',
+      'domain/files/features/react/src/lib/__name__-features.module.spec.ts.template',
+      'domain/files/features/react/src/lib/__name__-features.module.ts',
+      'domain/files/features/react/src/lib/hooks/use-__name__-facade.ts.template',
+      'domain/files/features/vue/src/index.ts',
+      'domain/files/features/vue/src/lib/__name__-features.module.spec.ts.template',
+      'domain/files/features/vue/src/lib/__name__-features.module.ts',
+      'domain/files/features/vue/src/lib/composables/use-__name__-facade.ts.template',
+      'domain/files/infrastructure/src/index.ts',
+      'domain/files/infrastructure/src/lib/__name__-infrastructure-__platform__.module.spec.ts.template',
+      'domain/files/infrastructure/src/lib/__name__-infrastructure-__platform__.module.ts',
       'interceptor/files/domain/__fileName__.interceptor.ts.template',
       'port/files/config-port/__fileName__.port.ts.template',
       'port/files/port/__fileName__.port.ts.template',
@@ -410,6 +691,9 @@ describe('template directories', () => {
       'shared-kernel/files/contracts/src/index.ts',
       'shared-kernel/files/contracts/src/lib/interfaces/event-bus.interface.ts.template',
       'shared-kernel/files/contracts/src/lib/interfaces/http-transport.interface.ts.template',
+      'shared-kernel/files/infrastructure-platform/src/index.ts',
+      'shared-kernel/files/infrastructure-platform/src/lib/shared-infrastructure-__platform__.module.spec.ts.template',
+      'shared-kernel/files/infrastructure-platform/src/lib/shared-infrastructure-__platform__.module.ts',
       'shared-kernel/files/infrastructure/src/index.ts',
       'shared-kernel/files/infrastructure/src/lib/fetch-http-transport-config.port.ts.template',
       'shared-kernel/files/infrastructure/src/lib/fetch-http-transport.adapter.spec.ts.template',

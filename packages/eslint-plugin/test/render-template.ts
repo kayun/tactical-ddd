@@ -1,8 +1,11 @@
 /**
- * Renders the generator templates the contracts, ports and core rules must
- * accept (A4.2: "the generated `contracts`, `ports` and `shared/contracts`
- * templates, rendered with `ejs` in the spec, are valid cases"; A4.3: the
- * `core` templates, module, facade and barrel, as valid cases). Test-only: it lives under
+ * Renders the generator templates the contracts, ports, core, features,
+ * infrastructure and application rules must accept (A4.2: "the generated
+ * `contracts`, `ports` and `shared/contracts` templates, rendered with `ejs`
+ * in the spec, are valid cases"; A4.3: the `core` templates, module, facade
+ * and barrel, as valid cases; A4.4: the composition root and its spec, the
+ * `features` library of every preset and the `infrastructure-<platform>`
+ * libraries, as valid cases). Test-only: it lives under
  * `test/`, outside `src/**` and outside the lib build (ADR-0013), and imports
  * nothing from `@nx/*` or `@tactical-ddd/*`; the templates are read from disk
  * as text, the way `rule-harness.spec.ts` reads `packages/nx/adr`.
@@ -37,7 +40,27 @@
  *   pair the generator writes;
  * - `domain-interceptor` — `interceptor/interceptor.ts`, the `files/domain`
  *   call of `writeDomainInterceptor` (`fileName`, `className`, `esm`,
- *   `moduleName`, `contractsImport`, `runnerImport`), sample `auth`.
+ *   `moduleName`, `contractsImport`, `runnerImport`), sample `auth`;
+ * - `composition-root` — `composition-root/composition-root.ts`, the
+ *   `files/src` call (`domains`, `modules`, `startHooks`,
+ *   `sharedContractsPackage`, `sharedInfrastructurePackage`), rendered for an
+ *   application `web` loading the shared kernel and the `orders` core and
+ *   features (A4.4);
+ * - `composition-root-spec` — `composition-root/composition-root.ts`, the
+ *   `files/spec` call of the root's spec (`facades` as `facadesToResolve`
+ *   returns them, `runnerImport`, `esm`);
+ * - `domain-features` — `domain/domain.ts`, the `files/features/<preset>`
+ *   call of `scaffoldFeatures` (`name`, `className`, `propertyName`,
+ *   `interfaceName`, `contractsPackage`, `esm`, `runnerImport`), one preset
+ *   (`react`, `vue`, `lit`) per render;
+ * - `domain-infrastructure` — `domain/domain.ts`, the `files/infrastructure`
+ *   call (`name`, `propertyName`, `platform`, `platformClassName`,
+ *   `portsPackage`, `corePackage`, `esm`, `runnerImport`), one platform per
+ *   render;
+ * - `shared-infrastructure-platform` — `shared-kernel/shared-kernel.ts`, the
+ *   `files/infrastructure-platform` call (`platform`, `platformClassName`,
+ *   `contractsPackage`, `prefix`, `esm`, `runnerImport`), one platform per
+ *   render.
  *
  * Keeping them in step is the job of `render-template.spec.ts`: a template
  * that reads a substitution missing here fails to render (`x is not defined`).
@@ -59,9 +82,24 @@ export type TemplateGroup =
   | 'domain-core'
   | 'use-case'
   | 'resolver'
-  | 'domain-interceptor';
+  | 'domain-interceptor'
+  | 'composition-root'
+  | 'composition-root-spec'
+  | 'domain-features'
+  | 'domain-infrastructure'
+  | 'shared-infrastructure-platform';
 
-/** The template directory of each group, relative to `TEMPLATES_ROOT`. */
+/** The UI presets with a `features` template directory. */
+export type FeaturesPreset = 'react' | 'vue' | 'lit';
+
+/** The platforms an `infrastructure-<platform>` library is written for. */
+export type InfrastructurePlatform = 'node' | 'web' | 'native';
+
+/**
+ * The template directory of each group, relative to `TEMPLATES_ROOT`. For
+ * `domain-features` it is the parent of the preset directories; the preset's
+ * own directory is chosen per render (`templateDirectoryOf`).
+ */
 export const TEMPLATE_DIRECTORIES: Readonly<Record<TemplateGroup, string>> = {
   'domain-contracts': 'domain/files/contracts',
   'shared-contracts': 'shared-kernel/files/contracts',
@@ -73,6 +111,12 @@ export const TEMPLATE_DIRECTORIES: Readonly<Record<TemplateGroup, string>> = {
   'use-case': 'use-case/files/use-case',
   resolver: 'resolver/files/resolver',
   'domain-interceptor': 'interceptor/files/domain',
+  'composition-root': 'composition-root/files/src',
+  'composition-root-spec': 'composition-root/files/spec',
+  'domain-features': 'domain/files/features',
+  'domain-infrastructure': 'domain/files/infrastructure',
+  'shared-infrastructure-platform':
+    'shared-kernel/files/infrastructure-platform',
 };
 
 export interface RenderedTemplate {
@@ -95,6 +139,13 @@ export interface RenderOptions {
   readonly placement?: 'core' | 'ports';
   /** The library is an ES module (barrel specifiers end in `.js`). Default `false`. */
   readonly esm?: boolean;
+  /** The UI preset of `domain-features`. Default `react`; ignored by other groups. */
+  readonly preset?: FeaturesPreset;
+  /**
+   * The platform of `domain-infrastructure` and
+   * `shared-infrastructure-platform`. Default `node`; ignored by other groups.
+   */
+  readonly platform?: InfrastructurePlatform;
 }
 
 /** `payment-gateway` → `PaymentGateway`. */
@@ -198,10 +249,26 @@ function resolverSubstitutions(
   };
 }
 
+/**
+ * The directory `generateFiles` is given for a group, relative to
+ * `TEMPLATES_ROOT`: `TEMPLATE_DIRECTORIES[group]`, plus the preset directory
+ * for `domain-features` (as `resolve(__dirname, 'files/features', group)`).
+ */
+export function templateDirectoryOf(
+  group: TemplateGroup,
+  options: RenderOptions = {},
+): string {
+  const directory = TEMPLATE_DIRECTORIES[group];
+  return group === 'domain-features'
+    ? `${directory}/${options.preset ?? 'react'}`
+    : directory;
+}
+
 function targetOf(group: TemplateGroup, options: RenderOptions): GroupTarget {
   const context = options.context ?? 'orders';
   const esm = options.esm ?? false;
   const coreModuleName = `${toPropertyName(context)}CoreModule`;
+  const platform = options.platform ?? 'node';
   switch (group) {
     case 'domain-contracts':
       return {
@@ -309,6 +376,87 @@ function targetOf(group: TemplateGroup, options: RenderOptions): GroupTarget {
           runnerImport: '',
         },
       };
+    case 'composition-root': {
+      // One `DomainModules` entry, as `composition-root.ts` collects it for a
+      // context whose core, features and contracts barrels all export their
+      // subject; packages without an organization prefix.
+      const className = toClassName(context);
+      const propertyName = toPropertyName(context);
+      const domain = {
+        name: context,
+        corePackage: `${context}-core`,
+        coreModule: coreModuleName,
+        startHook: `start${className}`,
+        featuresPackage: `${context}-features`,
+        featuresModule: `${propertyName}FeaturesModule`,
+        contractsPackage: `${context}-contracts`,
+        facade: `${className}Facade`,
+      };
+      return {
+        targetDirectory: 'apps/web/src',
+        substitutions: {
+          domains: [domain],
+          modules: [domain.coreModule, domain.featuresModule],
+          startHooks: [domain.startHook],
+          sharedContractsPackage: 'shared-contracts',
+          sharedInfrastructurePackage: 'shared-infrastructure',
+        },
+      };
+    }
+    case 'composition-root-spec':
+      return {
+        targetDirectory: 'apps/web/src',
+        substitutions: {
+          // `facadesToResolve` of the one domain above.
+          facades: [
+            {
+              facade: `${toClassName(context)}Facade`,
+              contractsPackage: `${context}-contracts`,
+            },
+          ],
+          runnerImport: '',
+          esm,
+        },
+      };
+    case 'domain-features':
+      return {
+        targetDirectory: `libs/${context}/features`,
+        substitutions: {
+          name: context,
+          className: toClassName(context),
+          propertyName: toPropertyName(context),
+          interfaceName: `${toClassName(context)}Facade`,
+          contractsPackage: `${context}-contracts`,
+          esm,
+          runnerImport: '',
+        },
+      };
+    case 'domain-infrastructure':
+      return {
+        targetDirectory: `libs/${context}/infrastructure-${platform}`,
+        substitutions: {
+          name: context,
+          propertyName: toPropertyName(context),
+          platform,
+          platformClassName: toClassName(platform),
+          portsPackage: `${context}-ports`,
+          corePackage: `${context}-core`,
+          esm,
+          runnerImport: '',
+        },
+      };
+    case 'shared-infrastructure-platform':
+      return {
+        targetDirectory: `libs/shared/infrastructure-${platform}`,
+        substitutions: {
+          platform,
+          platformClassName: toClassName(platform),
+          contractsPackage: 'shared-contracts',
+          prefix: '',
+          esm,
+          runnerImport: '',
+        },
+      };
   }
 }
 
@@ -317,7 +465,7 @@ export function renderGroup(
   group: TemplateGroup,
   options: RenderOptions = {},
 ): RenderedTemplate[] {
-  const directory = TEMPLATE_DIRECTORIES[group];
+  const directory = templateDirectoryOf(group, options);
   const { targetDirectory, substitutions } = targetOf(group, options);
   return listTemplateFiles(directory)
     .filter(isTypeScriptTemplate)
