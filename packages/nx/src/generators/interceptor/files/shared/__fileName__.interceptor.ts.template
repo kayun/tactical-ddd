@@ -1,0 +1,23 @@
+import type { HttpInterceptor, HttpNext, HttpRequest } from '<%= contractsImport %>';
+import { injectable } from 'inversify';
+
+/**
+ * One business-agnostic policy on every request the transport sends
+ * (TD-0005, TD-0027): it knows no context. The application's composition root
+ * binds it before the domain modules are loaded, and the order of the bindings
+ * is the order of the interceptors:
+ *
+ *   container.bind(HttpInterceptor.$).to(<%= className %>Interceptor).inSingletonScope();
+ *
+ * It is a singleton shared by every request: keep no token, session or flag
+ * on the class.
+ */
+@injectable()
+export class <%= className %>Interceptor implements HttpInterceptor {
+  intercept<TResponse>(
+    request: HttpRequest,
+    next: HttpNext,
+  ): Promise<TResponse> {
+    return next<TResponse>(request);
+  }
+}

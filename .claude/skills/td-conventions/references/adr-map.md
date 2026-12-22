@@ -39,6 +39,7 @@ architecture.
 | `packages/nx/src/generators/port/**`, the `port` entry of `packages/nx/generators.json`                                                                                                                                                         | ADR-0016, ADR-0017 (`portNames`), TD-0025, TD-0024, ADR-0007, ADR-0015, TD-0017, TD-0023, TD-0007, CLAUDE §3                                              |
 | `packages/nx/src/generators/adapter/**`, the `adapter` entry of `packages/nx/generators.json`, `portNames` in `port.ts`                                                                                                                         | ADR-0017, TD-0025, TD-0024, TD-0020, ADR-0015, ADR-0014, ADR-0016, ADR-0005, TD-0017, TD-0004, TD-0007, CLAUDE §3                                         |
 | `packages/nx/src/generators/resolver/**`, the `resolver` entry of `packages/nx/generators.json`, `declareWorkspacePackage` in `utils/declare-dependencies.ts`                                                                                   | ADR-0020, TD-0016, TD-0025, TD-0017, TD-0018, TD-0023, TD-0027, ADR-0019, ADR-0015, ADR-0014, TD-0007, CLAUDE §3                                          |
+| `packages/nx/src/generators/interceptor/**`, the `interceptor` entry of `packages/nx/generators.json`                                                                                                                                           | ADR-0021, TD-0027, TD-0005, TD-0017, TD-0023, ADR-0019, ADR-0015, ADR-0014, ADR-0005, TD-0007, CLAUDE §3                                                  |
 | `packages/nx/src/utils/jest-container-transform.ts` (`kernel` option, `KERNEL_*` patterns), `writeRootSpec` in `composition-root.ts`                                                                                                            | ADR-0008, TD-0017, TD-0007                                                                                                                                |
 | `packages/nx/src/utils/pass-with-no-tests.ts`, the `applyPassWithNoTests` steps (jest/vitest config) of `domain.ts` and `shared-kernel.ts`                                                                                                      | ADR-0018, ADR-0006, TD-0020, TD-0007                                                                                                                      |
 | `writeRootSpec`, `appTestRunner`, `facadesToResolve` and the `contracts` entry of `discoverDomains` in `composition-root.ts`, `packages/nx/src/generators/composition-root/files/spec/**`                                                       | ADR-0009, TD-0003, TD-0017, TD-0007                                                                                                                       |
@@ -97,6 +98,7 @@ architecture.
 | the `port` generator's `placement` option or default, an element generator that creates a library, the `inversify` entry a generator adds to a `ports` manifest                    | ADR-0016, TD-0025, TD-0024, ADR-0007, ADR-0015                         |
 | the `adapter` generator's `--platform` option or prompt, which port an adapter may implement, the ports package an adapter run declares in an `infrastructure-<platform>` manifest | ADR-0017, TD-0025, TD-0024, ADR-0005, ADR-0015, ADR-0016               |
 | the `resolver` generator, the port, resolver and spec it writes into a core, the shared contracts it declares in a core manifest                                                   | ADR-0020, TD-0016, TD-0025, ADR-0019, TD-0018                          |
+| the `interceptor` generator, a domain or shared `*.interceptor.ts` it writes, the root binding line it logs                                                                        | ADR-0021, TD-0027, TD-0005, TD-0017, ADR-0014                          |
 | a library created with a test runner and no spec, `passWithNoTests` in a generated jest/vitest config                                                                              | ADR-0018, ADR-0006, TD-0007                                            |
 | the documentation site (`apps/docs`), bilingual MDX pages, the landing page, the site theme or image                                                                               | ADR-0001, ADR-0010, TD-0007                                            |
 | the supported Nx range, an Nx-version-specific branch in a generator, the e2e matrix                                                                                               | ADR-0004, TD-0007                                                      |
@@ -118,8 +120,8 @@ architecture.
 
 ## Current records
 
-TD-0001 … TD-0029 (`packages/nx/adr/README.md`) and ADR-0001 … ADR-0020
-(`docs/adr/README.md`), all `accepted` except ADR-0018, ADR-0019 and ADR-0020, which are `proposed`. TD-0007 states, for 0.6.0, that a file inside a layer may also come from an
+TD-0001 … TD-0029 (`packages/nx/adr/README.md`) and ADR-0001 … ADR-0021
+(`docs/adr/README.md`), all `accepted` except ADR-0018, ADR-0019, ADR-0020 and ADR-0021, which are `proposed`. TD-0007 states, for 0.6.0, that a file inside a layer may also come from an
 element generator, and library guides and the `tactical-ddd-*` skills are
 agent files under its sync rule. The rest are stated as they ship in 0.6.0
 with no amendment history. ADR-0011: the decorator compiler settings and the
@@ -146,7 +148,11 @@ reports a missing one with `SHARED_KERNEL_COMMAND` before writing. ADR-0020 (pro
 `resolver` generator writes `application/ports/<x>.port.ts`, an `@injectable()`
 `HttpResolver` in `infrastructure/resolvers/<x>.resolver.ts` and its spec into a
 context's core, binds it in `<name>CoreModule`, declares the shared contracts in
-the core manifest through `declareWorkspacePackage`, and requires the shared kernel. TD-0028: which signals are
+the core manifest through `declareWorkspacePackage`, and requires the shared kernel. ADR-0021 (proposed): the
+`interceptor` generator writes a core interceptor bound on `HttpInterceptor.$`
+with `target` when `domain` is given, else a shared one in
+`shared/infrastructure` with its barrel export and a logged root line; an empty
+`domain` answer means shared. TD-0028: which signals are
 `@tactical-ddd/*` lint rules, how a workspace turns one off, what a message
 states. TD-0029: what the workspace check reports, that it writes nothing
 and fails on a finding, how a workspace skips one.

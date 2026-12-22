@@ -15,7 +15,7 @@ import {
 } from '../../utils/resolve-context';
 import { resolveLibraryModuleFormat } from '../../utils/resolve-module-format';
 import { workspacePackageRange } from '../../utils/workspace-package-range';
-import { appTestRunner } from '../composition-root/composition-root';
+import { appTestRunner } from '../../utils/app-test-runner';
 import { portNames } from '../port/port';
 
 /** Where a context's core ports live inside its core source root (TD-0016). */

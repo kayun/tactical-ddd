@@ -1,0 +1,35 @@
+<% if (runnerImport) { -%>
+import { describe, expect, it } from '<%= runnerImport %>';
+
+<% } -%>
+import { HttpMethod } from '@tactical-ddd/core';
+import type { HttpNext, HttpRequest } from '<%= contractsImport %>';
+
+import { <%= className %>Interceptor } from './<%= fileName %>.interceptor<% if (esm) { %>.js<% } %>';
+
+/** A `next` that records the requests it is given and answers with nothing. */
+function recordingNext(): { next: HttpNext; requests: HttpRequest[] } {
+  const requests: HttpRequest[] = [];
+  const next: HttpNext = <TResponse>(request: HttpRequest) => {
+    requests.push(request);
+    return Promise.resolve(undefined as TResponse);
+  };
+
+  return { next, requests };
+}
+
+// What the interceptor does to a request is what this spec pins down: change
+// the expectation when the interceptor adds a header or retries (TD-0027).
+describe('<%= className %>Interceptor', () => {
+  it('passes the request on once', async () => {
+    const { next, requests } = recordingNext();
+    const request: HttpRequest = {
+      method: HttpMethod.Get,
+      url: '/<%= fileName %>',
+    };
+
+    await new <%= className %>Interceptor().intercept(request, next);
+
+    expect(requests).toEqual([request]);
+  });
+});

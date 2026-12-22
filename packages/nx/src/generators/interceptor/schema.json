@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/schema",
+  "$id": "InterceptorGenerator",
+  "title": "Tactical DDD: Interceptor Generator",
+  "type": "object",
+  "properties": {
+    "name": {
+      "type": "string",
+      "description": "Interceptor name in kebab-case, e.g. auth (the file is <name>.interceptor.ts).",
+      "pattern": "^[A-Za-z][A-Za-z0-9]*(-[A-Za-z0-9]+)*$",
+      "$default": {
+        "$source": "argv",
+        "index": 0
+      },
+      "x-prompt": "What is the interceptor called?"
+    },
+    "domain": {
+      "type": "string",
+      "description": "Context (bounded context) whose core gets the interceptor: the `domain:<name>` tag of its libraries. Omit it, or leave it empty, for a shared interceptor in shared/infrastructure, bound by the composition root.",
+      "x-prompt": "Which context's core gets the interceptor? Leave empty for a shared one in shared/infrastructure, bound by the composition root."
+    }
+  },
+  "required": ["name"],
+  "additionalProperties": false
+}

@@ -8,7 +8,7 @@ import { info, warning } from '../../utils/logger';
 import { addBinding } from '../../utils/module-bindings';
 import { resolveContext } from '../../utils/resolve-context';
 import { resolveLibraryModuleFormat } from '../../utils/resolve-module-format';
-import { appTestRunner } from '../composition-root/composition-root';
+import { appTestRunner } from '../../utils/app-test-runner';
 
 /** Where a context's use cases live inside its core source root (TD-0023). */
 const USE_CASES_DIRECTORY = 'lib/application/use-cases';

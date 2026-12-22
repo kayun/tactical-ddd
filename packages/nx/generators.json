@@ -44,6 +44,11 @@
       "factory": "./src/generators/resolver/resolver",
       "schema": "./src/generators/resolver/schema.json",
       "description": "Add an HTTP resolver for one endpoint to a context's core (TD-0016): core/src/lib/application/ports/<name>.port.ts (type <Name>Port = Resolver<In, Out> with placeholder In/Out types and its $ token) and core/src/lib/infrastructure/resolvers/<name>.resolver.ts (an @injectable() HttpResolver taking HttpTransport.$ from the shared contracts) with its spec, bound in <name>CoreModule; declares the shared contracts package in the core manifest. Requires the shared kernel; never overwrites a file; nothing is exported from the barrel"
+    },
+    "interceptor": {
+      "factory": "./src/generators/interceptor/interceptor",
+      "schema": "./src/generators/interceptor/schema.json",
+      "description": "Add an HTTP interceptor (TD-0027). With --domain: core/src/lib/infrastructure/interceptors/<name>.interceptor.ts (an @injectable() HttpInterceptor, not exported) with its spec, bound on HttpInterceptor.$ in <name>CoreModule. Without it (or an empty answer): shared/infrastructure/src/lib/<name>.interceptor.ts, exported from the barrel, and the binding line for the composition root is logged. Requires the shared kernel; never overwrites a file or edits a composition root"
     }
   }
 }

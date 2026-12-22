@@ -1,0 +1,22 @@
+import type { HttpInterceptor, HttpNext, HttpRequest } from '<%= contractsImport %>';
+import { injectable } from 'inversify';
+
+/**
+ * One policy on every request the transport sends (TD-0027), bound on
+ * `HttpInterceptor.$` by `<%= moduleName %>`. It stays inside `core`: the
+ * barrel does not export it (TD-0017).
+ *
+ * It is a singleton shared by every request: keep no token, session or flag
+ * on the class. Read the domain's state through a port on each request, and
+ * change the request it passes on, call `next` again, or reject with an
+ * `HttpError` of its own.
+ */
+@injectable()
+export class <%= className %>Interceptor implements HttpInterceptor {
+  intercept<TResponse>(
+    request: HttpRequest,
+    next: HttpNext,
+  ): Promise<TResponse> {
+    return next<TResponse>(request);
+  }
+}
