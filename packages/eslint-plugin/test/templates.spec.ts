@@ -1,8 +1,12 @@
 /**
- * The rendered generator templates lint clean under the whole rule set at
- * once (A4.2): every file `render-template.ts` renders is linted with every
- * rule whose `RULE_TABLE` row lists the file's layer, the way a scaffolded
- * workspace's `eslint.config` enables them, and must yield no message.
+ * Every rendered generator template lints clean under the whole rule set of
+ * its layer at once: every file `render-template.ts` renders is linted with
+ * every rule whose `RULE_TABLE` row lists the file's layer, the way a
+ * scaffolded workspace's `eslint.config` enables them, and must yield no
+ * message. The groups are those of `TEMPLATE_DIRECTORIES`: the contracts and
+ * ports groups (A4.2), the core groups `domain-core` (module, facade,
+ * barrel), `use-case`, `resolver` and `domain-interceptor` (A4.3); a later
+ * stage adds its groups there.
  *
  * Test-only: under `test/`, outside `src/**` and the lib build (ADR-0013). The
  * generated code comes from `renderGroup` alone (ADR-0027); the layer → keys
@@ -112,6 +116,24 @@ describe.each(CASES)('$title templates', ({ group, options }) => {
   });
 });
 
+describe('the core templates', () => {
+  it.each([false, true])(
+    'render the barrel, the module and the facade (esm: %s)',
+    (esm) => {
+      const filenames = renderGroup('domain-core', { esm }).map(
+        (file) => file.filename,
+      );
+      expect(filenames).toEqual(
+        expect.arrayContaining([
+          'libs/orders/core/src/index.ts',
+          'libs/orders/core/src/lib/orders-core.module.ts',
+          'libs/orders/core/src/lib/application/orders.facade.ts',
+        ]),
+      );
+    },
+  );
+});
+
 describe('the rule set of a layer', () => {
   it('is every contracts rule for a contracts file', () => {
     const contracts = rulesOf('contracts');
@@ -132,7 +154,45 @@ describe('the rule set of a layer', () => {
     ).toEqual(ports);
   });
 
-  it('reports a violation, so zero messages means the rules ran', () => {
+  it('is every core rule for a core file', () => {
+    const core = rulesOf('core');
+    expect(core).toEqual(
+      expect.arrayContaining([
+        'core-barrel-exports-the-module',
+        'no-facade-in-use-case',
+        'domain-imports-kernel-only',
+        'no-use-case-in-adapter',
+        'domain-throws-domain-error',
+        'no-http-error-in-application',
+        'inject-every-constructor-parameter',
+        'loadable-by-constructors',
+      ]),
+    );
+    expect(rulesOf(layerOf('libs/orders/core/src/lib/domain/x.ts'))).toEqual(
+      core,
+    );
+    expect(rulesOf(layerOf('libs/orders/core/src/index.ts'))).toEqual(core);
+    expect(
+      rulesOf(layerOf('libs/orders/core-web/src/lib/application/x.ts')),
+    ).toEqual(core);
+  });
+
+  it('reports a core violation, so zero messages means the core rules ran', () => {
+    const filename = 'libs/orders/core/src/lib/domain/x.ts';
+    const messages = linter.verify(
+      "throw new Error('x');\n",
+      configOf(rulesOf(layerOf(filename))),
+      filename,
+    );
+    expect(messages).toHaveLength(1);
+    expect(messages[0]).toMatchObject({
+      ruleId: `${PREFIX}/domain-throws-domain-error`,
+      severity: 2,
+    });
+    expect(messages[0]?.message).toMatch(/^TD-0011: /);
+  });
+
+  it('reports a contracts violation, so zero messages means the contracts rules ran', () => {
     const filename = 'libs/orders/contracts/src/lib/x.ts';
     const messages = linter.verify(
       'export class X {}\n',
