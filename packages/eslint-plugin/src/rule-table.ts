@@ -116,6 +116,10 @@ export const RULE_TABLE: Readonly<Record<string, RuleTableRow>> = {
     cites: [{ record: 'TD-0002', signals: [6] }],
     layers: ['contracts'],
   },
+  'http-transport-in-shared-infrastructure': {
+    cites: [{ record: 'TD-0026', signals: [1] }],
+    layers: ['core', 'infrastructure'],
+  },
   'inject-every-constructor-parameter': {
     cites: [{ record: 'TD-0017', signals: [5] }],
     layers: ['core'],
@@ -169,6 +173,13 @@ export const RULE_TABLE: Readonly<Record<string, RuleTableRow>> = {
     cites: [
       { record: 'TD-0027', signals: [5] },
       { record: 'TD-0016', signals: [4] },
+    ],
+    layers: ['core'],
+  },
+  'no-http-in-start-hook': {
+    cites: [
+      { record: 'TD-0017', signals: [13] },
+      { record: 'TD-0027', signals: [2] },
     ],
     layers: ['core'],
   },

@@ -280,6 +280,32 @@ export const OrdersFacade = {
 
 **Opting out:** set `'@tactical-ddd/facade-role-without-token': 'off'` in the config block of the library concerned and record why in the workspace's `docs/adr/`. Never use an inline `eslint-disable` (TD-0028).
 
+### `@tactical-ddd/http-transport-in-shared-infrastructure`
+
+The workspace's one HTTP transport lives in `libs/shared/infrastructure`; no `core` or `infrastructure-<platform>` library implements another. It reports, with one message:
+
+- [TD-0026](https://github.com/kayun/tactical-ddd/blob/main/packages/nx/adr/TD-0026-the-shared-kernel-scaffolds-a-fetch-http-transport.md), Signals #1, its lint half: a class that `implements HttpTransport` under `libs/*/core/**` or `libs/*/infrastructure-*/**`. The workspace's one transport is `FetchHttpTransport` in `libs/shared/infrastructure` (shared-kernel generator); change that class instead of adding another.
+
+The reported construct is an `implements` entry of a class declaration or class expression that names `HttpTransport`, or a local name imported as `HttpTransport`.
+
+**Split with the workspace check:** the bullet's other clause, a second `implements HttpTransport` under `libs/shared/infrastructure/**`, needs more than one file and is the workspace check's (`one-http-transport`), so plain `libs/shared/infrastructure` is never reported here. The glob `libs/*/infrastructure-*/**` also matches `libs/shared/infrastructure-<platform>`, which is reported.
+
+**Where it is enabled:** the `core` layer (`core` and `core-<platform>` libraries) and the `infrastructure` layer, source files only; in the latter only `infrastructure-<platform>` libraries are checked. Specs, `*.testing.*` files and ESLint configs are not checked: TD-0017 Consequences have specs construct classes with hand-written doubles, and the scaffolded resolver spec declares a `RecordingTransport implements HttpTransport`.
+
+**What it leaves alone:** `libs/shared/infrastructure` itself, a different name (`implements HttpTransportConfig`), and namespace access (`implements C.HttpTransport`).
+
+```ts
+// libs/orders/infrastructure-web/src/lib/orders-transport.ts
+export class OrdersTransport implements HttpTransport {} // reported: TD-0026
+```
+
+```ts
+// libs/shared/infrastructure/src/lib/fetch-http-transport.adapter.ts
+export class FetchHttpTransport implements HttpTransport {} // allowed
+```
+
+**Opting out:** set `'@tactical-ddd/http-transport-in-shared-infrastructure': 'off'` in the config block of the library concerned and record why in the workspace's `docs/adr/`. Never use an inline `eslint-disable` (TD-0028).
+
 ### `@tactical-ddd/inject-every-constructor-parameter`
 
 Every constructor parameter of an `@injectable()` class in a `core` library carries `@inject(Token.$)` (or `@inject(Class)`). It reports, with one message:
@@ -495,6 +521,39 @@ if (error instanceof HttpError && error.status === 401) {
 ```
 
 **Opting out:** set `'@tactical-ddd/no-http-error-in-application': 'off'` in the config block of the library concerned and record why in the workspace's `docs/adr/`. Never use an inline `eslint-disable` (TD-0028).
+
+### `@tactical-ddd/no-http-in-start-hook`
+
+A domain's start hook starts the long-lived actors its facade publishes and nothing else: HTTP policy is bound in the core module, the transport in the composition root. It reports, with one message per bullet:
+
+- [TD-0017](https://github.com/kayun/tactical-ddd/blob/main/packages/nx/adr/TD-0017-inversify-is-the-container.md), Signals #13: `HttpInterceptor`, `HttpTransport` or `FetchHttpTransport` named in a start hook or its disposer, as an identifier (`HttpInterceptor.$` included) or a type reference, or under a local name imported as one of them. Bind HTTP policy on `HttpInterceptor.$` in `<name>-core.module.ts` and the transport in `apps/<app>/src/composition-root.ts`.
+- [TD-0027](https://github.com/kayun/tactical-ddd/blob/main/packages/nx/adr/TD-0027-the-http-boundary-interceptors-by-multi-binding-and-one-http-error.md), Signals #2: a call of `addInterceptor(…)` or `interceptTransport(…)`, or of a `.addInterceptor(…)`, `.interceptTransport(…)` or `.use(…)` member, in a start hook or its disposer. Bind the interceptor with `bind(HttpInterceptor.$).to(X).inSingletonScope()` in `<name>-core.module.ts` (interceptor generator); order is module load order in the composition root.
+
+A start hook is an exported function named `start<Name>` (`start` then a capital letter): `export const start<Name> = (…) => …` or a function expression, `export function start<Name>(…)`, or a top-level function re-exported under such a name through `export { … }`. Its disposer is every function nested in it and, when the hook returns an identifier that resolves to a top-level function or `const` arrow of the same file, that function.
+
+**Precedence:** both bullets name `HttpInterceptor`. A wiring call is the more specific match, so it is reported once, citing TD-0027, and an HTTP name inside it (callee or arguments) is not reported again. A name outside a wiring call is reported citing TD-0017. One report per node.
+
+**Where it is enabled:** the `core` layer (`core` and `core-<platform>` libraries), source files only; specs, `*.testing.*` files and ESLint configs are not checked. The application is not a layer of this rule: the composition root calls the start hooks and declares none.
+
+**What it leaves alone:** `HttpInterceptor.$` bound in the module's `ContainerModule` callback, a function that is not exported or not named `start<Name>` (`starter`), a top-level function the hook does not return, namespace access (`C.HttpInterceptor`), a hook assembled dynamically and a disposer imported from another file. `.use(` is reported on any receiver, as the bullet states.
+
+```ts
+// libs/orders/core/src/lib/orders-core.module.ts
+export const startOrders = (container: Container): (() => void) => {
+  interceptTransport(transport, [auth]); // reported: TD-0027
+  container.get(HttpTransport.$); // reported: TD-0017
+  return () => {};
+};
+```
+
+```ts
+// libs/orders/core/src/lib/orders-core.module.ts
+export const ordersCoreModule = new ContainerModule((options) => {
+  options.bind(HttpInterceptor.$).to(AuthInterceptor).inSingletonScope(); // allowed
+});
+```
+
+**Opting out:** set `'@tactical-ddd/no-http-in-start-hook': 'off'` in the config block of the library concerned and record why in the workspace's `docs/adr/`. Never use an inline `eslint-disable` (TD-0028).
 
 ### `@tactical-ddd/no-lifecycle-on-facade`
 

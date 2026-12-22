@@ -9,6 +9,7 @@ import { domainImportsKernelOnly } from './rules/domain-imports-kernel-only.js';
 import { domainThrowsDomainError } from './rules/domain-throws-domain-error.js';
 import { facadeIsATypeAlias } from './rules/facade-is-a-type-alias.js';
 import { facadeRoleWithoutToken } from './rules/facade-role-without-token.js';
+import { httpTransportInSharedInfrastructure } from './rules/http-transport-in-shared-infrastructure.js';
 import { injectEveryConstructorParameter } from './rules/inject-every-constructor-parameter.js';
 import { interceptorsBoundByTheModule } from './rules/interceptors-bound-by-the-module.js';
 import { loadableByConstructors } from './rules/loadable-by-constructors.js';
@@ -17,6 +18,7 @@ import { noContainerInFeatures } from './rules/no-container-in-features.js';
 import { noDevTimeImport } from './rules/no-dev-time-import.js';
 import { noFacadeInUseCase } from './rules/no-facade-in-use-case.js';
 import { noHttpErrorInApplication } from './rules/no-http-error-in-application.js';
+import { noHttpInStartHook } from './rules/no-http-in-start-hook.js';
 import { noLifecycleOnFacade } from './rules/no-lifecycle-on-facade.js';
 import { noReflectMetadata } from './rules/no-reflect-metadata.js';
 import { noResolverPortOutsideCore } from './rules/no-resolver-port-outside-core.js';
@@ -38,6 +40,8 @@ const plugin = {
     'domain-throws-domain-error': domainThrowsDomainError,
     'facade-is-a-type-alias': facadeIsATypeAlias,
     'facade-role-without-token': facadeRoleWithoutToken,
+    'http-transport-in-shared-infrastructure':
+      httpTransportInSharedInfrastructure,
     'inject-every-constructor-parameter': injectEveryConstructorParameter,
     'interceptors-bound-by-the-module': interceptorsBoundByTheModule,
     'loadable-by-constructors': loadableByConstructors,
@@ -46,6 +50,7 @@ const plugin = {
     'no-dev-time-import': noDevTimeImport,
     'no-facade-in-use-case': noFacadeInUseCase,
     'no-http-error-in-application': noHttpErrorInApplication,
+    'no-http-in-start-hook': noHttpInStartHook,
     'no-lifecycle-on-facade': noLifecycleOnFacade,
     'no-reflect-metadata': noReflectMetadata,
     'no-resolver-port-outside-core': noResolverPortOutsideCore,
