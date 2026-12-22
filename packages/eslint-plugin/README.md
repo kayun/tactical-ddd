@@ -62,6 +62,63 @@ export const OrdersFacade = {
 
 **Opting out:** set `'@tactical-ddd/contracts-types-only': 'off'` in the config block of the library concerned and record why in the workspace's `docs/adr/`. Never use an inline `eslint-disable` (TD-0028).
 
+### `@tactical-ddd/facade-is-a-type-alias`
+
+A facade is a `type` alias, never an `interface`. It reports, with one message:
+
+- [TD-0002](https://github.com/kayun/tactical-ddd/blob/main/packages/nx/adr/TD-0002-facade-is-the-only-public-surface.md), Signals #6, its last clause: `interface <Name>Facade` instead of `type <Name>Facade =`. Every interface whose name ends in `Facade` (bare `Facade` excepted) is reported on its name, `declare interface` and `interface … extends` included. Declare the facade as `type <Name>Facade = Facade<{…}>` or as the intersection of its roles, as `nx g @tactical-ddd/nx:domain` writes it.
+
+**Where it is enabled:** the `contracts` layer (`contracts`, `contracts-<platform>` and `libs/shared/contracts`); specs, `*.testing.*` files and ESLint configs are not checked.
+
+**What it leaves alone:** a role written as an `interface` (not the bullet), the kernel's bare `Facade`, a second facade token and a second `Core*Facade` class in one context (the workspace check's `one-facade-token-per-context` and `one-facade-class-per-context`), and a role with its own token (`@tactical-ddd/facade-role-without-token`).
+
+```ts
+// libs/orders/contracts/src/lib/interfaces/orders-facade.interface.ts
+export interface OrdersFacade {
+  // reported: TD-0002
+  list(): Query<Order[]>;
+}
+```
+
+```ts
+// libs/orders/contracts/src/lib/interfaces/orders-facade.interface.ts
+export type OrdersFacade = Facade<{
+  queries: { list(): Query<Order[]> };
+}>; // allowed
+```
+
+**Opting out:** set `'@tactical-ddd/facade-is-a-type-alias': 'off'` in the config block of the library concerned and record why in the workspace's `docs/adr/`. Never use an inline `eslint-disable` (TD-0028).
+
+### `@tactical-ddd/facade-role-without-token`
+
+A role of a facade carries no token of its own; only the facade carries `$`. It reports, with one message:
+
+- [TD-0002](https://github.com/kayun/tactical-ddd/blob/main/packages/nx/adr/TD-0002-facade-is-the-only-public-surface.md), Signals #6, its role clause: a role interface with its own token (`Symbol.for(` beside a role, or `<Role>.$`). A role is a type that a `<Name>Facade` alias intersects and that the same file declares. In such a file it reports a companion `const <Role> = { $: … }` (on its `$`), a `<Role>.$` member access, and every other `Symbol.for(…)` call except the facade's own `<Name>Facade.$`. Drop the role's token and inject `<Name>Facade.$` into a field typed by the role.
+
+**Where it is enabled:** the `contracts` layer (`contracts`, `contracts-<platform>` and `libs/shared/contracts`); specs, `*.testing.*` files and ESLint configs are not checked.
+
+**What it leaves alone:** the facade's own `<Name>Facade.$`, a file that declares no same-file role (the shared contracts, a facade without roles), a role imported from another file, a port's `$` token in `core` or `ports` (another layer), and a second facade token or a second `Core*Facade` class in one context (the workspace check's `one-facade-token-per-context` and `one-facade-class-per-context`).
+
+```ts
+// libs/orders/contracts/src/lib/interfaces/orders-facade.interface.ts
+export type OrdersCatalog = Facade<{ queries: { list(): Query<Order[]> } }>;
+export type OrdersCheckout = Facade<{ commands: { placeOrder(): Command } }>;
+export type OrdersFacade = OrdersCatalog & OrdersCheckout;
+export const OrdersCatalog = {
+  $: Symbol.for('orders/OrdersCatalog') as ServiceToken<OrdersCatalog>, // reported: TD-0002
+};
+```
+
+```ts
+// libs/orders/contracts/src/lib/interfaces/orders-facade.interface.ts
+export type OrdersFacade = OrdersCatalog & OrdersCheckout;
+export const OrdersFacade = {
+  $: Symbol.for('orders/OrdersFacade') as ServiceToken<OrdersFacade>, // allowed
+};
+```
+
+**Opting out:** set `'@tactical-ddd/facade-role-without-token': 'off'` in the config block of the library concerned and record why in the workspace's `docs/adr/`. Never use an inline `eslint-disable` (TD-0028).
+
 ### `@tactical-ddd/no-config-port-in-contracts`
 
 A config port is not declared in a `contracts` library. It reports, with one message:
@@ -117,6 +174,36 @@ import { AggregateRoot } from '@tactical-ddd/core'; // allowed
 ```
 
 **Opting out:** set `'@tactical-ddd/no-dev-time-import': 'off'` in the config block of the library concerned and record why in the workspace's `docs/adr/`. Never use an inline `eslint-disable` (TD-0028).
+
+### `@tactical-ddd/no-lifecycle-on-facade`
+
+A facade carries no lifecycle. It reports, with one message:
+
+- [TD-0017](https://github.com/kayun/tactical-ddd/blob/main/packages/nx/adr/TD-0017-inversify-is-the-container.md), Signals #12, its lint half: `initialize`, `start`, `stop`, `shutdown` or `dispose` declared on a `<Name>Facade` type, or on a role that the facade's alias intersects and that the same file declares. The members read are the declaration's own (a type literal, an interface body, a type literal of its intersection) and those of the `queries`, `watches` and `commands` groups of an inline `Facade<{…}>`; each is reported on its key. Start and stop the domain in `start<Name>` and the disposer it returns, which only `composition-root.ts` calls; a domain command that sounds like one is a facade command named for what it does.
+
+**Where it is enabled:** the `contracts` layer (`contracts`, `contracts-<platform>` and `libs/shared/contracts`); specs, `*.testing.*` files and ESLint configs are not checked.
+
+**What it leaves alone:** a role imported from another file and a named spec (`Facade<OrdersSpec>`), members nested deeper (a parameter or DTO field named `dispose`), names that only contain a lifecycle word (`restartDevice`, `start$`, `startedAt`), the same names on a type that is not a facade, and a facade token injected with a concrete class type (TD-0017 #12's other half, review).
+
+```ts
+// libs/orders/contracts/src/lib/interfaces/orders-facade.interface.ts
+export type OrdersFacade = Facade<{
+  commands: {
+    start(): Command; // reported: TD-0017
+  };
+}>;
+```
+
+```ts
+// libs/orders/contracts/src/lib/interfaces/orders-facade.interface.ts
+export type OrdersFacade = Facade<{
+  commands: {
+    restartDevice(): Command; // allowed
+  };
+}>;
+```
+
+**Opting out:** set `'@tactical-ddd/no-lifecycle-on-facade': 'off'` in the config block of the library concerned and record why in the workspace's `docs/adr/`. Never use an inline `eslint-disable` (TD-0028).
 
 ### `@tactical-ddd/no-reflect-metadata`
 

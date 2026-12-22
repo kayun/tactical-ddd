@@ -52,6 +52,14 @@ export const RULE_TABLE: Readonly<Record<string, RuleTableRow>> = {
     ],
     layers: ['contracts'],
   },
+  'facade-is-a-type-alias': {
+    cites: [{ record: 'TD-0002', signals: [6] }],
+    layers: ['contracts'],
+  },
+  'facade-role-without-token': {
+    cites: [{ record: 'TD-0002', signals: [6] }],
+    layers: ['contracts'],
+  },
   'no-config-port-in-contracts': {
     cites: [{ record: 'TD-0017', signals: [7] }],
     layers: ['contracts'],
@@ -71,6 +79,10 @@ export const RULE_TABLE: Readonly<Record<string, RuleTableRow>> = {
       'utils',
       'application',
     ],
+  },
+  'no-lifecycle-on-facade': {
+    cites: [{ record: 'TD-0017', signals: [12] }],
+    layers: ['contracts'],
   },
   'no-reflect-metadata': {
     cites: [{ record: 'TD-0017', signals: [8] }],
