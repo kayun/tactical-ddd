@@ -9,6 +9,7 @@ import { posix } from 'path';
 
 import {
   LibraryPlatform,
+  LibraryScope,
   LibraryType,
   type PlatformOption,
   platformOptionFromLibrary,
@@ -57,6 +58,17 @@ export interface ResolvedContext {
   features: ContextLibrary[];
   infrastructure: Partial<Record<PlatformOption, ContextLibrary>>;
 }
+
+/** The shared libraries an element generator imports from (CLAUDE §7). */
+export interface SharedKernel {
+  /** The `scope:shared` + `type:contracts` library. */
+  contracts?: ContextLibrary;
+  /** The platform-free `scope:shared` + `type:infrastructure` library. */
+  infrastructure?: ContextLibrary;
+}
+
+/** The command a caller names when a shared library it needs is missing. */
+export const SHARED_KERNEL_COMMAND = 'nx g @tactical-ddd/nx:shared-kernel';
 
 const LAYER_BY_TYPE_TAG: ReadonlyMap<string, ContextLayer> = new Map([
   [LibraryType.Contracts, 'contracts'],
@@ -150,6 +162,54 @@ export function resolveContext(tree: Tree, domain: string): ResolvedContext {
   };
 }
 
+/**
+ * Finds the shared `contracts` library and the platform-free shared
+ * `infrastructure` library by their tags (`scope:shared`, `type:*`, no
+ * `platform:*`), wherever they live (ADR-0015). Writes nothing and never
+ * throws: a field is absent when no project carries its tags, and the caller
+ * decides the error, naming {@link SHARED_KERNEL_COMMAND}.
+ */
+export function resolveSharedKernel(tree: Tree): SharedKernel {
+  const shared = [...getProjects(tree)]
+    .filter(([, config]) => (config.tags ?? []).includes(LibraryScope.Shared))
+    .sort(([a], [b]) => a.localeCompare(b));
+
+  const aliases = pathAliases(tree);
+  const kernel: SharedKernel = {};
+
+  for (const [project, config] of shared) {
+    const layer = layerOf(config);
+    if (
+      (layer !== 'contracts' && layer !== 'infrastructure') ||
+      platformOf(config) !== undefined
+    ) {
+      continue;
+    }
+
+    const owner = kernel[layer];
+    if (owner) {
+      warning(
+        `Projects "${owner.project}" and "${project}" are both tagged ` +
+          `"${LibraryScope.Shared}" and "type:${layer}" with no platform; ` +
+          `using "${owner.project}" (TD-0020 allows one library per layer).`,
+      );
+      continue;
+    }
+
+    kernel[layer] = describeLibrary(
+      tree,
+      undefined,
+      project,
+      config,
+      layer,
+      undefined,
+      aliases,
+    );
+  }
+
+  return kernel;
+}
+
 function layerOf(config: ProjectConfiguration): ContextLayer | undefined {
   for (const tag of config.tags ?? []) {
     const layer = LAYER_BY_TYPE_TAG.get(tag);
@@ -168,9 +228,13 @@ function platformOf(config: ProjectConfiguration): PlatformOption | undefined {
   return platform ? platformOptionFromLibrary(platform) : undefined;
 }
 
+/**
+ * One library as the element generators need it; `domain` is `undefined` for
+ * a shared library, which has no context module to look up.
+ */
 function describeLibrary(
   tree: Tree,
-  domain: string,
+  domain: string | undefined,
   project: string,
   config: ProjectConfiguration,
   layer: ContextLayer,
@@ -179,7 +243,10 @@ function describeLibrary(
 ): ContextLibrary {
   const sourceRoot = config.sourceRoot ?? joinPathFragments(config.root, 'src');
   const barrel = joinPathFragments(sourceRoot, 'index.ts');
-  const modulePath = modulePathOf(tree, domain, sourceRoot, layer, platform);
+  const modulePath =
+    domain === undefined
+      ? undefined
+      : modulePathOf(tree, domain, sourceRoot, layer, platform);
 
   return {
     project,

@@ -21,6 +21,14 @@ export interface ModuleBinding {
   call: string;
   /** The first argument of the `bind` call, e.g. `Foo.$` or `FooUseCase`. */
   token: string;
+  /**
+   * The class of `.to(<Target>)`, e.g. `AuthInterceptor`. When it is set,
+   * `present` requires the same `.to(<target>)` in the chain of the matching
+   * `bind(<token>)`, so a second class on a multi-bound token such as
+   * `HttpInterceptor.$` (TD-0027) is added; without it, the token alone
+   * decides (ADR-0014).
+   */
+  target?: string;
 }
 
 type EnsureTypescript = (typeof import('@nx/js/internal'))['ensureTypescript'];
@@ -94,7 +102,7 @@ export function addBinding(
     return 'unrecognised';
   }
 
-  if (hasBinding(ts, sourceFile, body, binding.token)) {
+  if (hasBinding(ts, sourceFile, body, binding.token, binding.target)) {
     return 'present';
   }
 
@@ -213,7 +221,8 @@ function findCallback(ts: Ts, sourceFile: SourceFile): Callback | undefined {
 
 /**
  * Whether the callback body holds a call `bind(<token>…)` or
- * `<x>.bind(<token>…)`. Comments are trivia, not nodes, so the commented
+ * `<x>.bind(<token>…)` and, when `target` is given, a `.to(<target>)` in the
+ * chain of that call. Comments are trivia, not nodes, so the commented
  * examples of the templates never match.
  */
 function hasBinding(
@@ -221,6 +230,7 @@ function hasBinding(
   sourceFile: SourceFile,
   body: Block,
   token: string,
+  target?: string,
 ): boolean {
   let found = false;
   const visit = (node: Node): void => {
@@ -236,7 +246,8 @@ function hasBinding(
       if (
         isBind &&
         first !== undefined &&
-        first.getText(sourceFile) === token
+        first.getText(sourceFile) === token &&
+        (target === undefined || chainBindsTo(ts, sourceFile, node, target))
       ) {
         found = true;
         return;
@@ -246,6 +257,47 @@ function hasBinding(
   };
   visit(body);
   return found;
+}
+
+/**
+ * Whether the method chain that starts at the `bind(…)` call `bind` holds a
+ * call `.to(<target>)`: each step is a property access on the previous call,
+ * itself called.
+ */
+function chainBindsTo(
+  ts: Ts,
+  sourceFile: SourceFile,
+  bind: Node,
+  target: string,
+): boolean {
+  let current: Node = bind;
+  for (;;) {
+    const access = current.parent;
+    if (
+      access === undefined ||
+      !ts.isPropertyAccessExpression(access) ||
+      access.expression !== current
+    ) {
+      return false;
+    }
+    const call = access.parent;
+    if (
+      call === undefined ||
+      !ts.isCallExpression(call) ||
+      call.expression !== access
+    ) {
+      return false;
+    }
+    const [first] = call.arguments;
+    if (
+      access.name.text === 'to' &&
+      first !== undefined &&
+      first.getText(sourceFile) === target
+    ) {
+      return true;
+    }
+    current = call;
+  }
 }
 
 /**

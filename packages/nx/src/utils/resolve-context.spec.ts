@@ -1,7 +1,11 @@
 import { type Tree, addProjectConfiguration, updateJson } from '@nx/devkit';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 
-import { resolveContext } from './resolve-context';
+import {
+  resolveContext,
+  resolveSharedKernel,
+  SHARED_KERNEL_COMMAND,
+} from './resolve-context';
 
 function addLibrary(
   tree: Tree,
@@ -268,5 +272,118 @@ describe('resolveContext', () => {
 
     expect(context.core.root).toBe('libs/sales/core');
     expect(context.core.importPath).toBe('@acme/sales-core');
+  });
+});
+
+describe('resolveSharedKernel', () => {
+  let tree: Tree;
+  let warn: jest.SpyInstance;
+
+  beforeEach(() => {
+    tree = createTreeWithEmptyWorkspace();
+    warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+  });
+
+  afterEach(() => {
+    warn.mockRestore();
+  });
+
+  it('finds both shared libraries by their tags at a non-standard path', () => {
+    addLibrary(tree, 'kernel-api', 'packages/kernel/api', [
+      'scope:shared',
+      'type:contracts',
+    ]);
+    tree.write(
+      'packages/kernel/api/package.json',
+      JSON.stringify({ name: '@acme/kernel-api' }),
+    );
+    addLibrary(tree, 'kernel-adapters', 'packages/kernel/adapters', [
+      'scope:shared',
+      'type:infrastructure',
+    ]);
+    updateJson(tree, 'tsconfig.base.json', (json) => {
+      json.compilerOptions.paths = {
+        '@acme/kernel-adapters': ['packages/kernel/adapters/src/index.ts'],
+      };
+      return json;
+    });
+
+    const kernel = resolveSharedKernel(tree);
+
+    expect(kernel.contracts).toEqual({
+      project: 'kernel-api',
+      layer: 'contracts',
+      root: 'packages/kernel/api',
+      sourceRoot: 'packages/kernel/api/src',
+      barrel: 'packages/kernel/api/src/index.ts',
+      importPath: '@acme/kernel-api',
+    });
+    expect(kernel.infrastructure).toEqual({
+      project: 'kernel-adapters',
+      layer: 'infrastructure',
+      root: 'packages/kernel/adapters',
+      sourceRoot: 'packages/kernel/adapters/src',
+      barrel: 'packages/kernel/adapters/src/index.ts',
+      importPath: '@acme/kernel-adapters',
+    });
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it('leaves contracts undefined when it is missing and still finds infrastructure', () => {
+    addLibrary(tree, 'shared-infrastructure', 'libs/shared/infrastructure', [
+      'scope:shared',
+      'type:infrastructure',
+    ]);
+
+    const kernel = resolveSharedKernel(tree);
+
+    expect(kernel.contracts).toBeUndefined();
+    expect(kernel.infrastructure?.project).toBe('shared-infrastructure');
+  });
+
+  it('does not take a platform shared infrastructure', () => {
+    addLibrary(
+      tree,
+      'shared-infrastructure-web',
+      'libs/shared/infrastructure-web',
+      ['scope:shared', 'type:infrastructure', 'platform:web'],
+    );
+
+    expect(resolveSharedKernel(tree).infrastructure).toBeUndefined();
+
+    addLibrary(tree, 'shared-infrastructure', 'libs/shared/infrastructure', [
+      'scope:shared',
+      'type:infrastructure',
+    ]);
+
+    expect(resolveSharedKernel(tree).infrastructure?.project).toBe(
+      'shared-infrastructure',
+    );
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it('keeps the first of two shared contracts and warns', () => {
+    addLibrary(tree, 'a-contracts', 'libs/a', [
+      'scope:shared',
+      'type:contracts',
+    ]);
+    addLibrary(tree, 'b-contracts', 'libs/b', [
+      'scope:shared',
+      'type:contracts',
+    ]);
+
+    expect(resolveSharedKernel(tree).contracts?.project).toBe('a-contracts');
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(String(warn.mock.calls[0][0])).toContain('TD-0020');
+  });
+
+  it("ignores a context's contracts and names the shared-kernel command", () => {
+    addLibrary(tree, 'sales-contracts', 'libs/sales/contracts', [
+      'domain:sales',
+      'type:contracts',
+    ]);
+
+    expect(resolveSharedKernel(tree)).toEqual({});
+    expect(SHARED_KERNEL_COMMAND).toBe('nx g @tactical-ddd/nx:shared-kernel');
   });
 });

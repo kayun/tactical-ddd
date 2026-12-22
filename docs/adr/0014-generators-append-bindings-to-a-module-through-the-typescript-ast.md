@@ -1,6 +1,6 @@
 # ADR-0014 — Generators append bindings to a module through the TypeScript AST and never rewrite it
 
-- **Status:** accepted
+- **Status:** accepted; the `target` rule (the presence check for a multi-bound token) is proposed
 - **Date:** 2026-12-22
 - **Scope:** how this repository's generators add a binding to a `*.module.ts` that already exists in a workspace: the helper `packages/nx/src/utils/module-bindings.ts`, every generator that calls it (the element generators — `use-case`, `port`, `adapter` and the ones after them) and their specs. The modules it edits are the ones the generators scaffold (`domain/files/core/src/lib/__name__-core.module.ts`, `domain/files/infrastructure/src/lib/__name__-infrastructure-__platform__.module.ts`, `domain/files/features/{react,vue,lit}/src/lib/__name__-features.module.ts`, `shared-kernel/files/infrastructure-platform/src/lib/shared-infrastructure-__platform__.module.ts`) after the team has edited them. Which module a binding belongs in and what it says is [TD-0017](../../packages/nx/adr/TD-0017-inversify-is-the-container.md) and [TD-0025](../../packages/nx/adr/TD-0025-a-port-and-its-adapter-have-one-placement-table.md), and is not restated here. A repository record: it describes how the generators are built and is not shipped to scaffolded workspaces
 
@@ -39,6 +39,7 @@ function addBinding(
     imports: ReadonlyArray<{ name: string; from: string }>;
     call: string; // e.g. 'bind(OrderRepository.$).to(HttpOrderRepository).inSingletonScope();'
     token: string; // e.g. 'PlaceOrderUseCase', 'OrderRepository.$'
+    target?: string; // e.g. 'AuthInterceptor'
   },
 ): BindingResult;
 ```
@@ -75,6 +76,15 @@ all-or-nothing edit.
 whose callee is `bind` or `<x>.bind` and whose first argument's text equals
 `token` (`Foo.$`, `FooUseCase`), the helper returns `present` and writes
 nothing; a rerun of an element generator leaves the module byte-identical.
+The match is by token alone unless the binding names a `target`. With
+`target`, `present` also needs a call `.to(<target>)` in the method chain of
+that `bind(<token>)` call (walked through the AST, each step a property access
+on the previous call); the same token chained to another class or to
+`toSelf()` does not count, and the binding is `added`. A generator that binds
+a multi-bound token — `HttpInterceptor.$`, which several interceptors share
+([TD-0027](../../packages/nx/adr/TD-0027-the-http-boundary-interceptors-by-multi-binding-and-one-http-error.md))
+— passes `target`, so a second interceptor in the same module is added and a
+rerun of either is `present`.
 
 **A missing binding is `added`, imports and statement together.** The
 statement is inserted after the last statement of the callback body, on its
@@ -131,7 +141,9 @@ by hand; on `added` and `present` it logs one info line with the result.
   type-checking afterwards, a callback whose parameter has another name
   getting the statement on that name, every earlier statement and the
   template's comments kept in order, a second run returning `present` with
-  the file byte-identical, an import already present not duplicated, and an
+  the file byte-identical, two `target`s on one token both `added` and a
+  rerun of each `present` with the file byte-identical, the same token
+  chained to another class `added`, an import already present not duplicated, and an
   unrecognised module leaving the files written, the module unchanged and a
   warn line with the `bind` statement.
 
@@ -149,6 +161,11 @@ by hand; on `added` and `present` it logs one info line with the result.
 - `import * as ts from 'typescript'` (or any `from 'typescript'`) in
   `packages/nx/src` outside a spec.
 - `ChangeType.Delete` in `module-bindings.ts`.
+- `addBinding` called with `token: 'HttpInterceptor.$'` (or another
+  multi-bound token) and no `target`.
+- `hasBinding` in `module-bindings.ts` that ignores `target`, or a `target`
+  check done with a regex or `.includes(` on a statement's text instead of the
+  `.to(…)` call in the chain.
 
 ## Related
 
@@ -156,4 +173,5 @@ by hand; on `added` and `present` it logs one info line with the result.
 - [TD-0017](../../packages/nx/adr/TD-0017-inversify-is-the-container.md) — the `ContainerModule` is where a library's bindings live, and each ends in `.inSingletonScope()`
 - [TD-0025](../../packages/nx/adr/TD-0025-a-port-and-its-adapter-have-one-placement-table.md) — which module a port's adapter is bound in
 - [TD-0007](../../packages/nx/adr/TD-0007-generators-own-scaffolding.md) — the helper is dev-time code in `packages/nx`
+- [TD-0027](../../packages/nx/adr/TD-0027-the-http-boundary-interceptors-by-multi-binding-and-one-http-error.md) — interceptors share the multi-bound `HttpInterceptor.$`, the reason for `target`
 - [ADR-0004](./0004-nx-range-is-widened-only-on-a-green-e2e-run.md) — the Nx range the `ensureTypescript` import has to cover

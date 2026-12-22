@@ -88,6 +88,19 @@ const PORT_TO_ADAPTER: ModuleBinding = {
   token: 'OrderRepository.$',
 };
 
+const interceptor = (name: string): ModuleBinding => ({
+  imports: [
+    { name: 'HttpInterceptor', from: '@tactical-ddd/core' },
+    { name, from: `./${name}` },
+  ],
+  call: `bind(HttpInterceptor.$).to(${name}).inSingletonScope();`,
+  token: 'HttpInterceptor.$',
+  target: name,
+});
+
+const AUTH_INTERCEPTOR = interceptor('AuthInterceptor');
+const TRACE_INTERCEPTOR = interceptor('TraceInterceptor');
+
 const ensureTypescript = loadEnsureTypescript();
 const ts = ensureTypescript();
 
@@ -539,6 +552,87 @@ export const m = new ContainerModule((options) => {
 
       expect(addBinding(tree, CORE_PATH, USE_CASE)).toBe('present');
       expect(read(CORE_PATH)).toBe(module);
+    });
+  });
+
+  describe('target (a multi-bound token, TD-0027)', () => {
+    it('adds two interceptors on HttpInterceptor.$, in order, importing the token once', () => {
+      expect(addBinding(tree, CORE_PATH, AUTH_INTERCEPTOR)).toBe('added');
+      expect(addBinding(tree, CORE_PATH, TRACE_INTERCEPTOR)).toBe('added');
+
+      const after = read(CORE_PATH);
+      expect(bindCalls(after)).toEqual([
+        'options.bind(OrdersDomain.$)',
+        'options.bind(HttpInterceptor.$)',
+        'options.bind(HttpInterceptor.$)',
+      ]);
+      expect(after.indexOf('.to(AuthInterceptor)')).toBeLessThan(
+        after.indexOf('.to(TraceInterceptor)'),
+      );
+      expect(
+        importsOf(after).filter(
+          (line) => line === 'HttpInterceptor from @tactical-ddd/core',
+        ),
+      ).toHaveLength(1);
+      expect(importsOf(after)).toEqual(
+        expect.arrayContaining([
+          'AuthInterceptor from ./AuthInterceptor',
+          'TraceInterceptor from ./TraceInterceptor',
+        ]),
+      );
+    });
+
+    it('finds the same interceptor twice and leaves the module byte-identical', () => {
+      expect(addBinding(tree, CORE_PATH, AUTH_INTERCEPTOR)).toBe('added');
+      expect(addBinding(tree, CORE_PATH, TRACE_INTERCEPTOR)).toBe('added');
+      const once = read(CORE_PATH);
+
+      expect(addBinding(tree, CORE_PATH, AUTH_INTERCEPTOR)).toBe('present');
+      expect(addBinding(tree, CORE_PATH, TRACE_INTERCEPTOR)).toBe('present');
+      expect(read(CORE_PATH)).toBe(once);
+    });
+
+    it('adds when the token is chained to another class or to itself', () => {
+      const module = `import { ContainerModule } from 'inversify';
+import { HttpInterceptor } from '@tactical-ddd/core';
+
+export const m = new ContainerModule((options) => {
+  options.bind(HttpInterceptor.$).to(TraceInterceptor).inSingletonScope();
+  options.bind(HttpInterceptor.$).toSelf();
+});
+`;
+      tree.write(CORE_PATH, module);
+
+      expect(addBinding(tree, CORE_PATH, AUTH_INTERCEPTOR)).toBe('added');
+      expect(bindCalls(read(CORE_PATH))).toHaveLength(3);
+    });
+
+    it('matches a nested bind chained to the target inside a block', () => {
+      const module = `import { ContainerModule } from 'inversify';
+
+export const m = new ContainerModule((options) => {
+  if (process.env['X']) {
+    options.bind(HttpInterceptor.$).to(AuthInterceptor).inSingletonScope();
+  }
+});
+`;
+      tree.write(CORE_PATH, module);
+
+      expect(addBinding(tree, CORE_PATH, AUTH_INTERCEPTOR)).toBe('present');
+      expect(read(CORE_PATH)).toBe(module);
+    });
+
+    it('keeps the token-only match when no target is given', () => {
+      const tokenOnly: ModuleBinding = {
+        imports: TRACE_INTERCEPTOR.imports,
+        call: TRACE_INTERCEPTOR.call,
+        token: TRACE_INTERCEPTOR.token,
+      };
+      expect(addBinding(tree, CORE_PATH, AUTH_INTERCEPTOR)).toBe('added');
+      const once = read(CORE_PATH);
+
+      expect(addBinding(tree, CORE_PATH, tokenOnly)).toBe('present');
+      expect(read(CORE_PATH)).toBe(once);
     });
   });
 
