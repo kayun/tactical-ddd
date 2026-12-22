@@ -7,6 +7,7 @@ You are an expert AI assistant specializing in Node.js, TypeScript, and the Nx e
 This repository is an Nx monorepo configured for publishing NPM packages. It strictly separates **Dev-Time** (generators/CLI tools) from **Run-Time** (application code/classes).
 
 - **`packages/nx`**: Contains all Nx generators (DevKit, AST manipulations, schema files, EJS templates). This is a `devDependency` for users.
+- **`packages/eslint-plugin`**: The `@tactical-ddd/*` ESLint rules (`@typescript-eslint/utils`, `eslint` as a peer). Dev-time, a `devDependency` for users; only `eslint.config.*` files import it. It imports no `@nx/*` and no `@tactical-ddd/*` package. `packages/nx` depends on it and imports only `@tactical-ddd/eslint-plugin/rule-table` (ADR-0013, ADR-0025).
 - **`packages/core`**: Contains framework-agnostic runtime TypeScript classes (e.g., Entity, AggregateRoot, DomainError). This is a `dependency` for users.
 - **`packages/react`** / **`packages/angular`**: Framework-specific bindings and adapters.
 

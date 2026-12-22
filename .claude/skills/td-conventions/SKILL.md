@@ -43,6 +43,14 @@ Paths that trigger a security review: `references/security-triggers.md`.
     migrations under `src/migrations`, helpers under `src/utils`
     (`eslint-module-boundaries.ts`, `*-runtime.ts`, `declared-packages.ts`),
     the records under `adr/` (shipped as a build asset). Jest, swc build.
+  - `eslint-plugin` (`packages/eslint-plugin`) — **dev-time**. ESLint rules
+    under `src/rules/<rule>.ts` with a spec next to each; helpers
+    `src/utils/create-rule.ts` (`createRule`, the TD-0028 message builder,
+    `RECORD_SLUGS`) and `src/utils/file-path.ts` (library, layer, platform,
+    spec/testing and composition-root classification of a file path);
+    `src/rule-table.ts` (`RULE_LAYERS`, `RULE_TABLE`), exported as
+    `./rule-table`; `test/rule-harness.spec.ts` checks `RECORD_SLUGS` against
+    `packages/nx/adr`. Default export `{ meta, rules }`. Jest, swc build.
   - `core` — **run-time**, framework-agnostic primitives in `src/lib`:
     `entity`, `value-object`, `aggregate-root`, `domain-error`, `use-case`,
     `repository`, `facade`, `loadable`, `subscribable`, `unsubscribe`,
@@ -72,6 +80,14 @@ Paths that trigger a security review: `references/security-triggers.md`.
 - `packages/nx/src` never imports `@tactical-ddd/core` at run time; it only
   writes the package name and version into templates and dependency lists
   (`utils/*-runtime.ts`, `declared-packages.ts`).
+- `packages/eslint-plugin/src` imports only `@typescript-eslint/utils`,
+  `eslint` types and its own files: no `@nx/*`, no `@tactical-ddd/*`; its
+  `dependencies` is `@typescript-eslint/utils` alone and `eslint` is a peer;
+  `src/rule-table.ts` imports nothing at run time (ADR-0013, ADR-0025).
+  `core`, `react`, `vue` and `lit` neither list nor import it. `packages/nx`
+  may depend on it and import only `@tactical-ddd/eslint-plugin/rule-table`,
+  only from `src/utils/lint-rules.ts`, once A4.7 writes that file (ADR-0025).
+  A scaffolded workspace imports it only from `eslint.config.*` (TD-0028).
 - `react`, `vue` and `lit` depend on `@tactical-ddd/core` and their framework,
   on nothing else, and hold no business logic. `lit` also peers on
   `@lit/context`, the one exception (ADR-0002).
