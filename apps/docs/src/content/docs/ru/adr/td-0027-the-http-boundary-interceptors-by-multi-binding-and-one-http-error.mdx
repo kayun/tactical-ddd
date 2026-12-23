@@ -337,7 +337,7 @@ Multi-внедрение возвращает привязки в том пор�
       'TD-0027: HttpInterceptor.$ is bound outside a core module and a composition root — bind a domain interceptor in its <name>-core.module.ts and a shared one in composition-root.ts',
   }}
 >
-  `bind(HttpInterceptor.$)` вне `libs/*/core/src/lib/*-core.module.ts` и Composition Root приложения.
+  `bind(HttpInterceptor.$)` вне `libs/*/core/src/lib/*-core.module.ts`, Composition Root приложения, спека и тестовой библиотеки.
 
   Перенести привязку: интерсептор домена — в его `<name>-core.module.ts`, общий — в `composition-root.ts`.
 </Signal>

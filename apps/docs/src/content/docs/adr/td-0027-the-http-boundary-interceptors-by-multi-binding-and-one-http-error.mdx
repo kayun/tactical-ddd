@@ -337,7 +337,7 @@ Violations come in four kinds. An interceptor is wired in the wrong place: attac
       'TD-0027: HttpInterceptor.$ is bound outside a core module and a composition root — bind a domain interceptor in its <name>-core.module.ts and a shared one in composition-root.ts',
   }}
 >
-  `bind(HttpInterceptor.$)` outside `libs/*/core/src/lib/*-core.module.ts` and an application's composition root.
+  `bind(HttpInterceptor.$)` outside `libs/*/core/src/lib/*-core.module.ts`, an application's composition root, a spec and a testing library.
 
   Move the binding: a domain interceptor to its `<name>-core.module.ts`, a shared one to `composition-root.ts`.
 </Signal>
