@@ -3,6 +3,7 @@ import {
   LINT_LAYERS,
   PLUGIN_NAMESPACE,
   PLUGIN_PACKAGE,
+  lintLayerOfTags,
   ruleKeysFor,
 } from './lint-rules';
 
@@ -61,5 +62,70 @@ describe('lint-rules', () => {
         expect(LINT_LAYERS).toContain(layer);
       }
     }
+  });
+
+  describe('lintLayerOfTags', () => {
+    const libraryLayers = LINT_LAYERS.filter(
+      (layer) => layer !== 'application',
+    );
+
+    it.each(libraryLayers.map((layer) => [layer]))(
+      'maps type:%s to its layer',
+      (layer) => {
+        expect(lintLayerOfTags([`type:${layer}`])).toBe(layer);
+      },
+    );
+
+    it('maps type:app to the application', () => {
+      expect(lintLayerOfTags(['type:app'])).toBe('application');
+    });
+
+    it('gives undefined for type:testing', () => {
+      expect(lintLayerOfTags(['type:testing'])).toBeUndefined();
+    });
+
+    it('gives undefined for an untagged project', () => {
+      expect(lintLayerOfTags([])).toBeUndefined();
+    });
+
+    it('gives undefined without a type tag', () => {
+      expect(lintLayerOfTags(['scope:shared'])).toBeUndefined();
+    });
+
+    it('gives undefined for an unknown type tag', () => {
+      expect(lintLayerOfTags(['type:foo'])).toBeUndefined();
+      expect(lintLayerOfTags(['type:application'])).toBeUndefined();
+    });
+
+    it('ignores scope, domain and platform tags beside the type tag', () => {
+      expect(
+        lintLayerOfTags(['scope:domain', 'domain:orders', 'type:core']),
+      ).toBe('core');
+      expect(
+        lintLayerOfTags([
+          'scope:domain',
+          'domain:orders',
+          'type:features',
+          'platform:web',
+        ]),
+      ).toBe('features');
+      expect(
+        lintLayerOfTags([
+          'scope:shared',
+          'type:infrastructure',
+          'platform:node',
+        ]),
+      ).toBe('infrastructure');
+      expect(lintLayerOfTags(['type:app', 'platform:web'])).toBe('application');
+    });
+
+    it('reaches every layer of the table from some type tag', () => {
+      const reached = new Set(
+        [...libraryLayers.map((layer) => `type:${layer}`), 'type:app'].map(
+          (tag) => lintLayerOfTags([tag]),
+        ),
+      );
+      expect(reached).toEqual(new Set(LINT_LAYERS));
+    });
   });
 });
