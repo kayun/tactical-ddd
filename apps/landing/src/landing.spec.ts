@@ -1,8 +1,14 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import * as path from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 import { LAYER_ROWS, LAYER_RULES } from './data/layers';
+import {
+  ELEMENT_GENERATORS,
+  GENERATOR_COMMANDS,
+  LINT_PLUGIN,
+  SKILLS,
+} from './data/tooling';
 
 const landingRoot = path.resolve(import.meta.dirname, '..');
 const workspaceRoot = path.resolve(landingRoot, '../..');
@@ -55,6 +61,129 @@ describe('@tactical-ddd/landing', () => {
       expect(png.subarray(1, 4).toString('latin1')).toBe('PNG');
       expect(png.readUInt32BE(16)).toBe(1200);
       expect(png.readUInt32BE(20)).toBe(630);
+    }
+  });
+});
+
+interface GeneratorSchema {
+  properties: Record<
+    string,
+    { enum?: string[]; $default?: { $source?: string; index?: number } }
+  >;
+  required?: string[];
+}
+
+interface ParsedCommand {
+  generator: string;
+  positional: string | undefined;
+  options: [string, string][];
+}
+
+const COMMAND_PATTERN =
+  /^nx g @tactical-ddd\/nx:([a-z-]+)(?: ([a-z0-9-]+))?((?: --[a-zA-Z]+=\S+)*)$/;
+
+const parseCommand = (command: string): ParsedCommand => {
+  const match = COMMAND_PATTERN.exec(command);
+  if (!match) {
+    throw new Error(`Cannot parse the generator command "${command}"`);
+  }
+  const [, generator, positional, rest] = match;
+  const options = (rest ?? '')
+    .trim()
+    .split(' ')
+    .filter((part) => part.length > 0)
+    .map((part): [string, string] => {
+      const [key, ...value] = part.slice(2).split('=');
+      return [key, value.join('=')];
+    });
+  return { generator, positional, options };
+};
+
+describe('data/tooling.ts', () => {
+  const nxRoot = path.join(workspaceRoot, 'packages/nx');
+  const skillsRoot = path.join(nxRoot, 'skills');
+
+  it.each(Object.entries(GENERATOR_COMMANDS))(
+    'shows `%s` with a generator and options its schema.json backs',
+    (key, command) => {
+      const { generators } = readJson<{ generators: Record<string, unknown> }>(
+        path.join(nxRoot, 'generators.json'),
+      );
+      expect(Object.keys(generators)).toContain(key);
+
+      const parsed = parseCommand(command);
+      expect(parsed.generator).toBe(key);
+
+      const schema = readJson<GeneratorSchema>(
+        path.join(nxRoot, 'src/generators', key, 'schema.json'),
+      );
+      const nameDefault = schema.properties['name']?.$default;
+      const positionalName =
+        nameDefault?.$source === 'argv' && nameDefault.index === 0;
+      if (parsed.positional !== undefined) {
+        expect(positionalName, `${key} takes no positional name`).toBe(true);
+      }
+
+      for (const [option, value] of parsed.options) {
+        const property = schema.properties[option];
+        expect(property, `--${option} of ${key}`).toBeDefined();
+        if (property?.enum) {
+          expect(property.enum, `--${option}=${value} of ${key}`).toContain(
+            value,
+          );
+        }
+      }
+
+      const given = new Set(parsed.options.map(([option]) => option));
+      if (parsed.positional !== undefined) {
+        given.add('name');
+      }
+      for (const required of schema.required ?? []) {
+        expect(given.has(required), `${key} requires --${required}`).toBe(true);
+      }
+    },
+  );
+
+  it('lists only element generators that have a command', () => {
+    for (const generator of ELEMENT_GENERATORS) {
+      expect(Object.keys(GENERATOR_COMMANDS)).toContain(generator);
+    }
+  });
+
+  it('names the lint plugin as its package.json does', () => {
+    const pkg = readJson<{ name: string }>(
+      path.join(workspaceRoot, 'packages/eslint-plugin/package.json'),
+    );
+    expect(LINT_PLUGIN).toBe(pkg.name);
+  });
+
+  it.each(SKILLS)('ships the skill %s with a SKILL.md', (skill) => {
+    expect(existsSync(path.join(skillsRoot, skill, 'SKILL.md'))).toBe(true);
+  });
+
+  it('lists every tactical-ddd-* skill in packages/nx/skills, no more and no fewer', () => {
+    const shipped = readdirSync(skillsRoot, { withFileTypes: true })
+      .filter(
+        (entry) =>
+          entry.isDirectory() && entry.name.startsWith('tactical-ddd-'),
+      )
+      .map((entry) => entry.name)
+      .sort();
+    expect([...SKILLS].sort()).toEqual(shipped);
+  });
+
+  it('re-runs the landing tests when a manifest these names come from changes', () => {
+    const pkg = readJson<{
+      nx?: { targets?: { test?: { inputs?: unknown[] } } };
+    }>(path.join(landingRoot, 'package.json'));
+    const inputs = pkg.nx?.targets?.test?.inputs;
+    for (const input of [
+      '{workspaceRoot}/packages/nx/generators.json',
+      '{workspaceRoot}/packages/nx/src/generators/*/schema.json',
+      '{workspaceRoot}/packages/eslint-plugin/package.json',
+      '{workspaceRoot}/packages/nx/skills/*/SKILL.md',
+    ]) {
+      expect(inputs).toContain(input);
     }
   });
 });

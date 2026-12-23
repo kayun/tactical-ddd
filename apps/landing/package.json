@@ -77,7 +77,11 @@
             "dependentTasksOutputFiles": "**/*.js",
             "transitive": true
           },
-          "{workspaceRoot}/apps/docs/src/content/docs/**/*.mdx"
+          "{workspaceRoot}/apps/docs/src/content/docs/**/*.mdx",
+          "{workspaceRoot}/packages/nx/generators.json",
+          "{workspaceRoot}/packages/nx/src/generators/*/schema.json",
+          "{workspaceRoot}/packages/eslint-plugin/package.json",
+          "{workspaceRoot}/packages/nx/skills/*/SKILL.md"
         ]
       },
       "dev": {
