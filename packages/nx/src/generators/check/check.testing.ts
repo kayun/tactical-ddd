@@ -1,6 +1,7 @@
 import { addProjectConfiguration, type Tree } from '@nx/devkit';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 
+import { CONTEXT_MAP_PATH } from '../../utils/context-map';
 import { compositionRootGenerator } from '../composition-root/composition-root';
 import { domainGenerator } from '../domain/domain';
 import { initGenerator } from '../init/init';
@@ -14,8 +15,9 @@ export const SCAFFOLDED_DOMAIN = 'orders';
 /**
  * The no-findings baseline every check spec starts from: an empty workspace
  * after `init` (which writes the shared kernel), a `orders` context with
- * contracts, core, ports and `infrastructure-node`, and the composition root
- * of the `shop` application. Install callbacks are not run, and console output
+ * contracts, core, ports and `infrastructure-node` with its row in
+ * `docs/context-map.md`, and the composition root of the `shop` application,
+ * tagged `platform:node`. Install callbacks are not run, and console output
  * of the generators is silenced while the tree is built.
  *
  * A spec that imports this stubs `prettier` with `jest.mock` (see
@@ -52,9 +54,14 @@ export async function scaffoldedTree(): Promise<Tree> {
       root: `apps/${SCAFFOLDED_APP}`,
       sourceRoot: `apps/${SCAFFOLDED_APP}/src`,
       projectType: 'application',
-      tags: ['type:app'],
+      tags: ['type:app', 'platform:node'],
     });
     await compositionRootGenerator(tree, { project: SCAFFOLDED_APP });
+    // The team's row for the one context (TD-0019): no generator writes it.
+    tree.write(
+      CONTEXT_MAP_PATH,
+      `${tree.read(CONTEXT_MAP_PATH, 'utf-8') ?? ''}| ${SCAFFOLDED_DOMAIN} | Taking and tracking orders | ${SCAFFOLDED_DOMAIN}-contracts, ${SCAFFOLDED_DOMAIN}-core, ${SCAFFOLDED_DOMAIN}-ports, ${SCAFFOLDED_DOMAIN}-infrastructure-node | ${SCAFFOLDED_APP} |\n`,
+    );
   } finally {
     log.mockRestore();
     warn.mockRestore();

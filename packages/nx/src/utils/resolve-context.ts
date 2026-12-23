@@ -83,7 +83,7 @@ const PLATFORM_TAGS: readonly LibraryPlatform[] =
   Object.values(LibraryPlatform);
 
 /** The root tsconfig files `@nx/js` registers path aliases in, in its order. */
-const ROOT_TSCONFIG_FILES = ['tsconfig.base.json', 'tsconfig.json'];
+export const ROOT_TSCONFIG_FILES = ['tsconfig.base.json', 'tsconfig.json'];
 
 /**
  * Finds the libraries of context `domain` by their tags (`domain:<name>`,
