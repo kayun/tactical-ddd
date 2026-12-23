@@ -14,6 +14,14 @@ The suite is being built out incrementally. Generators currently available:
 - [`shared-kernel`](#shared-kernel-generator) — scaffolds the Shared Kernel, the agnostic foundation reused by every other module.
 - [`domain`](#domain-generator) — scaffolds a bounded business domain (its `contracts`/`core`/`ui`/`features`/`infrastructure` layers) and wires up cross-domain isolation.
 - [`composition-root`](#composition-root-generator) — writes an application's composition root: the one inversify `Container` that loads every domain's modules.
+- [`use-case`](#use-case-generator) — adds a use case to a context's `core` and binds it in the core module.
+- [`port`](#port-generator) — adds a port (its type and `$` token) to a context, in the place its placement row names.
+- [`adapter`](#adapter-generator) — adds an adapter for an existing port and binds it in the module of the library it lives in.
+- [`resolver`](#resolver-generator) — adds an HTTP resolver for one endpoint to a context's `core`.
+- [`interceptor`](#interceptor-generator) — adds an HTTP interceptor to a context's `core` or to `shared/infrastructure`.
+- [`event`](#event-generator) — declares a fact in the publisher's contracts together with its first subscriber's handler.
+- [`check`](#check-generator) — reports, without writing anything, what no single file can decide; fails CI on a finding.
+- [`agents-context-sync`](#agents-context-sync-generator) — keeps the agent guides, the decision records and (optionally) the agent skills in the workspace in step with the installed plugin.
 
 ## Init Generator
 
@@ -418,6 +426,18 @@ nx migrate --run-migrations
 
 `0-6-0-boundaries-by-tags` removes `type:core` and `type:infrastructure` from the `type:features` constraint and `type:infrastructure` from the `type:core` constraint, adds the `type:app` constraint when it is missing and tags `type:app` on the applications that own a `src/composition-root.ts`. It adds the `type:ports` constraint when missing and appends `type:ports` to the `type:core`, `type:infrastructure`, `type:testing` and `type:app` lists without replacing them; it moves no port and logs where TD-0024 puts them — `libs/<context>/ports/src/lib/<x>.port.ts`, a library `nx g @tactical-ddd/nx:domain <context> --layers=ports` creates (ADR-0007). It then adds the `platform:web`/`native`/`node` constraints when missing, tags `platform:<p>` on `-node`/`-web`/`-native` libraries, on preset `ui`/`features` libraries and on classifiable composition-root apps, and adds the `node:*` block to the own ESLint config of every `platform:web` and `platform:native` project and every `type:core`, `type:contracts` and `type:ports` library (projects without one are logged). It never removes a tag, a second run changes nothing, and a workspace without a module boundary rule is skipped. Run `nx run-many -t lint` afterwards: an import of `core` or infrastructure from a `features` library is now an error. A composition root written before 0.6.0 is not rewritten — add the event bus lines by hand (see [Composition Root Generator](#composition-root-generator)).
 
+`0-6-0-lint-rules` applies [TD-0028](https://github.com/kayun/tactical-ddd/blob/main/packages/nx/adr/TD-0028-a-signal-one-file-decides-is-a-lint-rule.md) to an existing workspace: every library tagged `type:contracts`, `type:ports`, `type:core`, `type:ui`, `type:features`, `type:infrastructure` or `type:utils` and every `type:app` project gets its layer's `@tactical-ddd/*` keys as `'error'` in its own ESLint config, the root ESLint config registers the plugin under the `@tactical-ddd` namespace, and the root `package.json` declares `@tactical-ddd/eslint-plugin` in `devDependencies` when it is missing. A key that is already present, at any severity, is kept as written and logged; projects without their own ESLint config are logged. It runs after `0-6-0-boundaries-by-tags`, which tags `type:app` on composition-root applications, and a second run changes nothing. See [Lint rules](#lint-rules).
+
+`0-6-0-sync-agents-context` re-renders the agent guide, the library guides and the decision records, and re-copies the agent skills when a skills directory is recorded (see [Agents Context Sync Generator](#agents-context-sync-generator)).
+
+Run `nx run-many -t lint` after the migrations: the boundary changes above and the new `@tactical-ddd/*` rules may report code that passed before.
+
+## Lint rules
+
+`init`, `shared-kernel` and `domain` declare `@tactical-ddd/eslint-plugin` in the root `package.json`, register it in the root ESLint config under the `@tactical-ddd` namespace, and write each layer's `@tactical-ddd/*` rule keys as `'error'` into the own `eslint.config.*` of every library they create ([TD-0028](https://github.com/kayun/tactical-ddd/blob/main/packages/nx/adr/TD-0028-a-signal-one-file-decides-is-a-lint-rule.md), [ADR-0025](https://github.com/kayun/tactical-ddd/blob/main/docs/adr/0025-the-rule-table-lives-in-the-eslint-plugin-and-nx-imports-it.md)). Which keys a layer gets comes from the plugin's own rule table, so the plugin and the generators cannot disagree. A key that is already present keeps the severity the workspace gave it. How a workspace turns a rule off, and what the [`check`](#check-generator) generator reports about it, is set by TD-0028.
+
+The rules themselves — what each one reports, its options and the record it enforces — are documented in the [`@tactical-ddd/eslint-plugin` README](https://github.com/kayun/tactical-ddd/blob/main/packages/eslint-plugin/README.md).
+
 ## Domain Generator
 
 The `domain` generator scaffolds a single **bounded business domain** (e.g. `auth`, `payments`, `beneficiaries`) under `libs/[domain-name]/`. Each domain is isolated from every other domain and depends only on the Shared Kernel and — for collaboration — the **public contracts** of other domains.
@@ -564,6 +584,202 @@ For a React or React Native application the generator prints how to mount `DIPro
 | --------- | -------- | ------- | -------- | ---------------------------------------------------------------------------------------------------------------------------- |
 | `project` | `string` | —       | Yes      | The application project that owns the composition root. Passed as the first positional argument.                             |
 | `preset`  | `string` | `none`  | No       | Framework of the application, used only to print the mounting snippet. One of `none`, `react`, `react-native`, `vue`, `lit`. |
+
+## Use Case Generator
+
+The `use-case` generator adds one use case to a context's `core`: `application/use-cases/<name>.use-case.ts`, an `@injectable()` `UseCase`, and its spec, and binds the class to itself in `<name>CoreModule`. The use case is not exported from the barrel; the facade is the context's only public surface ([TD-0002](https://github.com/kayun/tactical-ddd/blob/main/packages/nx/adr/TD-0002-facade-is-the-only-public-surface.md)). The context's `core` library is found by its tags. An existing file is never overwritten.
+
+### Usage
+
+```bash
+nx g @tactical-ddd/nx:use-case place-order --domain=orders
+```
+
+### Options
+
+| Option   | Type     | Default | Required | Description                                                                               |
+| -------- | -------- | ------- | -------- | ----------------------------------------------------------------------------------------- |
+| `name`   | `string` | —       | Yes      | Use case name in kebab-case, e.g. `place-order`. Passed as the first positional argument. |
+| `domain` | `string` | —       | Yes      | Context (bounded context) name: the `domain:<name>` tag of its libraries.                 |
+
+## Port Generator
+
+The `port` generator adds a port — its type and its `$` token, nothing else — to a context, in the place the placement row of [TD-0025](https://github.com/kayun/tactical-ddd/blob/main/packages/nx/adr/TD-0025-a-port-and-its-adapter-have-one-placement-table.md) names ([ADR-0016](https://github.com/kayun/tactical-ddd/blob/main/docs/adr/0016-port-generator-takes-the-placement-row-and-creates-a-missing-ports-library.md)):
+
+- `--placement=core` (default) — `core/src/lib/application/ports/<name>.port.ts`.
+- `--placement=ports` — `ports/src/lib/<name>.port.ts`, exported from the `ports` barrel.
+- `--placement=config` — `ports/src/lib/<name>-config.port.ts`, exported from the `ports` barrel.
+
+`ports` and `config` create the context's `ports` library (through `domain --layers=ports`) when it is missing. The generator binds nothing — an adapter does that — and never overwrites a file.
+
+### Usage
+
+```bash
+nx g @tactical-ddd/nx:port payment-gateway --domain=payments --placement=ports
+```
+
+### Options
+
+| Option      | Type     | Default | Required | Description                                                                                                                                           |
+| ----------- | -------- | ------- | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `name`      | `string` | —       | Yes      | Port name in kebab-case, e.g. `payment-gateway`; for `config`, the name of what is configured (`payment` gives `payment-config.port.ts`). Positional. |
+| `domain`    | `string` | —       | Yes      | Context (bounded context) name: the `domain:<name>` tag of its libraries.                                                                             |
+| `placement` | `string` | `core`  | No       | Where the port is declared (TD-0025). One of `core`, `ports`, `config`.                                                                               |
+
+## Adapter Generator
+
+The `adapter` generator adds an adapter for a port that already exists and places it by that port's placement row ([TD-0025](https://github.com/kayun/tactical-ddd/blob/main/packages/nx/adr/TD-0025-a-port-and-its-adapter-have-one-placement-table.md), [ADR-0017](https://github.com/kayun/tactical-ddd/blob/main/docs/adr/0017-adapter-generator-places-an-adapter-by-the-placement-row-of-an-existing-port.md)):
+
+- for a `core` port (`--platform=core` or no `--platform`): `core/src/lib/infrastructure/adapters/<name>.adapter.ts`, bound in `<name>CoreModule`;
+- for a `ports` port (`--platform=node|web|native`): `infrastructure-<platform>/src/lib/<name>.adapter.ts`, bound in `<name><Platform>InfrastructureModule`; the `ports` package is declared in that library's manifest.
+
+The port must exist, and the infrastructure library is never created — run `domain --layers=infrastructure --platform=<platform>` first. An existing file is never overwritten and nothing is exported from a barrel.
+
+### Usage
+
+```bash
+nx g @tactical-ddd/nx:adapter stripe-payment-gateway --domain=payments --port=payment-gateway --platform=node
+```
+
+### Options
+
+| Option     | Type     | Default | Required | Description                                                                                                    |
+| ---------- | -------- | ------- | -------- | -------------------------------------------------------------------------------------------------------------- |
+| `name`     | `string` | —       | Yes      | Adapter name in kebab-case, e.g. `stripe-payment-gateway` (the file is `<name>.adapter.ts`). Positional.       |
+| `domain`   | `string` | —       | Yes      | Context (bounded context) name: the `domain:<name>` tag of its libraries.                                      |
+| `port`     | `string` | —       | Yes      | Kebab name of the existing port the adapter implements, e.g. `payment-gateway` (the `port` generator's name).  |
+| `platform` | `string` | —       | No       | Library the adapter lives in (TD-0025). One of `core`, `node`, `web`, `native`; omitted is the same as `core`. |
+
+## Resolver Generator
+
+The `resolver` generator adds an HTTP resolver for one endpoint to a context's `core` ([TD-0016](https://github.com/kayun/tactical-ddd/blob/main/packages/nx/adr/TD-0016-one-resolver-per-endpoint.md), [ADR-0020](https://github.com/kayun/tactical-ddd/blob/main/docs/adr/0020-resolver-generator-writes-a-core-resolver-port-and-its-http-resolver.md)):
+
+- `core/src/lib/application/ports/<name>.port.ts` — `type <Name>Port = Resolver<In, Out>` with placeholder `In`/`Out` types, and its `$` token;
+- `core/src/lib/infrastructure/resolvers/<name>.resolver.ts` — an `@injectable()` `HttpResolver` that takes `HttpTransport.$` from the shared contracts — and its spec, bound in `<name>CoreModule`.
+
+The shared contracts package is declared in the `core` manifest. It requires the [shared kernel](#shared-kernel-generator), never overwrites a file and exports nothing from the barrel.
+
+### Usage
+
+```bash
+nx g @tactical-ddd/nx:resolver sign-in --domain=auth
+```
+
+### Options
+
+| Option   | Type     | Default | Required | Description                                                                                                        |
+| -------- | -------- | ------- | -------- | ------------------------------------------------------------------------------------------------------------------ |
+| `name`   | `string` | —       | Yes      | Endpoint name in kebab-case, e.g. `sign-in` (the files are `<name>.port.ts` and `<name>.resolver.ts`). Positional. |
+| `domain` | `string` | —       | Yes      | Context (bounded context) name: the `domain:<name>` tag of its libraries.                                          |
+
+## Interceptor Generator
+
+The `interceptor` generator adds an HTTP interceptor; `--domain` decides where it goes ([TD-0027](https://github.com/kayun/tactical-ddd/blob/main/packages/nx/adr/TD-0027-the-http-boundary-interceptors-by-multi-binding-and-one-http-error.md), [ADR-0021](https://github.com/kayun/tactical-ddd/blob/main/docs/adr/0021-interceptor-generator-places-an-interceptor-by-its-domain-option.md)):
+
+- **with `--domain`**: `core/src/lib/infrastructure/interceptors/<name>.interceptor.ts`, an `@injectable()` `HttpInterceptor` that is not exported, and its spec, bound on `HttpInterceptor.$` in `<name>CoreModule`;
+- **without it (or with an empty answer)**: `shared/infrastructure/src/lib/<name>.interceptor.ts`, exported from the barrel. The generator does not edit the composition root; it logs the binding line to add there.
+
+It requires the [shared kernel](#shared-kernel-generator) and never overwrites a file.
+
+### Usage
+
+```bash
+nx g @tactical-ddd/nx:interceptor auth --domain=auth
+nx g @tactical-ddd/nx:interceptor request-id
+```
+
+### Options
+
+| Option   | Type     | Default | Required | Description                                                                                                                                  |
+| -------- | -------- | ------- | -------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `name`   | `string` | —       | Yes      | Interceptor name in kebab-case, e.g. `auth` (the file is `<name>.interceptor.ts`). Positional.                                               |
+| `domain` | `string` | —       | No       | Context whose `core` gets the interceptor. Omitted or empty: a shared interceptor in `shared/infrastructure`, bound by the composition root. |
+
+## Event Generator
+
+The `event` generator declares a fact together with its first subscriber ([TD-0022](https://github.com/kayun/tactical-ddd/blob/main/packages/nx/adr/TD-0022-one-event-bus-per-composition-root.md), [ADR-0023](https://github.com/kayun/tactical-ddd/blob/main/docs/adr/0023-event-generator-declares-a-contexts-fact-and-its-union-in-contracts.md)):
+
+- in the publisher's `contracts`: `events/<name>.event.ts` with the fact `DomainEvent<'<publisher>.<Fact>', …>` (placeholder payload) and the `<Publisher>Event` union — created with the first fact and extended through the AST — exported from the barrel;
+- in the subscriber's `core`: `application/event-handlers/<x>.event-handler.ts`, an `*EventHandler` whose `start()` returns `bus.on(…)`, and its spec, bound in `<subscriber>CoreModule` and started in `start<Subscriber>`.
+
+It declares the packages those files import and logs the `AppEvent` line to add to the composition root, which it does not edit. It requires both contexts and the [shared kernel](#shared-kernel-generator), and never overwrites a file.
+
+### Usage
+
+```bash
+nx g @tactical-ddd/nx:event order-placed --domain=orders --subscriber=billing --handler=issue-invoice
+```
+
+### Options
+
+| Option       | Type     | Default | Required | Description                                                                                                                                    |
+| ------------ | -------- | ------- | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| `name`       | `string` | —       | Yes      | The fact in kebab-case past tense, e.g. `order-placed` (the file is `contracts/src/lib/events/<name>.event.ts`). Positional.                   |
+| `domain`     | `string` | —       | Yes      | Context that publishes the fact: the `domain:<name>` tag of its libraries. The fact goes to its `contracts` library.                           |
+| `subscriber` | `string` | —       | Yes      | Context that reacts to the fact. Its `core` gets the event handler, its binding and its start.                                                 |
+| `handler`    | `string` | —       | No       | What the handler does, in kebab-case, e.g. `issue-invoice` (class `IssueInvoiceOn<Fact>EventHandler`). Omitted or empty: `<Fact>EventHandler`. |
+
+## Check Generator
+
+The `check` generator reports what no single file can decide ([TD-0029](https://github.com/kayun/tactical-ddd/blob/main/packages/nx/adr/TD-0029-the-workspace-check-reports-what-one-file-cannot-decide.md)); what one file decides is a [lint rule](#lint-rules). It reads the workspace and never writes. When it has findings it throws, so a CI step fails; use it in CI next to [`agents-context-sync --check`](#agents-context-sync-generator).
+
+- `--format=text` (default) prints one line per finding, then its fix.
+- `--format=json` prints one JSON document, `{ findings: [...] }`, on standard output for scripts and agents. Add `--quiet`: without it, `nx g` prints its own "Generating" line first.
+
+### Usage
+
+```bash
+nx g @tactical-ddd/nx:check
+nx g @tactical-ddd/nx:check --format=json --quiet
+```
+
+A finding id the workspace does not follow goes into the `skip` list of the check's generator defaults in `nx.json`. The team writes that list and records each id with its reason in the workspace's `docs/adr/`; no generator or migration writes it (TD-0029):
+
+```jsonc
+// nx.json
+{
+  "generators": {
+    "@tactical-ddd/nx:check": {
+      "skip": ["<finding-id>"],
+    },
+  },
+}
+```
+
+### Options
+
+| Option   | Type       | Default | Required | Description                                                                                                                                                |
+| -------- | ---------- | ------- | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `format` | `string`   | `text`  | No       | How the findings are printed. One of `text`, `json`.                                                                                                       |
+| `skip`   | `string[]` | `[]`    | No       | Finding ids (the check column of the TD-0028 signal inventory) this workspace does not follow; a skipped id is not reported. Set in `nx.json` (see above). |
+
+## Agents Context Sync Generator
+
+The `agents-context-sync` generator keeps the files written for AI agents in step with the installed plugin. [`init`](#init-generator) runs it, the `0-6-0-sync-agents-context` migration runs it again on upgrade, and it records its `adrDirectory`, `guide` and `skillsDirectory` in `nx.json` so later runs reuse them. Ownership of everything below follows [TD-0007](https://github.com/kayun/tactical-ddd/blob/main/packages/nx/adr/TD-0007-generators-own-scaffolding.md): the generator rewrites only what it marks as its own.
+
+- **Decision records** — the records shipped with this plugin are copied into `adrDirectory` (default `docs/adr/td`), stamped with the plugin version. The folder belongs to the generator: a record it no longer ships is removed.
+- **Root guide** — the architecture guide (`AGENTS.md`, `CLAUDE.md` when it is the only guide, or the file passed as `--guide`) gets a generated section between its `tactical-ddd:guide` markers and a pointer to the records. Text outside the markers is the team's.
+- **Library guides** — every library whose tags give a layer gets a guide at its root, rendered for that layer ([ADR-0031](https://github.com/kayun/tactical-ddd/blob/main/docs/adr/0031-library-guide-is-rendered-per-layer-from-tags-and-the-boundary-table.md)), named like the root guide when that is `AGENTS.md` or `CLAUDE.md` and `AGENTS.md` otherwise ([ADR-0032](https://github.com/kayun/tactical-ddd/blob/main/docs/adr/0032-a-custom-guide-name-gives-library-guides-named-agents-md.md)), and written only when the root guide carries the markers ([ADR-0033](https://github.com/kayun/tactical-ddd/blob/main/docs/adr/0033-library-guides-are-written-only-under-a-root-guide-with-the-guide-markers.md)).
+- **Agent skills** — with `--skillsDirectory` (e.g. `.claude/skills`), the skills shipped with this plugin are copied there as stamped `tactical-ddd-*` folders: `tactical-ddd-add-domain-object`, `tactical-ddd-add-port-and-adapter`, `tactical-ddd-add-remote-call`, `tactical-ddd-connect-contexts`, `tactical-ddd-fix-lint-finding`, `tactical-ddd-new-context` and `tactical-ddd-place`. Only the `tactical-ddd-*` folders belong to the generator: they are rewritten on every run and removed when no longer shipped, and every other folder and file in the directory is never read or written. When the directory changes, the `tactical-ddd-*` folders under the previously recorded one are removed. The path must lie inside the workspace. Without it, no skill is written.
+- **Drift check** — `--check` changes nothing and fails when a record, a guide section or (with a skills directory given or recorded) a skill is missing, out of date, edited or no longer shipped. Use it in CI.
+
+### Usage
+
+```bash
+nx g @tactical-ddd/nx:agents-context-sync --skillsDirectory=.claude/skills
+# in CI
+nx g @tactical-ddd/nx:agents-context-sync --check
+```
+
+### Options
+
+| Option            | Type      | Default       | Required | Description                                                                                                                                                                 |
+| ----------------- | --------- | ------------- | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `adrDirectory`    | `string`  | `docs/adr/td` | No       | Where the plugin's decision records are copied to. The folder is owned by the generator: files it no longer ships are removed.                                              |
+| `guide`           | `string`  | —             | No       | Path to an existing architecture guide to point at instead of the default. Library guides take its name when it is `AGENTS.md` or `CLAUDE.md`, and `AGENTS.md` otherwise.   |
+| `prefix`          | `string`  | —             | No       | Organization prefix used in the package-name examples of the guide's generated section, e.g. `@my-org`. When omitted, the prefix recorded in an existing section is reused. |
+| `skillsDirectory` | `string`  | —             | No       | Where the plugin's agent skills are copied to, relative to the workspace root (e.g. `.claude/skills`). Nothing is written without it. See above for what it owns.           |
+| `check`           | `boolean` | `false`       | No       | Report drift instead of fixing it; fails on any. Intended for CI.                                                                                                           |
 
 ## Troubleshooting
 

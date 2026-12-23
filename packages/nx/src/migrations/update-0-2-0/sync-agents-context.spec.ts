@@ -106,6 +106,8 @@ describe('0-2-0-sync-agents-context', () => {
       const { description } = generators['0-6-0-sync-agents-context'];
       expect(description).toMatch(/every library/);
       expect(description).toContain('tactical-ddd:guide markers');
+      expect(description).toMatch(/tactical-ddd-\*/);
+      expect(description).toMatch(/skills directory/);
     });
 
     it('restores a pointer someone removed from the guide', async () => {
