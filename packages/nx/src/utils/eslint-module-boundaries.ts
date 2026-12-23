@@ -270,6 +270,28 @@ function editDepConstraints(
 }
 
 /**
+ * The `depConstraints` of every root block that carries the
+ * `@nx/enforce-module-boundaries` rule, in config order, read through the
+ * `@nx/eslint` AST helpers; nothing is written. An empty list means the root
+ * config has no boundary rule; `undefined` that the workspace root has no
+ * supported ESLint config (e.g. `linter: none`).
+ */
+export function readDepConstraints(tree: Tree): DepConstraint[][] | undefined {
+  if (!isEslintConfigSupported(tree)) {
+    return undefined;
+  }
+
+  const blocks: DepConstraint[][] = [];
+  lintConfigHasOverride(tree, '', (override) => {
+    if (hasBoundaryRule(override)) {
+      blocks.push(parseRule(override).constraints);
+    }
+    return false;
+  });
+  return blocks;
+}
+
+/**
  * Extends the root `@nx/enforce-module-boundaries` rule with `constraints`
  * (ADR-0012): an entry whose source tag the rule has gains the tags it lacks,
  * any other is appended. Nothing is removed or replaced, so the tags and keys
@@ -793,6 +815,22 @@ export function applyNodeBuiltinsBlock(
   }
 
   return true;
+}
+
+/**
+ * Whether the project's supported ESLint config lacks the TD-0021 block that
+ * {@link applyNodeBuiltinsBlock} writes: no block over the project's sources
+ * with a `node:*` pattern. Read only; `false` when the project has no
+ * supported config, since there is nothing the block could go into.
+ */
+export function nodeBuiltinsBlockMissing(
+  tree: Tree,
+  projectRoot: string,
+): boolean {
+  return (
+    isEslintConfigSupported(tree, projectRoot) &&
+    !lintConfigHasOverride(tree, projectRoot, isNodeBuiltinsBlock)
+  );
 }
 
 /**

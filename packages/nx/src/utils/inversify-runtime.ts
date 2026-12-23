@@ -26,7 +26,7 @@ function declaredMajor(range: string): number | undefined {
 }
 
 /** Whether a declared range starts at a major the generated code compiles against. */
-function isSupportedRange(range: string): boolean {
+export function isSupportedRange(range: string): boolean {
   const major = declaredMajor(range);
   return major === undefined || major >= SUPPORTED_MAJOR;
 }

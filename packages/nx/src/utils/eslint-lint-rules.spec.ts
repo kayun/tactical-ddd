@@ -6,6 +6,9 @@ import type { Linter } from 'eslint';
 import {
   addLayerRuleKeys,
   hasTacticalPlugin,
+  offRuleKeys,
+  pluginNamespaceBindings,
+  presentRuleKeys,
   registerTacticalPlugin,
 } from './eslint-lint-rules';
 import {
@@ -366,5 +369,111 @@ export default [...baseConfig, { rules: { '${off}': 'off' } }];
       }),
     );
     expect(changedPaths(tree)).toEqual(before);
+  });
+});
+
+describe('pluginNamespaceBindings', () => {
+  let tree: Tree;
+
+  beforeEach(() => {
+    tree = createTreeWithEmptyWorkspace();
+  });
+
+  it('reads the binding registerTacticalPlugin writes', () => {
+    tree.write('eslint.config.mjs', ROOT_MJS);
+    registerTacticalPlugin(tree);
+
+    expect(pluginNamespaceBindings(tree)).toEqual([PLUGIN_PACKAGE]);
+  });
+
+  it.each([
+    [
+      'a default import in mjs',
+      'eslint.config.mjs',
+      `import tactical from '${PLUGIN_PACKAGE}';\nexport default [{ plugins: { '${PLUGIN_NAMESPACE}': tactical } }];\n`,
+      [PLUGIN_PACKAGE],
+    ],
+    [
+      'a require in cjs',
+      'eslint.config.cjs',
+      `const tactical = require('${PLUGIN_PACKAGE}');\nmodule.exports = [{ plugins: { '${PLUGIN_NAMESPACE}': tactical } }];\n`,
+      [PLUGIN_PACKAGE],
+    ],
+    [
+      'a local module',
+      'eslint.config.mjs',
+      `import * as local from './local-rules.mjs';\nexport default [{ plugins: { '${PLUGIN_NAMESPACE}': local } }];\n`,
+      ['./local-rules.mjs'],
+    ],
+    [
+      'an inline require',
+      'eslint.config.cjs',
+      `module.exports = [{ plugins: { '${PLUGIN_NAMESPACE}': require('./rules') } }];\n`,
+      ['./rules'],
+    ],
+    [
+      'a value it cannot trace',
+      'eslint.config.mjs',
+      `export default [{ plugins: { '${PLUGIN_NAMESPACE}': { rules: {} } } }];\n`,
+      [undefined],
+    ],
+  ])('reads %s', (_name, file, content, expected) => {
+    tree.write(file, content);
+
+    expect(pluginNamespaceBindings(tree)).toEqual(expected);
+    expect(tree.listChanges().map((change) => change.path)).toContain(file);
+  });
+
+  it('reads nothing from a legacy .eslintrc.json', () => {
+    tree.write(
+      '.eslintrc.json',
+      JSON.stringify({ plugins: ['@tactical-ddd'] }),
+    );
+
+    expect(pluginNamespaceBindings(tree)).toEqual([]);
+  });
+});
+
+describe('presentRuleKeys and offRuleKeys', () => {
+  let tree: Tree;
+  const off = `${PLUGIN_NAMESPACE}/a`;
+  const offTuple = `${PLUGIN_NAMESPACE}/b`;
+  const offZero = `${PLUGIN_NAMESPACE}/c`;
+  const on = `${PLUGIN_NAMESPACE}/d`;
+
+  beforeEach(() => {
+    tree = createTreeWithEmptyWorkspace();
+  });
+
+  it('reads every block of a flat config, with or without files', () => {
+    tree.write(
+      'eslint.config.mjs',
+      `export default [
+  { rules: { '${off}': 'off' } },
+  { files: ['**/*.ts'], rules: { '${offTuple}': ['off', {}], '${offZero}': 0, '${on}': ['error'] } },
+];
+`,
+    );
+
+    expect([...presentRuleKeys(tree, '')].sort()).toEqual(
+      [off, offTuple, offZero, on].sort(),
+    );
+    expect([...offRuleKeys(tree, '')].sort()).toEqual(
+      [off, offTuple, offZero].sort(),
+    );
+  });
+
+  it('reads the top-level rules and the overrides of a legacy config', () => {
+    process.env.ESLINT_USE_FLAT_CONFIG = 'false';
+    tree.write(
+      '.eslintrc.json',
+      JSON.stringify({
+        rules: { [off]: 'off' },
+        overrides: [{ files: ['*.ts'], rules: { [offTuple]: [0], [on]: 2 } }],
+      }),
+    );
+
+    expect([...offRuleKeys(tree, '')].sort()).toEqual([off, offTuple].sort());
+    expect(presentRuleKeys(tree, '').has(on)).toBe(true);
   });
 });

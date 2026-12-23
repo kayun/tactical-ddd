@@ -95,24 +95,33 @@ function flatConfigRegistersPlugin(
   return found;
 }
 
-/**
- * The keys of every `rules: { … }` object literal in a flat config, in any
- * block, with or without `files`.
- */
-function flatConfigRuleKeys(
+type TsNode = Parameters<Ts['forEachChild']>[0];
+
+function parseFlatConfig(
   ts: Ts,
   fileName: string,
   source: string,
-): Set<string> {
-  const sourceFile = ts.createSourceFile(
+): ReturnType<Ts['createSourceFile']> {
+  return ts.createSourceFile(
     fileName,
     source,
     ts.ScriptTarget.Latest,
     true,
     fileName.endsWith('.cjs') ? ts.ScriptKind.JS : ts.ScriptKind.TS,
   );
-  const keys = new Set<string>();
-  const visit = (node: Parameters<Ts['forEachChild']>[0]): void => {
+}
+
+/**
+ * Every property of every `rules: { … }` object literal in a flat config, in
+ * any block, with or without `files`: its key and its value node.
+ */
+function flatConfigRuleEntries(
+  ts: Ts,
+  fileName: string,
+  source: string,
+): Array<[string, TsNode]> {
+  const entries: Array<[string, TsNode]> = [];
+  const visit = (node: TsNode): void => {
     if (
       ts.isPropertyAssignment(node) &&
       (ts.isIdentifier(node.name) || ts.isStringLiteral(node.name)) &&
@@ -126,51 +135,118 @@ function flatConfigRuleKeys(
             ts.isIdentifier(property.name) ||
             ts.isNoSubstitutionTemplateLiteral(property.name))
         ) {
-          keys.add(property.name.text);
+          // A shorthand or method has no value literal: it reads as not off.
+          entries.push([
+            property.name.text,
+            ts.isPropertyAssignment(property) ? property.initializer : property,
+          ]);
         }
       }
     }
     ts.forEachChild(node, visit);
   };
-  visit(sourceFile);
-  return keys;
+  visit(parseFlatConfig(ts, fileName, source));
+  return entries;
 }
 
-const ruleKeysOf = (rules: unknown): string[] =>
-  typeof rules === 'object' && rules !== null ? Object.keys(rules) : [];
+/** Whether a flat-config rule value is `'off'`, `0`, or a list starting with one. */
+function isOffNode(ts: Ts, node: TsNode): boolean {
+  const severity =
+    ts.isArrayLiteralExpression(node) && node.elements.length > 0
+      ? node.elements[0]
+      : node;
+  return (
+    ((ts.isStringLiteral(severity) ||
+      ts.isNoSubstitutionTemplateLiteral(severity)) &&
+      severity.text === 'off') ||
+    (ts.isNumericLiteral(severity) && severity.text === '0')
+  );
+}
+
+/** Whether a JSON rule value is `'off'`, `0`, or a list starting with one. */
+const isOffValue = (value: unknown): boolean => {
+  const severity: unknown = Array.isArray(value) ? value[0] : value;
+  return severity === 'off' || severity === 0;
+};
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+/**
+ * Every rule of the ESLint config of `root`, in any block, as key → value: for
+ * a flat config each `rules` object, whether or not its block has `files`
+ * (the value is the AST node); for a legacy `.eslintrc.json` the top-level
+ * `rules` and each `overrides[].rules`. Empty when `root` has no config.
+ */
+function ruleEntries(
+  tree: Tree,
+  root: string,
+): Array<[string, { off: boolean }]> {
+  const { findEslintFile } = eslintConfigUtils();
+  const file = findEslintFile(tree, root);
+  if (file === null) {
+    return [];
+  }
+  const path = joinPathFragments(root, file);
+
+  if (FLAT_CONFIG_SUFFIXES.some((suffix) => file.endsWith(suffix))) {
+    const source = tree.read(path, 'utf-8');
+    if (source === null) {
+      return [];
+    }
+    const ts = loadEnsureTypescript()();
+    return flatConfigRuleEntries(ts, path, source).map(([key, node]) => [
+      key,
+      { off: isOffNode(ts, node) },
+    ]);
+  }
+
+  if (!file.endsWith('.json')) {
+    return [];
+  }
+  const config = readJson<{ rules?: unknown; overrides?: unknown }>(tree, path);
+  const overrides: unknown[] = Array.isArray(config.overrides)
+    ? config.overrides
+    : [];
+  return [
+    config.rules,
+    ...overrides.map((override) =>
+      typeof override === 'object' && override !== null && 'rules' in override
+        ? override.rules
+        : undefined,
+    ),
+  ].flatMap((rules) =>
+    isRecord(rules)
+      ? Object.entries(rules).map(
+          ([key, value]): [string, { off: boolean }] => [
+            key,
+            { off: isOffValue(value) },
+          ],
+        )
+      : [],
+  );
+}
 
 /**
  * Every rule key the ESLint config of `root` names, in any block: for a flat
  * config each `rules` object, whether or not its block has `files`; for a
  * legacy `.eslintrc.json` the top-level `rules` and each `overrides[].rules`.
  */
-function presentRuleKeys(tree: Tree, root: string): Set<string> {
-  const { findEslintFile } = eslintConfigUtils();
-  const file = findEslintFile(tree, root);
-  if (file === null) {
-    return new Set();
-  }
-  const path = joinPathFragments(root, file);
+export function presentRuleKeys(tree: Tree, root: string): Set<string> {
+  return new Set(ruleEntries(tree, root).map(([key]) => key));
+}
 
-  if (FLAT_CONFIG_SUFFIXES.some((suffix) => file.endsWith(suffix))) {
-    const source = tree.read(path, 'utf-8');
-    return source === null
-      ? new Set()
-      : flatConfigRuleKeys(loadEnsureTypescript()(), path, source);
-  }
-
-  const config = readJson<{ rules?: unknown; overrides?: unknown }>(tree, path);
-  const overrides: unknown[] = Array.isArray(config.overrides)
-    ? config.overrides
-    : [];
-  return new Set([
-    ...ruleKeysOf(config.rules),
-    ...overrides.flatMap((override) =>
-      typeof override === 'object' && override !== null && 'rules' in override
-        ? ruleKeysOf(override.rules)
-        : [],
-    ),
-  ]);
+/**
+ * The rule keys the ESLint config of `root` sets to `'off'` or `0` (bare or
+ * as the first element of a list) in any block, read like
+ * {@link presentRuleKeys}.
+ */
+export function offRuleKeys(tree: Tree, root: string): Set<string> {
+  return new Set(
+    ruleEntries(tree, root)
+      .filter(([, { off }]) => off)
+      .map(([key]) => key),
+  );
 }
 
 /**
@@ -203,6 +279,131 @@ export function hasTacticalPlugin(tree: Tree, root = ''): boolean {
     Array.isArray(plugins) &&
     (plugins.includes(PLUGIN_NAMESPACE) || plugins.includes(PLUGIN_PACKAGE))
   );
+}
+
+/**
+ * The module specifier each `plugins: { '@tactical-ddd': X }` entry of a flat
+ * config binds the namespace to, in source order: `X` read through
+ * `import X from`, `import * as X from`, a named import, `const X =
+ * require(…)` or `await import(…)` (`.default` included), or an inline
+ * `require(…)`/`import(…)`. An entry whose value cannot be traced to a module
+ * gives `undefined`.
+ */
+function flatConfigNamespaceBindings(
+  ts: Ts,
+  fileName: string,
+  source: string,
+): Array<string | undefined> {
+  const sourceFile = parseFlatConfig(ts, fileName, source);
+  const modules = new Map<string, string>();
+
+  const moduleOf = (node: TsNode): string | undefined => {
+    if (ts.isParenthesizedExpression(node) || ts.isAwaitExpression(node)) {
+      return moduleOf(node.expression);
+    }
+    if (ts.isPropertyAccessExpression(node) && node.name.text === 'default') {
+      return moduleOf(node.expression);
+    }
+    if (ts.isIdentifier(node)) {
+      return modules.get(node.text);
+    }
+    if (
+      ts.isCallExpression(node) &&
+      ((ts.isIdentifier(node.expression) &&
+        node.expression.text === 'require') ||
+        node.expression.kind === ts.SyntaxKind.ImportKeyword)
+    ) {
+      const [specifier] = node.arguments;
+      return specifier !== undefined && ts.isStringLiteralLike(specifier)
+        ? specifier.text
+        : undefined;
+    }
+    return undefined;
+  };
+
+  const collect = (node: TsNode): void => {
+    if (
+      ts.isImportDeclaration(node) &&
+      ts.isStringLiteral(node.moduleSpecifier)
+    ) {
+      const specifier = node.moduleSpecifier.text;
+      const clause = node.importClause;
+      if (clause?.name !== undefined) {
+        modules.set(clause.name.text, specifier);
+      }
+      const bindings = clause?.namedBindings;
+      if (bindings !== undefined && ts.isNamespaceImport(bindings)) {
+        modules.set(bindings.name.text, specifier);
+      } else if (bindings !== undefined) {
+        for (const element of bindings.elements) {
+          modules.set(element.name.text, specifier);
+        }
+      }
+    } else if (
+      ts.isVariableDeclaration(node) &&
+      ts.isIdentifier(node.name) &&
+      node.initializer !== undefined
+    ) {
+      const specifier = moduleOf(node.initializer);
+      if (specifier !== undefined) {
+        modules.set(node.name.text, specifier);
+      }
+    }
+    ts.forEachChild(node, collect);
+  };
+  collect(sourceFile);
+
+  const bindings: Array<string | undefined> = [];
+  const visit = (node: TsNode): void => {
+    if (
+      ts.isPropertyAssignment(node) &&
+      (ts.isIdentifier(node.name) || ts.isStringLiteral(node.name)) &&
+      node.name.text === 'plugins' &&
+      ts.isObjectLiteralExpression(node.initializer)
+    ) {
+      for (const property of node.initializer.properties) {
+        if (
+          ts.isPropertyAssignment(property) &&
+          ts.isStringLiteral(property.name) &&
+          property.name.text === PLUGIN_NAMESPACE
+        ) {
+          bindings.push(moduleOf(property.initializer));
+        }
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(sourceFile);
+  return bindings;
+}
+
+/**
+ * What each `@tactical-ddd` entry of the flat config of `root` (the workspace
+ * root by default) is bound to: the module specifier its value resolves to,
+ * or `undefined` when it cannot be traced (see
+ * {@link flatConfigNamespaceBindings}). Read only. Empty for a legacy
+ * `.eslintrc.json`, where ESLint resolves the namespace to its package by
+ * name, and when `root` has no supported config.
+ */
+export function pluginNamespaceBindings(
+  tree: Tree,
+  root = '',
+): ReadonlyArray<string | undefined> {
+  const { findEslintFile, isEslintConfigSupported } = eslintConfigUtils();
+  const file = isEslintConfigSupported(tree, root)
+    ? findEslintFile(tree, root)
+    : null;
+  if (
+    file === null ||
+    !FLAT_CONFIG_SUFFIXES.some((suffix) => file.endsWith(suffix))
+  ) {
+    return [];
+  }
+  const path = joinPathFragments(root, file);
+  const source = tree.read(path, 'utf-8');
+  return source === null
+    ? []
+    : flatConfigNamespaceBindings(loadEnsureTypescript()(), path, source);
 }
 
 /**

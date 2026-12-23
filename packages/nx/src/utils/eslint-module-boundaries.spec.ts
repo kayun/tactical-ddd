@@ -9,6 +9,8 @@ import {
   applyNodeBuiltinsBlockOrWarn,
   extendDepConstraints,
   MODULE_BOUNDARIES_RULE,
+  nodeBuiltinsBlockMissing,
+  readDepConstraints,
   updateDepConstraints,
   upgradeCoreLayerBlocks,
   type DepConstraint,
@@ -1333,5 +1335,65 @@ describe('applyNodeBuiltinsBlockOrWarn', () => {
         expect(tree.exists(PROJECT_CONFIG)).toBe(false);
       },
     );
+  });
+});
+
+describe('readDepConstraints', () => {
+  let tree: Tree;
+  const originalFlatConfig = process.env.ESLINT_USE_FLAT_CONFIG;
+
+  beforeEach(() => {
+    tree = createTreeWithEmptyWorkspace();
+    process.env.ESLINT_USE_FLAT_CONFIG = 'false';
+  });
+
+  afterEach(() => {
+    restoreFlatConfigEnv(originalFlatConfig);
+  });
+
+  it('is undefined without a supported root config', () => {
+    expect(readDepConstraints(tree)).toBeUndefined();
+  });
+
+  it('reads the rows of every boundary block and writes nothing', () => {
+    seedLegacyConstraints(tree, [SHARED, DOMAIN]);
+    const before = tree.read('.eslintrc.json', 'utf-8');
+
+    expect(readDepConstraints(tree)).toEqual([[SHARED, DOMAIN]]);
+    expect(tree.read('.eslintrc.json', 'utf-8')).toBe(before);
+  });
+});
+
+describe('nodeBuiltinsBlockMissing', () => {
+  let tree: Tree;
+  const originalFlatConfig = process.env.ESLINT_USE_FLAT_CONFIG;
+  const PROJECT = 'libs/shop/features-web';
+
+  beforeEach(() => {
+    tree = createTreeWithEmptyWorkspace();
+    process.env.ESLINT_USE_FLAT_CONFIG = 'true';
+    tree.write('eslint.config.mjs', 'export default [];\n');
+    tree.write(
+      `${PROJECT}/eslint.config.mjs`,
+      "import baseConfig from '../../../eslint.config.mjs';\n\nexport default [...baseConfig];\n",
+    );
+  });
+
+  afterEach(() => {
+    restoreFlatConfigEnv(originalFlatConfig);
+  });
+
+  it('is true when the project config has no node:* block', () => {
+    expect(nodeBuiltinsBlockMissing(tree, PROJECT)).toBe(true);
+  });
+
+  it('is false after applyNodeBuiltinsBlock', () => {
+    applyNodeBuiltinsBlock(tree, PROJECT);
+
+    expect(nodeBuiltinsBlockMissing(tree, PROJECT)).toBe(false);
+  });
+
+  it('is false for a project without a config', () => {
+    expect(nodeBuiltinsBlockMissing(tree, 'libs/shop/ui-web')).toBe(false);
   });
 });

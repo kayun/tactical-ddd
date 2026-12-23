@@ -1,4 +1,6 @@
 import type { FindingFunction } from '../finding';
+import { eslintConfig } from './eslint-config';
+import { manifests } from './manifests';
 import { tagsAndPaths } from './tags-and-paths';
 
 /**
@@ -7,4 +9,8 @@ import { tagsAndPaths } from './tags-and-paths';
  * reports ids from the check column of the TD-0028 signal inventory and is
  * appended here.
  */
-export const FINDINGS: readonly FindingFunction[] = [tagsAndPaths];
+export const FINDINGS: readonly FindingFunction[] = [
+  tagsAndPaths,
+  eslintConfig,
+  manifests,
+];
