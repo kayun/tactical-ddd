@@ -1,3 +1,4 @@
+import { renderAllGroups } from '../../test/render-template.js';
 import { ruleTester } from '../../test/rule-tester.js';
 import { recordUrl } from '../utils/create-rule.js';
 import { noDevTimeImport } from './no-dev-time-import.js';
@@ -21,6 +22,8 @@ describe('no-dev-time-import', () => {
 
 ruleTester.run('no-dev-time-import', noDevTimeImport, {
   valid: [
+    // Every rendered template group with its option variants (ADR-0027).
+    ...renderAllGroups(),
     {
       filename: 'eslint.config.mjs',
       code: "import tacticalDdd from '@tactical-ddd/eslint-plugin';",

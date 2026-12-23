@@ -1,3 +1,4 @@
+import { renderAllGroups } from '../../test/render-template.js';
 import { ruleTester } from '../../test/rule-tester.js';
 import { recordUrl } from '../utils/create-rule.js';
 import { noReflectMetadata } from './no-reflect-metadata.js';
@@ -18,6 +19,8 @@ const error = { messageId: 'reflectMetadataImport' } as const;
 
 ruleTester.run('no-reflect-metadata', noReflectMetadata, {
   valid: [
+    // Every rendered template group with its option variants (ADR-0027).
+    ...renderAllGroups(),
     {
       filename: 'libs/orders/core/src/lib/application/x.ts',
       code: "import { injectable, inject } from 'inversify';",
