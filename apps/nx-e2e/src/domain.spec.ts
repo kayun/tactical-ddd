@@ -234,7 +234,7 @@ describe.each(WORKSPACE_TYPES)(
         expect(exports[0]).toContain('catalog-core.module');
       });
 
-      it('types the facade token with ServiceIdentifier', () => {
+      it('types the facade token with the kernel ServiceToken (TD-0017)', () => {
         const iface = readFileSync(
           join(
             libRoot('catalog', 'contracts'),
@@ -246,10 +246,11 @@ describe.each(WORKSPACE_TYPES)(
           'utf-8',
         );
 
-        expect(iface).toContain(
-          "import type { ServiceIdentifier } from 'inversify'",
+        expect(iface).toMatch(
+          /import type \{[^}]*\bServiceToken\b[^}]*\} from '@tactical-ddd\/core'/,
         );
-        expect(iface).toContain('as ServiceIdentifier<CatalogFacade>');
+        expect(iface).not.toContain("from 'inversify'");
+        expect(iface).toContain('as ServiceToken<CatalogFacade>');
       });
 
       it('declares the container in the workspace and the generated libraries', () => {
@@ -267,9 +268,9 @@ describe.each(WORKSPACE_TYPES)(
       });
 
       it('builds the generated contracts library, whose token is typed with the container', () => {
-        // The type-only `ServiceIdentifier` import has to resolve as well:
-        // inversify publishes an `exports` map only, which the classic `node`
-        // resolution of an integrated workspace cannot read (TS2307).
+        // The type-only `ServiceToken` import of the kernel has to resolve as
+        // well: the package publishes an `exports` map only, which the classic
+        // `node` resolution of an integrated workspace cannot read (TS2307).
         expect(ws.buildOutput(`${PREFIX}/catalog-contracts`)).toBe('');
       });
 
