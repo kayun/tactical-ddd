@@ -34,7 +34,7 @@ container.load(m);`;
 
 describe('module-spec-loads-its-sibling', () => {
   it('points its docs at TD-0017', () => {
-    expect(moduleSpecLoadsItsSibling.meta.docs.url).toBe(recordUrl('TD-0017'));
+    expect(moduleSpecLoadsItsSibling.meta.docs?.url).toBe(recordUrl('TD-0017'));
   });
 
   it('cites TD-0017 and no other record', () => {

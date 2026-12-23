@@ -43,7 +43,7 @@ const FORMS: readonly string[] = [
 
 describe('no-inline-disable', () => {
   it('points its docs at TD-0028', () => {
-    expect(noInlineDisable.meta.docs.url).toBe(recordUrl('TD-0028'));
+    expect(noInlineDisable.meta.docs?.url).toBe(recordUrl('TD-0028'));
   });
 
   it('declares one message for its one bullet', () => {

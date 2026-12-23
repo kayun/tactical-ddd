@@ -49,7 +49,7 @@ bind(MailerConfigPort.$).toConstantValue({ host: 'smtp' });`;
 
 describe('config-port-bound-by-root', () => {
   it('points its docs at TD-0025', () => {
-    expect(configPortBoundByRoot.meta.docs.url).toBe(recordUrl('TD-0025'));
+    expect(configPortBoundByRoot.meta.docs?.url).toBe(recordUrl('TD-0025'));
   });
 
   it.each(Object.entries(RECORD_OF))(

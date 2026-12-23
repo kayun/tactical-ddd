@@ -12,7 +12,7 @@ const reported = (source: string) =>
 
 describe('no-testing-import-in-source', () => {
   it('links its record', () => {
-    expect(noTestingImportInSource.meta.docs.url).toBe(recordUrl('TD-0023'));
+    expect(noTestingImportInSource.meta.docs?.url).toBe(recordUrl('TD-0023'));
   });
 
   it('cites TD-0023 and no other record', () => {

@@ -12,7 +12,7 @@ const reported = (source: string) =>
 
 describe('no-platform-reexport', () => {
   it('links its record', () => {
-    expect(noPlatformReexport.meta.docs.url).toBe(recordUrl('TD-0020'));
+    expect(noPlatformReexport.meta.docs?.url).toBe(recordUrl('TD-0020'));
   });
 
   it('cites TD-0020 and no other record', () => {

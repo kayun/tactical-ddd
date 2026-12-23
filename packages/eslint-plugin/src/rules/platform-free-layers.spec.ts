@@ -34,7 +34,7 @@ const portType = (name: string) =>
 
 describe('platform-free-layers', () => {
   it('links its first record', () => {
-    expect(platformFreeLayers.meta.docs.url).toBe(recordUrl('TD-0020'));
+    expect(platformFreeLayers.meta.docs?.url).toBe(recordUrl('TD-0020'));
   });
 
   it.each([

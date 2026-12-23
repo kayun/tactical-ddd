@@ -5,7 +5,7 @@ import { noDevTimeImport } from './no-dev-time-import.js';
 
 describe('no-dev-time-import', () => {
   it('points its docs at TD-0007', () => {
-    expect(noDevTimeImport.meta.docs.url).toBe(recordUrl('TD-0007'));
+    expect(noDevTimeImport.meta.docs?.url).toBe(recordUrl('TD-0007'));
   });
 
   it('names one record per message', () => {

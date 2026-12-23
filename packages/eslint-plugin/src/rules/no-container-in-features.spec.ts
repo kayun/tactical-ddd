@@ -13,7 +13,7 @@ const MODULE = 'libs/orders/features/src/lib/orders-features.module.ts';
 
 describe('no-container-in-features', () => {
   it('points its docs at TD-0017', () => {
-    expect(noContainerInFeatures.meta.docs.url).toBe(recordUrl('TD-0017'));
+    expect(noContainerInFeatures.meta.docs?.url).toBe(recordUrl('TD-0017'));
   });
 
   it('cites TD-0017 and no other record', () => {

@@ -54,7 +54,7 @@ const BOUND = { messageId: 'busBoundOutsideRoot' } as const;
 
 describe('one-event-bus', () => {
   it('points its docs at TD-0022', () => {
-    expect(oneEventBus.meta.docs.url).toBe(recordUrl('TD-0022'));
+    expect(oneEventBus.meta.docs?.url).toBe(recordUrl('TD-0022'));
   });
 
   it('declares one message per bullet', () => {

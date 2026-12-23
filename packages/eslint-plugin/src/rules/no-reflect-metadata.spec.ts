@@ -5,7 +5,7 @@ import { noReflectMetadata } from './no-reflect-metadata.js';
 
 describe('no-reflect-metadata', () => {
   it('points its docs at TD-0017', () => {
-    expect(noReflectMetadata.meta.docs.url).toBe(recordUrl('TD-0017'));
+    expect(noReflectMetadata.meta.docs?.url).toBe(recordUrl('TD-0017'));
   });
 
   it('cites TD-0017 and no other record', () => {

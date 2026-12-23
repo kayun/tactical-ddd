@@ -30,7 +30,7 @@ function error(token = "Symbol.for('orders/Facade')"): {
 
 describe('token-typed-as-service-token', () => {
   it('points its docs at TD-0017', () => {
-    expect(tokenTypedAsServiceToken.meta.docs.url).toBe(recordUrl('TD-0017'));
+    expect(tokenTypedAsServiceToken.meta.docs?.url).toBe(recordUrl('TD-0017'));
   });
 
   it('cites TD-0017 and no other record, with a reason', () => {
@@ -118,7 +118,7 @@ ruleTester.run('token-typed-as-service-token', tokenTypedAsServiceToken, {
     {
       filename: CONTRACTS,
       code: BARE,
-      errors: [{ message: message({ token: "Symbol.for('orders/Facade')" }) }],
+      errors: [error()],
     },
     {
       filename: PORTS,

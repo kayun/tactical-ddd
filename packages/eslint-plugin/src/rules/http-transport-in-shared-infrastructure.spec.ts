@@ -28,7 +28,7 @@ const error = (className: string, library: string) =>
 
 describe('http-transport-in-shared-infrastructure', () => {
   it('points its docs at TD-0026', () => {
-    expect(httpTransportInSharedInfrastructure.meta.docs.url).toBe(
+    expect(httpTransportInSharedInfrastructure.meta.docs?.url).toBe(
       recordUrl('TD-0026'),
     );
   });

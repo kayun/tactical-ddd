@@ -20,7 +20,7 @@ const unprefixed = (type: string, context = 'orders') =>
 
 describe('event-type-prefixed', () => {
   it('points its docs at TD-0022', () => {
-    expect(eventTypePrefixed.meta.docs.url).toBe(recordUrl('TD-0022'));
+    expect(eventTypePrefixed.meta.docs?.url).toBe(recordUrl('TD-0022'));
   });
 
   it('declares one message per bullet', () => {

@@ -33,7 +33,7 @@ export const make = (host: Host) => new InjectionController<OrdersFacade>(host, 
 
 describe('no-explicit-injection-type', () => {
   it('points its docs at TD-0017', () => {
-    expect(noExplicitInjectionType.meta.docs.url).toBe(recordUrl('TD-0017'));
+    expect(noExplicitInjectionType.meta.docs?.url).toBe(recordUrl('TD-0017'));
   });
 
   it('cites TD-0017 and no other record', () => {

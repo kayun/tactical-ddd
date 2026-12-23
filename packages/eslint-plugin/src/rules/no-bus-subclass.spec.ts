@@ -41,7 +41,7 @@ const widened = (method: string) =>
 
 describe('no-bus-subclass', () => {
   it('points its docs at TD-0022', () => {
-    expect(noBusSubclass.meta.docs.url).toBe(recordUrl('TD-0022'));
+    expect(noBusSubclass.meta.docs?.url).toBe(recordUrl('TD-0022'));
   });
 
   it('declares one message per clause of its bullet', () => {

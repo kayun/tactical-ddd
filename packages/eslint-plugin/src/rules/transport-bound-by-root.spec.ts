@@ -30,7 +30,7 @@ const error = (token: string) =>
 
 describe('transport-bound-by-root', () => {
   it('points its docs at TD-0026', () => {
-    expect(transportBoundByRoot.meta.docs.url).toBe(recordUrl('TD-0026'));
+    expect(transportBoundByRoot.meta.docs?.url).toBe(recordUrl('TD-0026'));
   });
 
   it('cites TD-0026 and no other record', () => {

@@ -27,7 +27,7 @@ const SHARED_INFRASTRUCTURE = renderGroup('shared-infrastructure');
 
 describe('interceptors-bound-by-the-module', () => {
   it('points its docs at TD-0027', () => {
-    expect(interceptorsBoundByTheModule.meta.docs.url).toBe(
+    expect(interceptorsBoundByTheModule.meta.docs?.url).toBe(
       recordUrl('TD-0027'),
     );
   });

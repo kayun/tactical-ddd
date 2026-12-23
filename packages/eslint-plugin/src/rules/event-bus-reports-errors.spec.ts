@@ -34,7 +34,7 @@ const EVENT_HANDLER_SPEC = renderGroup('event-handler-spec');
 
 describe('event-bus-reports-errors', () => {
   it('points its docs at TD-0022', () => {
-    expect(eventBusReportsErrors.meta.docs.url).toBe(recordUrl('TD-0022'));
+    expect(eventBusReportsErrors.meta.docs?.url).toBe(recordUrl('TD-0022'));
   });
 
   it('declares one message for its one bullet', () => {

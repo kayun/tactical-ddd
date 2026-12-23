@@ -63,7 +63,7 @@ const ELSEWHERE = [
 
 describe('no-boundary-rule-disable', () => {
   it('points its docs at TD-0006', () => {
-    expect(noBoundaryRuleDisable.meta.docs.url).toBe(recordUrl('TD-0006'));
+    expect(noBoundaryRuleDisable.meta.docs?.url).toBe(recordUrl('TD-0006'));
   });
 
   it('declares one message per bullet, under distinct ids', () => {

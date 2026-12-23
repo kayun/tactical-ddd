@@ -14,7 +14,7 @@ const RECORDS = {
 
 describe('contracts-types-only', () => {
   it('points its docs at TD-0001', () => {
-    expect(contractsTypesOnly.meta.docs.url).toBe(recordUrl('TD-0001'));
+    expect(contractsTypesOnly.meta.docs?.url).toBe(recordUrl('TD-0001'));
   });
 
   it.each(Object.entries(RECORDS))(

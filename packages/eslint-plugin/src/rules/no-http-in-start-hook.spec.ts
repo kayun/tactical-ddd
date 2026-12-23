@@ -34,7 +34,7 @@ export const startOrders = (container: Container): (() => void) => {
 
 describe('no-http-in-start-hook', () => {
   it('points its docs at TD-0017', () => {
-    expect(noHttpInStartHook.meta.docs.url).toBe(recordUrl('TD-0017'));
+    expect(noHttpInStartHook.meta.docs?.url).toBe(recordUrl('TD-0017'));
   });
 
   it('cites TD-0017 and TD-0027, one record per message', () => {

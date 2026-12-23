@@ -24,7 +24,7 @@ function error(layer: 'ports' | 'contracts'): {
 
 describe('no-resolver-port-outside-core', () => {
   it('points its docs at TD-0025', () => {
-    expect(noResolverPortOutsideCore.meta.docs.url).toBe(recordUrl('TD-0025'));
+    expect(noResolverPortOutsideCore.meta.docs?.url).toBe(recordUrl('TD-0025'));
   });
 
   it('cites TD-0025 and no other record, with a reason', () => {
@@ -102,12 +102,12 @@ ruleTester.run('no-resolver-port-outside-core', noResolverPortOutsideCore, {
     {
       filename: PORT,
       code: SIGN_IN,
-      errors: [{ message: message({ layer: 'ports' }) }],
+      errors: [error('ports')],
     },
     {
       filename: FACADE,
       code: SIGN_IN,
-      errors: [{ message: message({ layer: 'contracts' }) }],
+      errors: [error('contracts')],
     },
     {
       filename: 'libs/shared/contracts/src/lib/x.ts',

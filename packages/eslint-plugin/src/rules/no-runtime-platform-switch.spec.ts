@@ -13,7 +13,7 @@ const reported = (probe: string) =>
 
 describe('no-runtime-platform-switch', () => {
   it('links its record', () => {
-    expect(noRuntimePlatformSwitch.meta.docs.url).toBe(recordUrl('TD-0020'));
+    expect(noRuntimePlatformSwitch.meta.docs?.url).toBe(recordUrl('TD-0020'));
   });
 
   it('cites TD-0020 and no other record', () => {

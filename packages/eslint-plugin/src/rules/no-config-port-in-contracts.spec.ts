@@ -38,7 +38,7 @@ function error(
 
 describe('no-config-port-in-contracts', () => {
   it('points its docs at TD-0017', () => {
-    expect(noConfigPortInContracts.meta.docs.url).toBe(recordUrl('TD-0017'));
+    expect(noConfigPortInContracts.meta.docs?.url).toBe(recordUrl('TD-0017'));
   });
 
   it('cites TD-0017 and no other record, with a reason', () => {
@@ -127,14 +127,7 @@ ruleTester.run('no-config-port-in-contracts', noConfigPortInContracts, {
     {
       filename: FACADE,
       code: INTERFACE,
-      errors: [
-        {
-          message: message({
-            kind: 'the interface',
-            name: 'PaymentConfigPort',
-          }),
-        },
-      ],
+      errors: [error('the interface')],
     },
     { filename: FACADE, code: TYPE, errors: [error('the type')] },
     {

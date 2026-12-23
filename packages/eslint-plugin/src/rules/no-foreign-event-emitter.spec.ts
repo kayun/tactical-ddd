@@ -13,7 +13,7 @@ const foreign = (source: string) =>
 
 describe('no-foreign-event-emitter', () => {
   it('points its docs at TD-0022', () => {
-    expect(noForeignEventEmitter.meta.docs.url).toBe(recordUrl('TD-0022'));
+    expect(noForeignEventEmitter.meta.docs?.url).toBe(recordUrl('TD-0022'));
   });
 
   it('declares one message per bullet', () => {

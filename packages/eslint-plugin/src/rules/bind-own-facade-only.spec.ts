@@ -27,7 +27,7 @@ export function container(): Container {
 
 describe('bind-own-facade-only', () => {
   it('points its docs at TD-0017', () => {
-    expect(bindOwnFacadeOnly.meta.docs.url).toBe(recordUrl('TD-0017'));
+    expect(bindOwnFacadeOnly.meta.docs?.url).toBe(recordUrl('TD-0017'));
   });
 
   it('cites TD-0017 and no other record', () => {

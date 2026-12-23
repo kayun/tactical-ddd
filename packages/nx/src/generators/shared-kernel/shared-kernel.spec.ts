@@ -2625,7 +2625,10 @@ describe('shared-kernel generator', () => {
     });
 
     it('changes nothing on a second run', async () => {
-      const options = { ...baseOptions, platforms: ['web'] };
+      const options: SharedKernelGeneratorSchema = {
+        ...baseOptions,
+        platforms: ['web'],
+      };
       await sharedKernelGenerator(tree, options);
       const first = snapshot();
 

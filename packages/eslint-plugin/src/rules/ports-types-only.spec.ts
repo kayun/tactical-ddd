@@ -10,7 +10,7 @@ const RECORDS = {
 
 describe('ports-types-only', () => {
   it('points its docs at TD-0024', () => {
-    expect(portsTypesOnly.meta.docs.url).toBe(recordUrl('TD-0024'));
+    expect(portsTypesOnly.meta.docs?.url).toBe(recordUrl('TD-0024'));
   });
 
   it.each(Object.entries(RECORDS))(
@@ -167,7 +167,7 @@ ruleTester.run('ports-types-only', portsTypesOnly, {
     {
       filename: PORT,
       code: 'export class X {}',
-      errors: [{ message: message('codeInPorts', { construct: 'a class' }) }],
+      errors: [code('a class')],
     },
     {
       filename: PORT,
@@ -247,7 +247,7 @@ ruleTester.run('ports-types-only', portsTypesOnly, {
     {
       filename: PORT,
       code: "import type { ServiceIdentifier } from 'inversify';",
-      errors: [{ message: message('inversifyImport') }],
+      errors: [INVERSIFY],
     },
     {
       filename: PORT,

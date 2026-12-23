@@ -32,7 +32,7 @@ const inSave = (method: string) =>
 
 describe('no-bus-in-repository', () => {
   it('points its docs at TD-0015', () => {
-    expect(noBusInRepository.meta.docs.url).toBe(recordUrl('TD-0015'));
+    expect(noBusInRepository.meta.docs?.url).toBe(recordUrl('TD-0015'));
   });
 
   it('declares one message for its one bullet', () => {

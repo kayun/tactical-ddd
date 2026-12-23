@@ -15,7 +15,7 @@ export const container = new Container();`;
 
 describe('container-in-composition-root-only', () => {
   it('points its docs at TD-0017', () => {
-    expect(containerInCompositionRootOnly.meta.docs.url).toBe(
+    expect(containerInCompositionRootOnly.meta.docs?.url).toBe(
       recordUrl('TD-0017'),
     );
   });

@@ -34,7 +34,7 @@ function error(
 
 describe('token-key-names-its-owner', () => {
   it('points its docs at TD-0017', () => {
-    expect(tokenKeyNamesItsOwner.meta.docs.url).toBe(recordUrl('TD-0017'));
+    expect(tokenKeyNamesItsOwner.meta.docs?.url).toBe(recordUrl('TD-0017'));
   });
 
   it('cites TD-0017 and no other record, with a reason', () => {
@@ -117,14 +117,7 @@ ruleTester.run('token-key-names-its-owner', tokenKeyNamesItsOwner, {
     {
       filename: CONTRACTS,
       code: BARE,
-      errors: [
-        {
-          message: message({
-            key: 'ClockPort',
-            suggested: 'orders/ClockPort',
-          }),
-        },
-      ],
+      errors: [error('orders/ClockPort')],
     },
     {
       filename: SHARED_CONTRACTS,
