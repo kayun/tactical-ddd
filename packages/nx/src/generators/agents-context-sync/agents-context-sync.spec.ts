@@ -703,6 +703,58 @@ describe('agentsContextSyncGenerator', () => {
       ).rejects.toThrow('out of date');
     });
 
+    it('fails when a stamped copy was edited below an unchanged stamp', async () => {
+      await agentsContextSyncGenerator(tree);
+
+      const [first] = shippedRecords();
+      const path = `${TARGET}/${first}`;
+
+      tree.write(
+        path,
+        `${tree.read(path, 'utf-8') ?? ''}\nOur team rule: never call the api.\n`,
+      );
+
+      await expect(
+        agentsContextSyncGenerator(tree, { check: true }),
+      ).rejects.toThrow(`edited: ${path}`);
+    });
+
+    it('passes when a formatter only re-wrapped and re-punctuated a copy', async () => {
+      await agentsContextSyncGenerator(tree);
+
+      const [first] = shippedRecords();
+      const path = `${TARGET}/${first}`;
+      const [stamp, ...rest] = (tree.read(path, 'utf-8') ?? '').split('\n');
+
+      tree.write(
+        path,
+        [stamp, ...rest.map((line) => line.replace(/\*/g, '_') + '  ')].join(
+          '\n\n',
+        ),
+      );
+
+      await expect(
+        agentsContextSyncGenerator(tree, { check: true }),
+      ).resolves.toBeUndefined();
+    });
+
+    it('fails when the generated part of the guide was edited below an unchanged stamp', async () => {
+      await agentsContextSyncGenerator(tree);
+      const guide = tree.read('AGENTS.md', 'utf-8') ?? '';
+
+      tree.write(
+        'AGENTS.md',
+        guide.replace(
+          '<!-- tactical-ddd:guide:end -->',
+          'Our team rule: never call the api.\n<!-- tactical-ddd:guide:end -->',
+        ),
+      );
+
+      await expect(
+        agentsContextSyncGenerator(tree, { check: true }),
+      ).rejects.toThrow('edited: generated section of AGENTS.md');
+    });
+
     it('fails when a record the plugin dropped is still present', async () => {
       await agentsContextSyncGenerator(tree);
       tree.write(`${TARGET}/TD-9999-withdrawn.md`, 'stale');

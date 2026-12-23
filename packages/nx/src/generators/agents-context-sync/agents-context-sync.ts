@@ -93,40 +93,21 @@ const ADR_SOURCE_CANDIDATES = ['../../adr', '../../../adr'] as const;
  * The package's own files (records, guide template) are read through
  * `generateFiles` into a scratch tree, never with `fs`. `formatFiles` runs last,
  * as in every generator: a workspace formatter may reflow a record body, which is
- * why the stamps carry a digest of the source and `check` compares only them.
+ * why the stamps carry a digest of the source and `check` compares stamps
+ * exactly and bodies only by their words.
  */
 export async function agentsContextSyncGenerator(
   tree: Tree,
   options: AgentsContextSyncGeneratorSchema = {},
 ): Promise<void> {
-  const { source, version } = resolveAdrSource();
   const directory = options.adrDirectory ?? DEFAULT_ADR_DIRECTORY;
 
-  const records = [...readShippedFiles(source, {})]
-    .filter(([file]) => file.endsWith('.md') && !file.includes('/'))
-    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
-
-  if (records.length === 0) {
-    throw new Error(
-      `[tactical-ddd] no decision records found in ${source}. The plugin build is incomplete.`,
-    );
-  }
-
-  const expected = new Map(
-    records.map(([file, body]) => [
-      join(directory, file),
-      stampedRecord(body, file, version),
-    ]),
-  );
-
-  const stale = existingRecords(tree, directory).filter(
-    (path) => !expected.has(path),
-  );
-
   if (options.check) {
-    reportDrift(tree, expected, stale, directory, version, options);
+    reportDrift(tree, directory, options);
     return;
   }
+
+  const { expected, stale, version } = shippedRecords(tree, directory);
 
   for (const [path, content] of expected) {
     tree.write(path, content);
@@ -152,6 +133,42 @@ export async function agentsContextSyncGenerator(
   );
 
   await formatFiles(tree);
+}
+
+/**
+ * The stamped copies this release ships for `directory`, keyed by their path in
+ * the workspace, the copies already there that it no longer ships, and the
+ * plugin version that stamps them. Reads the tree and, through
+ * {@link ScratchTree}, the package's own records; writes nothing.
+ */
+function shippedRecords(
+  tree: Tree,
+  directory: string,
+): { expected: Map<string, string>; stale: string[]; version: string } {
+  const { source, version } = resolveAdrSource();
+
+  const records = [...readShippedFiles(source, {})]
+    .filter(([file]) => file.endsWith('.md') && !file.includes('/'))
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+
+  if (records.length === 0) {
+    throw new Error(
+      `[tactical-ddd] no decision records found in ${source}. The plugin build is incomplete.`,
+    );
+  }
+
+  const expected = new Map(
+    records.map(([file, body]) => [
+      join(directory, file),
+      stampedRecord(body, file, version),
+    ]),
+  );
+
+  const stale = existingRecords(tree, directory).filter(
+    (path) => !expected.has(path),
+  );
+
+  return { expected, stale, version };
 }
 
 /**
@@ -416,6 +433,16 @@ function digest(body: string): string {
   return `sha256:${createHash('sha256').update(body).digest('hex').slice(0, 12)}`;
 }
 
+/**
+ * The words of a markdown text, in order. A workspace formatter re-wraps lines,
+ * pads tables, swaps emphasis and list markers and escapes characters, but never
+ * changes a word, so two texts with the same words are the same rendering; a
+ * rule a team wrote into generated text adds words.
+ */
+function wordsOf(text: string): string {
+  return (text.match(/[\p{L}\p{N}]+/gu) ?? []).join(' ');
+}
+
 /** First line of a stamped copy, or `null` when the file is absent/unstamped. */
 function readStamp(tree: Tree, path: string): string | null {
   const content = tree.read(path, 'utf-8');
@@ -436,17 +463,27 @@ function existingRecords(tree: Tree, directory: string): string[] {
 }
 
 /**
- * Fails with every difference at once, so a CI run reports the whole gap rather
- * than the first file that happens to be sorted first.
+ * Every way the workspace's generated agent context differs from what this
+ * release renders, one line per problem, in a fixed order: the guide, its
+ * decision pointer and the stamp of its generated section, then each shipped
+ * record that is missing, unstamped, out of date or edited, then each copy no
+ * longer shipped. A stamp that differs from the one this release writes is
+ * "out of date"; a matching stamp over different words is "edited" (TD-0007:
+ * the next sync replaces the edit). Bodies are compared by their words only
+ * ({@link wordsOf}), so a workspace formatter that reflows, re-wraps or
+ * re-punctuates a body is not drift. An empty list means in sync.
+ *
+ * Pure: it only reads the tree (and the package's own records through
+ * {@link ScratchTree}) and never throws on drift, so `--check` and the
+ * workspace check share one definition of "stale". The context map is neither
+ * created nor reported.
  */
-function reportDrift(
+export function agentsContextDrift(
   tree: Tree,
-  expected: Map<string, string>,
-  stale: string[],
-  directory: string,
-  version: string,
-  options: AgentsContextSyncGeneratorSchema,
-): void {
+  options: AgentsContextSyncGeneratorSchema = {},
+): string[] {
+  const directory = options.adrDirectory ?? DEFAULT_ADR_DIRECTORY;
+  const { expected, stale, version } = shippedRecords(tree, directory);
   const problems: string[] = [];
   const guide = resolveGuide(tree, options);
 
@@ -463,10 +500,16 @@ function reportDrift(
     }
 
     if (section) {
-      const wanted = guideSection(version, section.prefix).split('\n', 1)[0];
+      const expectedSection = guideSection(version, section.prefix);
+      const wanted = expectedSection.split('\n', 1)[0];
 
       if (section.header !== wanted) {
         problems.push(`out of date: generated section of ${guide}`);
+      } else if (
+        wordsOf(content.slice(section.start, section.end)) !==
+        wordsOf(expectedSection)
+      ) {
+        problems.push(`edited: generated section of ${guide}`);
       }
     }
   }
@@ -483,12 +526,28 @@ function reportDrift(
 
     if (actual !== wanted) {
       problems.push(`out of date: ${path}`);
+    } else if (wordsOf(tree.read(path, 'utf-8') ?? '') !== wordsOf(content)) {
+      problems.push(`edited: ${path}`);
     }
   }
 
   for (const path of stale) {
     problems.push(`no longer shipped: ${path}`);
   }
+
+  return problems;
+}
+
+/**
+ * Fails with every difference at once, so a CI run reports the whole gap rather
+ * than the first file that happens to be sorted first.
+ */
+function reportDrift(
+  tree: Tree,
+  directory: string,
+  options: AgentsContextSyncGeneratorSchema,
+): void {
+  const problems = agentsContextDrift(tree, options);
 
   if (problems.length > 0) {
     throw new Error(
