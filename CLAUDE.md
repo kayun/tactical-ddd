@@ -24,7 +24,12 @@ When writing code for generators, you must adhere to the latest Nx paradigms (Pr
 
 ## 3. Generator Composition & UI
 
-- **Composition:** Do not duplicate code. If a framework-specific generator needs domain structures, it should programmatically invoke the base `domain` generator first.
+- **Composition:** Do not duplicate code. If a framework-specific generator needs domain structures, it should programmatically invoke the base `domain` generator first. Among the element generators, only `port` creates a library: a missing `ports` library, through `domain` ([ADR-0016](docs/adr/0016-port-generator-takes-the-placement-row-and-creates-a-missing-ports-library.md)).
+- **Element generators:** `use-case`, `port`, `adapter`, `resolver`, `interceptor` and `event` add files inside a layer that already exists ([TD-0007](packages/nx/adr/TD-0007-generators-own-scaffolding.md)); §7.4 lists what each writes.
+- **`check`:** reports what one file cannot decide and never writes ([TD-0029](packages/nx/adr/TD-0029-the-workspace-check-reports-what-one-file-cannot-decide.md)).
+- **`agents-context-sync`:** re-renders the agent context (records, the root guide section, library guides, skills); `--check` fails CI on drift (TD-0007).
+- **Add, never rewrite:** an element generator never overwrites a file and edits a workspace file (boundary rule, module, module spec) only by appending through the AST helpers ([ADR-0012](docs/adr/0012-generators-edit-the-boundary-rule-through-the-eslint-ast.md), [ADR-0014](docs/adr/0014-generators-append-bindings-to-a-module-through-the-typescript-ast.md)).
+- **Find by tags:** element generators find a context's libraries and the shared kernel only through `packages/nx/src/utils/resolve-context.ts` ([ADR-0015](docs/adr/0015-element-generators-locate-a-contexts-libraries-by-their-tags.md), [ADR-0019](docs/adr/0019-element-generators-locate-the-shared-kernel-by-its-tags.md)).
 - **Schema & UI:** Every generator must have a `schema.json` with `x-prompt` metadata to automatically build a graphical interface for Nx Console (JetBrains/VS Code). Keep property names camelCase and descriptions clear.
 
 ## 4. ESLint Module Boundaries
@@ -53,10 +58,13 @@ Platform tags (TD-0020, TD-0021):
 - Constraints, `notDependOnLibsWithTags` only (checked transitively): `platform:web` ↛ `platform:node`, `platform:native`; `platform:native` ↛ `platform:node`, `platform:web`; `platform:node` ↛ `platform:web`, `platform:native`. Each is added only when its source tag is missing, so a workspace's own extension of the entry (e.g. `bannedExternalImports`) is never replaced.
 - **`node:*` block**: Every `platform:web` and `platform:native` project, and every `type:core`, `type:contracts` and `type:ports` library (`domain` and `shared-kernel` write it on creation, the 0.6.0 migration on existing ones), with an ESLint config gets, in its own flat config and through the AST helpers, a `no-restricted-imports` block forbidding the `node:*` group on `**/*.{ts,tsx,js,jsx}` (specs and tests excluded). A project block that already sets `no-restricted-imports` gets `node:*` joined to its patterns, since in flat config the later block replaces the rule's options. In a `core` library, the TD-0004 layering blocks for the sources of `src/lib/domain/**` and `src/lib/application/**` carry `node:*` beside their own patterns, and neither set replaces the other; each layer's specs and tests have a layering block of their own without `node:*`. A Node built-in needed by browser or React Native code, or by a `core`, `contracts` or `ports` library, is not allowed: the code moves to a `-node` library behind a port in its context's `ports` or in `shared/contracts` (TD-0021).
 
+**Lint rules:** the root config registers `@tactical-ddd/eslint-plugin`, the dev-time package of §1, whose rules live only under `packages/eslint-plugin/src/rules/**` ([ADR-0013](docs/adr/0013-lint-rules-ship-as-their-own-eslint-plugin-package.md)). Each library's `eslint.config.*` holds the `@tactical-ddd/*` keys of its layer ([TD-0028](packages/nx/adr/TD-0028-a-signal-one-file-decides-is-a-lint-rule.md)). Generators and the 0.6.0 migration write those keys only through `packages/nx/src/utils/lint-rules.ts`, the one importer of `@tactical-ddd/eslint-plugin/rule-table` ([ADR-0025](docs/adr/0025-the-rule-table-lives-in-the-eslint-plugin-and-nx-imports-it.md)).
+
 ## 5. Testing
 
 - Every generator must have unit tests using `createTreeWithEmptyWorkspace()`.
 - Tests must verify file creation, tag assignment in `project.json`, and proper AST updates in `eslint.config.js` without writing to the physical disk.
+- An element generator that binds an element also adds its resolution to the module's existing `*.module.spec.ts` through `packages/nx/src/utils/module-spec-resolutions.ts`, so the module spec stays in step with the module; its spec asserts both on the tree ([ADR-0018](docs/adr/0018-libraries-without-a-spec-pass-with-no-tests.md), ADR-0014, [TD-0017](packages/nx/adr/TD-0017-inversify-is-the-container.md)).
 
 ## 6. Communication Style
 
@@ -132,6 +140,21 @@ Every business domain (bounded context, e.g. `auth`, `payments`, `beneficiaries`
 4. **Layout by Context**: Every directory directly under `libs/` is `shared` or a context name, which is the `domain:<name>` tag of every library below it. Library paths have exactly three segments (`libs/<context>/<layer>`, `libs/shared/<layer>`); a platform is a `-<platform>` suffix of the layer, never a folder (TD-0019, TD-0020).
 5. **Context Map**: `docs/context-map.md` is created once by `agents-context-sync`, with its header only, and never rewritten. Its rows — one per context — are kept by the team; no generator run, `domain` included, changes them (TD-0019).
 6. **File Roles**: Every file a template writes ends in a TD-0023 role suffix (`.interface.ts`, `.port.ts`, `.facade.ts`, `.use-case.ts`, `.module.ts`, `.adapter.ts`, `.testing.ts`, …) or is `index.ts`, `use-*.ts` or `.gitkeep`; generator specs assert it. The TD-0023 table is the default convention the generators write; a workspace may record its own scheme in its `docs/adr/`.
+
+### 7.4 Files inside a layer, agent context and the workspace check
+
+Element generators write these files inside an existing layer; a file written by hand in the same place stays valid (TD-0007 as amended for 0.6.0):
+
+- **`use-case`**: `core/src/lib/application/use-cases/<x>.use-case.ts` and its spec, bound in `<name>CoreModule`.
+- **`port`**: `core/src/lib/application/ports/<x>.port.ts`, or `ports/src/lib/<x>.port.ts` / `<x>-config.port.ts` ([ADR-0016](docs/adr/0016-port-generator-takes-the-placement-row-and-creates-a-missing-ports-library.md)).
+- **`adapter`**: `core/src/lib/infrastructure/adapters/<x>.adapter.ts` bound in `<name>CoreModule`, or `infrastructure-<platform>/src/lib/<x>.adapter.ts` bound in `<name><Platform>InfrastructureModule` ([ADR-0017](docs/adr/0017-adapter-generator-places-an-adapter-by-the-placement-row-of-an-existing-port.md)).
+- **`resolver`**: a port in `core/src/lib/application/ports/` and `core/src/lib/infrastructure/resolvers/<x>.resolver.ts` with its spec ([ADR-0020](docs/adr/0020-resolver-generator-writes-a-core-resolver-port-and-its-http-resolver.md)).
+- **`interceptor`**: `core/src/lib/infrastructure/interceptors/<x>.interceptor.ts` with `--domain`, otherwise `shared/infrastructure/src/lib/<x>.interceptor.ts` ([ADR-0021](docs/adr/0021-interceptor-generator-places-an-interceptor-by-its-domain-option.md)).
+- **`event`**: `contracts/src/lib/events/<x>.event.ts` in the publisher and `core/src/lib/application/event-handlers/<x>.event-handler.ts` in the subscriber ([ADR-0023](docs/adr/0023-event-generator-declares-a-contexts-fact-and-its-union-in-contracts.md)).
+
+- **Library guide**: a guide at the root of each tagged library, written by `domain`, `shared-kernel` and `agents-context-sync` ([ADR-0031](docs/adr/0031-library-guide-is-rendered-per-layer-from-tags-and-the-boundary-table.md), [ADR-0032](docs/adr/0032-a-custom-guide-name-gives-library-guides-named-agents-md.md), [ADR-0033](docs/adr/0033-library-guides-are-written-only-under-a-root-guide-with-the-guide-markers.md); TD-0007).
+- **Skills**: the `tactical-ddd-*` skill folders copied by `agents-context-sync --skillsDirectory`, which `init` asks for and records as the sync default ([ADR-0034](docs/adr/0034-init-asks-for-the-skills-directory-and-passes-it-to-agents-context-sync.md); TD-0007).
+- **Workspace check**: `npx nx g @tactical-ddd/nx:check` runs in CI beside `agents-context-sync --check` (TD-0029; finding ids [ADR-0030](docs/adr/0030-workspace-check-finding-ids-equal-the-check-column-of-the-td-0028-appendix.md)).
 
 ## graphify
 
