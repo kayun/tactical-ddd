@@ -54,6 +54,11 @@
       "factory": "./src/generators/event/event",
       "schema": "./src/generators/event/schema.json",
       "description": "Declare a fact with its first subscriber (TD-0022): in the publisher's contracts, events/<name>.event.ts with the fact DomainEvent<'<publisher>.<Fact>', …> (placeholder payload) and the <Publisher>Event union, created with the first fact and extended through the AST, exported from the barrel; in the subscriber's core, application/event-handlers/<x>.event-handler.ts (an *EventHandler whose start() returns bus.on(…)) and its spec, bound in <subscriber>CoreModule and started in start<Subscriber>. Declares the packages they import and logs the AppEvent line. Requires both contexts and the shared kernel; never overwrites a file or edits a composition root"
+    },
+    "check": {
+      "factory": "./src/generators/check/check",
+      "schema": "./src/generators/check/schema.json",
+      "description": "Report what one file cannot decide (TD-0029): reads the workspace and never writes; throws when it has findings, so a CI step fails; --format=json --quiet prints one JSON document and nothing else (without --quiet, nx g prints its own 'Generating' line first); skip ids under its nx.json generator defaults. Use it in CI like agents-context-sync --check"
     }
   }
 }

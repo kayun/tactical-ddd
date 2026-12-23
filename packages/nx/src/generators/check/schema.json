@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/schema",
+  "$id": "CheckGenerator",
+  "title": "Tactical DDD: Check Generator",
+  "type": "object",
+  "properties": {
+    "format": {
+      "type": "string",
+      "enum": ["text", "json"],
+      "default": "text",
+      "description": "How the findings are printed: text (one line per finding, then its fix) or json (one JSON document { findings: [...] } on standard output, for scripts and agents; run nx g @tactical-ddd/nx:check --format=json --quiet so nx prints nothing else).",
+      "x-prompt": {
+        "message": "How should the findings be printed?",
+        "type": "list",
+        "items": [
+          {
+            "value": "text",
+            "label": "text — one line per finding, with the fix command"
+          },
+          {
+            "value": "json",
+            "label": "json — one JSON document on stdout, for scripts and agents"
+          }
+        ]
+      }
+    },
+    "skip": {
+      "type": "array",
+      "items": { "type": "string" },
+      "default": [],
+      "description": "Finding ids (the check column of the TD-0028 signal inventory) this workspace does not follow. Set them in nx.json under generators[\"@tactical-ddd/nx:check\"].skip and record each one with its reason in the workspace's docs/adr/ (TD-0029). A skipped id is not reported."
+    }
+  },
+  "additionalProperties": false,
+  "required": []
+}
