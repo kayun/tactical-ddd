@@ -191,6 +191,24 @@ export const DEP_CONSTRAINTS: DepConstraint[] = [
 ];
 
 /**
+ * The per-domain silo the `domain` generator injects (TD-0003, TD-0006): a
+ * `domain:<name>` library depends only on its own domain, the shared kernel
+ * and the public contracts of any other domain, never their implementation.
+ * One definition for the generator and the library guides that render it.
+ */
+export function domainDepConstraint(name: string): DepConstraint {
+  const domainTag = `domain:${name}`;
+  return {
+    sourceTag: domainTag,
+    onlyDependOnLibsWithTags: [
+      domainTag,
+      LibraryScope.Shared,
+      LibraryType.Contracts,
+    ],
+  };
+}
+
+/**
  * Platform exclusion (TD-0021): a `platform:*` project never depends on a
  * project of another platform, directly or transitively. Only
  * `notDependOnLibsWithTags` — no `onlyDependOnLibsWithTags`, which would have

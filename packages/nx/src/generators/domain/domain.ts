@@ -40,6 +40,7 @@ import {
 import { platformFromPreset } from '../../utils/classify-app-platform';
 import {
   applyPortsDepConstraints,
+  domainDepConstraint,
   PLATFORM_DEP_CONSTRAINTS,
   extendBoundaryRule,
 } from '../init/module-boundaries';
@@ -670,14 +671,7 @@ export async function domainGenerator(
   // gets the full baseline table. No-op (with a warning) when there is no
   // ESLint config.
   const boundariesApplied = extendBoundaryRule(tree, [
-    {
-      sourceTag: domainTag,
-      onlyDependOnLibsWithTags: [
-        domainTag,
-        LibraryScope.Shared,
-        LibraryType.Contracts,
-      ],
-    },
+    domainDepConstraint(options.name),
     ...(wrotePlatformProject ? PLATFORM_DEP_CONSTRAINTS : []),
   ]);
 

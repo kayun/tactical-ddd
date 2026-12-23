@@ -9,6 +9,7 @@ import {
   PLATFORM_DEP_CONSTRAINTS,
   PORTS_DEP_CONSTRAINT,
   applyPortsDepConstraints,
+  domainDepConstraint,
   type DepConstraint,
 } from './module-boundaries';
 import { LibraryType } from '../../types';
@@ -165,6 +166,19 @@ describe('DEP_CONSTRAINTS (TD-0018)', () => {
         .sort();
       expect([...allowed].sort()).toEqual(expected);
     }
+  });
+});
+
+describe('domainDepConstraint (TD-0003)', () => {
+  it('confines domain:<name> to itself, the shared kernel and contracts', () => {
+    expect(domainDepConstraint('orders')).toEqual({
+      sourceTag: 'domain:orders',
+      onlyDependOnLibsWithTags: [
+        'domain:orders',
+        'scope:shared',
+        'type:contracts',
+      ],
+    });
   });
 });
 
