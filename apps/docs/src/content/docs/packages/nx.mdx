@@ -1,6 +1,6 @@
 ---
 title: '@tactical-ddd/nx'
-description: Dev-time Nx generators for scaffolding Bounded Contexts, Shared Kernel libraries, ESLint module boundaries, Inversify composition roots, and Architecture Decision Records.
+description: Dev-time Nx generators for scaffolding Bounded Contexts, Shared Kernel libraries, composition roots and the elements inside a context, plus the workspace check, the lint rules and the files kept for AI agents.
 ---
 
 `@tactical-ddd/nx` is the **dev-time** Nx plugin that scaffolds and enforces Tactical Domain-Driven Design inside your Nx monorepo (TD-0007). It never ships in your runtime bundle.
@@ -13,13 +13,20 @@ npm install -D @tactical-ddd/nx
 
 ## Available Generators
 
-| Generator             | Command                                            | Purpose                                                                                                                                                                                                                                                   |
-| --------------------- | -------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `init`                | `nx g @tactical-ddd/nx:init`                       | One-shot workspace bootstrap: generator defaults in `nx.json`, `@nx/enforce-module-boundaries` rules, Shared Kernel, and optional framework preset (`react`, `react-native`, `vue`, `lit`, `none`).                                                       |
-| `shared-kernel`       | `nx g @tactical-ddd/nx:shared-kernel`              | Scaffolds `libs/shared/{contracts,utils,infrastructure}` with the `HttpTransport` and `EventBus` contracts and, in a new `shared/infrastructure`, `FetchHttpTransport`, plus `infrastructure-<platform>` and `ui-<platform>` libraries for `--platforms`. |
-| `domain`              | `nx g @tactical-ddd/nx:domain <name>`              | Scaffolds a bounded business domain (`contracts`, `core`, `ui`, `features`, `infrastructure-<platform>`, `ports`), its Inversify `ContainerModule`s, and cross-domain ESLint isolation.                                                                   |
-| `composition-root`    | `nx g @tactical-ddd/nx:composition-root <project>` | Writes `apps/<project>/src/composition-root.ts` (`initAppContainer()`) creating the single Inversify `Container` (TD-0017) and `composition-root.spec.ts` beside a new root, and tags the app `type:app` + `platform:<p>`.                                |
-| `agents-context-sync` | `nx g @tactical-ddd/nx:agents-context-sync`        | Syncs every `TD-*` Architecture Decision Record in `packages/nx/adr` into `docs/adr/td` and wires `AGENTS.md` / `CLAUDE.md`.                                                                                                                              |
+| Generator             | Command                                                                          | Purpose                                                                                                                                                                                                                                                   |
+| --------------------- | -------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `init`                | `nx g @tactical-ddd/nx:init`                                                     | One-shot workspace bootstrap: generator defaults in `nx.json`, `@nx/enforce-module-boundaries` rules, Shared Kernel, and optional framework preset (`react`, `react-native`, `vue`, `lit`, `none`).                                                       |
+| `shared-kernel`       | `nx g @tactical-ddd/nx:shared-kernel`                                            | Scaffolds `libs/shared/{contracts,utils,infrastructure}` with the `HttpTransport` and `EventBus` contracts and, in a new `shared/infrastructure`, `FetchHttpTransport`, plus `infrastructure-<platform>` and `ui-<platform>` libraries for `--platforms`. |
+| `domain`              | `nx g @tactical-ddd/nx:domain <name>`                                            | Scaffolds a bounded business domain (`contracts`, `core`, `ui`, `features`, `infrastructure-<platform>`, `ports`), its Inversify `ContainerModule`s, and cross-domain ESLint isolation.                                                                   |
+| `composition-root`    | `nx g @tactical-ddd/nx:composition-root <project>`                               | Writes `apps/<project>/src/composition-root.ts` (`initAppContainer()`) creating the single Inversify `Container` (TD-0017) and `composition-root.spec.ts` beside a new root, and tags the app `type:app` + `platform:<p>`.                                |
+| `use-case`            | `nx g @tactical-ddd/nx:use-case <name> --domain=<context>`                       | Adds one use case to a context's `core` and binds it in the core module; the facade stays the only public surface (TD-0002).                                                                                                                              |
+| `port`                | `nx g @tactical-ddd/nx:port <name> --domain=<context>`                           | Adds a port (its type and `$` token) where its placement row says: `core`, the `ports` library, or a config port (TD-0025).                                                                                                                               |
+| `adapter`             | `nx g @tactical-ddd/nx:adapter <name> --domain=<context> --port=<port>`          | Adds an adapter for an existing port and binds it in the module of the library it lives in (TD-0025).                                                                                                                                                     |
+| `resolver`            | `nx g @tactical-ddd/nx:resolver <name> --domain=<context>`                       | Adds the resolver port and the `HttpResolver` of one endpoint to a context's `core` (TD-0016).                                                                                                                                                            |
+| `interceptor`         | `nx g @tactical-ddd/nx:interceptor <name> [--domain=<context>]`                  | Adds an HTTP interceptor to a context's `core`, or a shared one to `shared/infrastructure` (TD-0027).                                                                                                                                                     |
+| `event`               | `nx g @tactical-ddd/nx:event <name> --domain=<publisher> --subscriber=<context>` | Declares a fact in the publisher's `contracts` together with the first subscriber's handler (TD-0022).                                                                                                                                                    |
+| `check`               | `nx g @tactical-ddd/nx:check`                                                    | Reads the workspace, writes nothing, and reports what no single file can decide; fails CI on a finding (TD-0029).                                                                                                                                         |
+| `agents-context-sync` | `nx g @tactical-ddd/nx:agents-context-sync`                                      | Keeps the files written for AI agents in step with the installed plugin: the `TD-*` records, the root guide, a guide per library and, optionally, the agent skills.                                                                                       |
 
 ---
 
@@ -35,14 +42,15 @@ npx nx g @tactical-ddd/nx:init \
 
 ### Options
 
-| Option            | Type                                                          | Default       | Description                                                                                                             |
-| ----------------- | ------------------------------------------------------------- | ------------- | ----------------------------------------------------------------------------------------------------------------------- |
-| `prefix`          | `string`                                                      | —             | Organization scope prefix (e.g., `@my-org`).                                                                            |
-| `sharedDirectory` | `string`                                                      | `libs/shared` | Directory for the Shared Kernel libraries.                                                                              |
-| `linter`          | `'eslint' \| 'none'`                                          | —             | Linter used across generated libraries.                                                                                 |
-| `unitTestRunner`  | `'jest' \| 'vitest' \| 'none'`                                | —             | Unit test runner (`vue` and `lit` presets coerce to `vitest` or `none`).                                                |
-| `bundler`         | `'none' \| 'swc' \| 'tsc' \| 'rollup' \| 'vite' \| 'esbuild'` | `'none'`      | Library bundler.                                                                                                        |
-| `preset`          | `'none' \| 'react' \| 'react-native' \| 'vue' \| 'lit'`       | `'none'`      | Installs matching framework tooling and the `@tactical-ddd/react`, `@tactical-ddd/vue` or `@tactical-ddd/lit` bindings. |
+| Option            | Type                                                          | Default       | Description                                                                                                                                                                                                                                    |
+| ----------------- | ------------------------------------------------------------- | ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `prefix`          | `string`                                                      | —             | Organization scope prefix (e.g., `@my-org`).                                                                                                                                                                                                   |
+| `skillsDirectory` | `string`                                                      | —             | Directory, relative to the workspace root, the plugin's agent skills are copied into (e.g. `.claude/skills`). Passed to `agents-context-sync`, which records it in `nx.json` as its default (ADR-0034). Omitted or empty: no skill is written. |
+| `sharedDirectory` | `string`                                                      | `libs/shared` | Directory for the Shared Kernel libraries.                                                                                                                                                                                                     |
+| `linter`          | `'eslint' \| 'none'`                                          | —             | Linter used across generated libraries.                                                                                                                                                                                                        |
+| `unitTestRunner`  | `'jest' \| 'vitest' \| 'none'`                                | —             | Unit test runner (`vue` and `lit` presets coerce to `vitest` or `none`).                                                                                                                                                                       |
+| `bundler`         | `'none' \| 'swc' \| 'tsc' \| 'rollup' \| 'vite' \| 'esbuild'` | `'none'`      | Library bundler.                                                                                                                                                                                                                               |
+| `preset`          | `'none' \| 'react' \| 'react-native' \| 'vue' \| 'lit'`       | `'none'`      | Installs matching framework tooling and the `@tactical-ddd/react`, `@tactical-ddd/vue` or `@tactical-ddd/lit` bindings.                                                                                                                        |
 
 ---
 
@@ -119,17 +127,189 @@ The generator tags the application `type:app` and `platform:<platform>`, idempot
 
 ---
 
-## 5. `agents-context-sync` — Sync ADR Records & Agent Guide
+## 5. `use-case` — Use Case in a Context's `core`
 
 ```bash
-# Sync records into docs/adr/td and update AGENTS.md / CLAUDE.md
-npx nx g @tactical-ddd/nx:agents-context-sync --prefix=@my-org
+npx nx g @tactical-ddd/nx:use-case place-order --domain=orders
+```
 
-# Verify in CI that records have not drifted
+Writes `application/use-cases/<name>.use-case.ts` — an `@injectable()` class implementing `UseCase` — and its spec into the `core` library of the context, which it finds by its `domain:<name>` tag, and binds the class to itself in `<name>CoreModule`. The barrel does not export it: callers reach the use case through the facade ([TD-0002](../../adr/td-0002-facade-is-the-only-public-surface/)). An existing file is never overwritten.
+
+| Option   | Type     | Default | Description                                                  |
+| -------- | -------- | ------- | ------------------------------------------------------------ |
+| `name`   | `string` | —       | Use case name in kebab-case, e.g. `place-order`. Positional. |
+| `domain` | `string` | —       | Context name: the `domain:<name>` tag of its libraries.      |
+
+---
+
+## 6. `port` — Port by Its Placement Row
+
+```bash
+npx nx g @tactical-ddd/nx:port payment-gateway --domain=payments --placement=ports
+```
+
+Writes the port's type and its `$` token, and nothing else, in the place [TD-0025](../../adr/td-0025-a-port-and-its-adapter-have-one-placement-table/) gives its placement row (ADR-0016):
+
+- `core` (default) — `core/src/lib/application/ports/<name>.port.ts`;
+- `ports` — `ports/src/lib/<name>.port.ts`, exported from the `ports` barrel;
+- `config` — `ports/src/lib/<name>-config.port.ts`, exported from the `ports` barrel.
+
+For `ports` and `config` a missing `ports` library is created first, through `domain --layers=ports`. The port is not bound — binding is the adapter's job — and no file is overwritten.
+
+| Option      | Type     | Default | Description                                                                                                                           |
+| ----------- | -------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `name`      | `string` | —       | Port name in kebab-case, e.g. `payment-gateway`; for `config`, what is configured (`payment` → `payment-config.port.ts`). Positional. |
+| `domain`    | `string` | —       | Context name: the `domain:<name>` tag of its libraries.                                                                               |
+| `placement` | `string` | `core`  | One of `core`, `ports`, `config`.                                                                                                     |
+
+---
+
+## 7. `adapter` — Adapter for an Existing Port
+
+```bash
+npx nx g @tactical-ddd/nx:adapter stripe-payment-gateway --domain=payments --port=payment-gateway --platform=node
+```
+
+Places the adapter by the placement row of the port it implements ([TD-0025](../../adr/td-0025-a-port-and-its-adapter-have-one-placement-table/), ADR-0017):
+
+- a `core` port (`--platform=core`, or no `--platform`) — `core/src/lib/infrastructure/adapters/<name>.adapter.ts`, bound in `<name>CoreModule`;
+- a `ports` port (`--platform=node|web|native`) — `infrastructure-<platform>/src/lib/<name>.adapter.ts`, bound in `<name><Platform>InfrastructureModule`, with the `ports` package declared in that library's manifest.
+
+The port has to exist, and the infrastructure library is not created here: run `domain --layers=infrastructure --platform=<platform>` first. Nothing is exported from a barrel and no file is overwritten.
+
+| Option     | Type     | Default | Description                                                              |
+| ---------- | -------- | ------- | ------------------------------------------------------------------------ |
+| `name`     | `string` | —       | Adapter name in kebab-case; the file is `<name>.adapter.ts`. Positional. |
+| `domain`   | `string` | —       | Context name: the `domain:<name>` tag of its libraries.                  |
+| `port`     | `string` | —       | Kebab name of the existing port, as the `port` generator named it.       |
+| `platform` | `string` | —       | One of `core`, `node`, `web`, `native`; omitted is the same as `core`.   |
+
+---
+
+## 8. `resolver` — HTTP Resolver for One Endpoint
+
+```bash
+npx nx g @tactical-ddd/nx:resolver sign-in --domain=auth
+```
+
+Writes into the context's `core` ([TD-0016](../../adr/td-0016-one-resolver-per-endpoint/), ADR-0020):
+
+- `application/ports/<name>.port.ts` — `type <Name>Port = Resolver<In, Out>` with placeholder `In` and `Out`, and its `$` token;
+- `infrastructure/resolvers/<name>.resolver.ts` — an `@injectable()` `HttpResolver` that receives `HttpTransport.$` from the shared contracts — and its spec, bound in `<name>CoreModule`.
+
+The shared contracts package is declared in the `core` manifest. The Shared Kernel has to exist; nothing is exported from the barrel and no file is overwritten.
+
+| Option   | Type     | Default | Description                                                                                       |
+| -------- | -------- | ------- | ------------------------------------------------------------------------------------------------- |
+| `name`   | `string` | —       | Endpoint name in kebab-case; the files are `<name>.port.ts` and `<name>.resolver.ts`. Positional. |
+| `domain` | `string` | —       | Context name: the `domain:<name>` tag of its libraries.                                           |
+
+---
+
+## 9. `interceptor` — HTTP Interceptor
+
+```bash
+npx nx g @tactical-ddd/nx:interceptor auth --domain=auth
+npx nx g @tactical-ddd/nx:interceptor request-id
+```
+
+`--domain` decides where the interceptor goes ([TD-0027](../../adr/td-0027-the-http-boundary-interceptors-by-multi-binding-and-one-http-error/), ADR-0021):
+
+- with `--domain` — `core/src/lib/infrastructure/interceptors/<name>.interceptor.ts`, an `@injectable()` `HttpInterceptor` the barrel does not export, and its spec, bound on `HttpInterceptor.$` in `<name>CoreModule`;
+- without it, or with an empty answer — `shared/infrastructure/src/lib/<name>.interceptor.ts`, exported from the barrel. The composition root is not edited: the generator logs the binding line to add there.
+
+The Shared Kernel has to exist, and no file is overwritten.
+
+| Option   | Type     | Default | Description                                                                                                   |
+| -------- | -------- | ------- | ------------------------------------------------------------------------------------------------------------- |
+| `name`   | `string` | —       | Interceptor name in kebab-case; the file is `<name>.interceptor.ts`. Positional.                              |
+| `domain` | `string` | —       | Context whose `core` gets the interceptor. Omitted or empty: a shared interceptor the composition root binds. |
+
+---
+
+## 10. `event` — Fact and Its First Subscriber
+
+```bash
+npx nx g @tactical-ddd/nx:event order-placed --domain=orders --subscriber=billing --handler=issue-invoice
+```
+
+Declares a fact and wires its first subscriber ([TD-0022](../../adr/td-0022-one-event-bus-per-composition-root/), ADR-0023):
+
+- in the publisher's `contracts` — `events/<name>.event.ts` with the fact as `DomainEvent<'<publisher>.<Fact>', …>` (placeholder payload) and the `<Publisher>Event` union, created with the first fact and extended on later runs, both exported from the barrel;
+- in the subscriber's `core` — `application/event-handlers/<x>.event-handler.ts`, an `*EventHandler` whose `start()` returns `bus.on(…)`, and its spec, bound in `<subscriber>CoreModule` and started in `start<Subscriber>`.
+
+The packages those files import are declared. The composition root is not edited: the generator logs the `AppEvent` line to add there. Both contexts and the Shared Kernel have to exist, and no file is overwritten.
+
+| Option       | Type     | Default | Description                                                                                                      |
+| ------------ | -------- | ------- | ---------------------------------------------------------------------------------------------------------------- |
+| `name`       | `string` | —       | The fact in kebab-case, past tense, e.g. `order-placed`. Positional.                                             |
+| `domain`     | `string` | —       | Context that publishes the fact; its `contracts` library gets it.                                                |
+| `subscriber` | `string` | —       | Context that reacts to the fact; its `core` gets the handler, its binding and its start.                         |
+| `handler`    | `string` | —       | What the handler does, e.g. `issue-invoice` → `IssueInvoiceOn<Fact>EventHandler`. Omitted: `<Fact>EventHandler`. |
+
+---
+
+## 11. `check` — Workspace Check
+
+```bash
+npx nx g @tactical-ddd/nx:check
+npx nx g @tactical-ddd/nx:check --format=json --quiet
+```
+
+Reports what no single file can decide ([TD-0029](../../adr/td-0029-the-workspace-check-reports-what-one-file-cannot-decide/)); what one file decides is a [lint rule](../eslint-plugin/). It reads the workspace and never writes to it. With a finding it throws, so the CI step fails; run it in CI next to `agents-context-sync --check`.
+
+- `--format=text` (default) prints each finding on one line, followed by its fix.
+- `--format=json` prints one `{ findings: [...] }` document on standard output, for scripts and agents. Add `--quiet`, or `nx g` prints its own "Generating" line first.
+
+A finding id the workspace does not follow goes into the `skip` list of the check's defaults in `nx.json`, written by the team, with each id and its reason recorded in the workspace's `docs/adr/`. No generator or migration writes that list (TD-0029).
+
+```jsonc
+// nx.json
+{
+  "generators": {
+    "@tactical-ddd/nx:check": { "skip": ["<finding-id>"] },
+  },
+}
+```
+
+| Option   | Type       | Default | Description                                                                  |
+| -------- | ---------- | ------- | ---------------------------------------------------------------------------- |
+| `format` | `string`   | `text`  | One of `text`, `json`.                                                       |
+| `skip`   | `string[]` | `[]`    | Finding ids this workspace does not follow; set in `nx.json` as shown above. |
+
+---
+
+## 12. `agents-context-sync` — Records, Guides and Skills for AI Agents
+
+```bash
+# Sync the records and guides, and copy the agent skills
+npx nx g @tactical-ddd/nx:agents-context-sync --skillsDirectory=.claude/skills
+
+# In CI: fail when anything has drifted
 npx nx g @tactical-ddd/nx:agents-context-sync --check
 ```
 
-Each record copy and the guide's generated section — between the `<!-- tactical-ddd:guide:start … -->` and `<!-- tactical-ddd:guide:end -->` markers of `AGENTS.md` — carry the plugin version and a digest. A rerun, or `nx migrate` to a new release, rewrites both; text outside the markers is yours and is kept. `--prefix` may be omitted on a rerun: the prefix recorded in the section is reused. A guide written by an earlier release, before the markers existed, is brought under them once: an unedited one is replaced; one where you only appended your own sections after the generated text gets the generated part replaced and your sections kept verbatim after it. A guide edited inside the generated text is left as it is, with a hint naming the section and how to refresh it.
+Keeps everything written for AI agents in step with the installed plugin. `init` runs it, the `0-6-0-sync-agents-context` migration runs it again on upgrade, and it records `adrDirectory`, `guide` and `skillsDirectory` in `nx.json` so later runs reuse them. It rewrites only what it marks as its own ([TD-0007](../../adr/td-0007-generators-own-scaffolding/)).
+
+- **Decision records.** The `TD-*` records shipped with the plugin are copied into `adrDirectory` (default `docs/adr/td`), stamped with the plugin version. The folder belongs to the generator: a record no longer shipped is removed.
+- **Root guide.** `AGENTS.md` — or `CLAUDE.md` when it is the only guide, or the file passed as `--guide` — gets a generated section between its `<!-- tactical-ddd:guide:start … -->` and `<!-- tactical-ddd:guide:end -->` markers, stamped with the plugin version and a digest. Text outside the markers is yours and is kept. `--prefix` may be omitted on a rerun: the prefix recorded in the section is reused. A guide written before the markers existed is brought under them once: an unedited one is replaced; one where you only appended sections after the generated text keeps them verbatim after the new part. A guide edited inside the generated text is left alone, with a hint naming the section and how to refresh it.
+- **Library guides.** Every library whose tags give it a layer gets a guide at its root, rendered for that layer (ADR-0031). It is named like the root guide when that is `AGENTS.md` or `CLAUDE.md`, and `AGENTS.md` otherwise (ADR-0032), and it is written only while the root guide carries the markers (ADR-0033).
+- **Agent skills.** With `--skillsDirectory`, the skills shipped with the plugin are copied there as stamped `tactical-ddd-*` folders. Only those folders belong to the generator: they are rewritten on every run and removed when no longer shipped, and any other file or folder in the directory is never read or written. When the directory changes, the `tactical-ddd-*` folders under the previously recorded one are removed. The path must lie inside the workspace. Without the option no skill is written.
+- **Drift check.** `--check` changes nothing and fails when a record, a guide section or — with a skills directory given or recorded — a skill is missing, out of date, edited or no longer shipped.
+
+| Option            | Type      | Default       | Description                                                                                                                       |
+| ----------------- | --------- | ------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| `adrDirectory`    | `string`  | `docs/adr/td` | Where the records are copied. Owned by the generator.                                                                             |
+| `guide`           | `string`  | —             | An existing architecture guide to use instead of the default; library guides take its name when it is `AGENTS.md` or `CLAUDE.md`. |
+| `prefix`          | `string`  | —             | Organization prefix for the package-name examples of the guide section; reused from an existing section when omitted.             |
+| `skillsDirectory` | `string`  | —             | Where the agent skills are copied, relative to the workspace root (e.g. `.claude/skills`). Nothing is written without it.         |
+| `check`           | `boolean` | `false`       | Report drift instead of fixing it, and fail on any.                                                                               |
+
+---
+
+## Lint rules
+
+The generators that create a library or the application (`shared-kernel`, `domain`, `composition-root`) write that layer's `@tactical-ddd/*` rule keys as `'error'` into the project's own ESLint config, register [`@tactical-ddd/eslint-plugin`](../eslint-plugin/) in the root config and declare it in the root `devDependencies` when missing; `init` registers and declares it for a new workspace. A key that is already present keeps the severity the workspace gave it. How a rule is switched off is set by [TD-0028](../../adr/td-0028-a-signal-one-file-decides-is-a-lint-rule/); the rules, grouped by layer, are on the [plugin page](../eslint-plugin/).
 
 ---
 
@@ -148,6 +328,8 @@ nx migrate --run-migrations
 - A workspace without a module boundary rule is skipped with a warning.
 - A composition root written before 0.6.0 is not rewritten: add the `AppEvent` type and the event bus lines by hand.
 - Run `nx run-many -t lint` afterwards: an import of `core` or infrastructure from a `features` library is now an error.
+
+The same release adds `0-6-0-lint-rules`, which writes each layer's `@tactical-ddd/*` keys into an existing workspace, and `0-6-0-sync-agents-context`, which refreshes the records, guides and skills; [Upgrading to 0.6.0](../../upgrading-to-0-6-0/) has the details.
 
 See [Platform Layers](../../concepts/platform-layers/) and the [ADR reference](../../adr/) for TD-0018, TD-0020, TD-0021 and TD-0024.
 

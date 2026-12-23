@@ -175,6 +175,10 @@ export default defineConfig({
               slug: 'packages/nx',
             },
             {
+              label: '@tactical-ddd/eslint-plugin',
+              slug: 'packages/eslint-plugin',
+            },
+            {
               label: '@tactical-ddd/core',
               slug: 'packages/core',
             },

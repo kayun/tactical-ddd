@@ -28,6 +28,7 @@ const SECTIONS: { title: string; slugs: string[] }[] = [
     title: 'Packages',
     slugs: [
       'packages/nx',
+      'packages/eslint-plugin',
       'packages/core',
       'packages/react',
       'packages/vue',
