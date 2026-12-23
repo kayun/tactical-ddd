@@ -102,8 +102,8 @@
     "bundler": {
       "type": "string",
       "enum": ["none", "swc", "tsc", "rollup", "vite", "esbuild"],
-      "default": "tsc",
-      "description": "Which bundler to use? Defaults to 'tsc' per the Tactical DDD standard (all generated libraries are tsc-built)."
+      "default": "none",
+      "description": "Which bundler to use? Defaults to 'none': a context's libraries are internal and the application builds them, like the shared kernel (ADR-0037). Pick one only for a library you publish."
     }
   },
   "required": ["name", "directory", "layers", "linter", "prefix"]

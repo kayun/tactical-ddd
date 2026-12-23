@@ -528,8 +528,7 @@ nx g @tactical-ddd/nx:domain payments \
   --layers=contracts,core,features \
   --preset=react \
   --linter=eslint \
-  --unitTestRunner=jest \
-  --bundler=tsc
+  --unitTestRunner=jest
 ```
 
 ### Options
@@ -544,7 +543,7 @@ nx g @tactical-ddd/nx:domain payments \
 | `preset`         | `string`   | `none`           | No       | Framework preset for the `ui`/`features` layers. `react` uses `@nx/react` (web); `react-native` uses `@nx/react-native` (native); `vue` uses `@nx/vue` (web); `lit` uses `@nx/js` with the DOM lib (web components). One of `none`, `react`, `react-native`, `vue`, `lit`.            |
 | `linter`         | `string`   | —                | Yes      | Linter to configure for the generated libraries. One of `eslint`, `none`.                                                                                                                                                                                                             |
 | `unitTestRunner` | `string`   | —                | No       | Unit test runner to set up. One of `jest`, `vitest`, `none`. (`contracts` is always generated without one.)                                                                                                                                                                           |
-| `bundler`        | `string`   | `tsc`            | No       | Bundler used to build the libraries. One of `none`, `swc`, `tsc`, `rollup`, `vite`, `esbuild`.                                                                                                                                                                                        |
+| `bundler`        | `string`   | `none`           | No       | Bundler used to build the libraries. One of `none`, `swc`, `tsc`, `rollup`, `vite`, `esbuild`. Defaults to none: the application builds the libraries (ADR-0037).                                                                                                                     |
 
 > The generator is idempotent: it checks for each layer's library before creating it, so re-running it safely fills in only the layers that are missing.
 >

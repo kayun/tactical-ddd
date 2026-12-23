@@ -765,6 +765,17 @@ describe('domain generator', () => {
       ).not.toHaveProperty('target');
     });
 
+    it('gives the libraries no build target when no bundler is passed (ADR-0037)', async () => {
+      const { bundler: _omitted, ...withoutBundler } = baseOptions;
+      await domainGenerator(tree, withoutBundler);
+
+      for (const project of ['orders-contracts', 'orders-core']) {
+        expect(
+          readProjectConfiguration(tree, project).targets ?? {},
+        ).not.toHaveProperty('build');
+      }
+    });
+
     it('turns on decorator support in the swc configs when the library builds with swc', async () => {
       await domainGenerator(tree, { ...baseOptions, bundler: 'swc' });
 

@@ -744,8 +744,14 @@ function assertDomainName(name: string): void {
 function normalizeOptions(
   schema: DomainGeneratorSchema,
 ): NormalizedDomainOptions {
-  const { platform, ...rest } = schema;
-  return platform === 'preset' ? rest : { ...rest, platform };
+  // No bundler by default, like the shared kernel `init` creates (ADR-0037):
+  // a context's libraries are internal and built by the application. Applied
+  // here too, since a programmatic call skips the schema default and
+  // `@nx/js:library` would otherwise fall back to tsc.
+  const { platform, bundler = 'none', ...rest } = schema;
+  return platform === 'preset'
+    ? { ...rest, bundler }
+    : { ...rest, bundler, platform };
 }
 
 /**

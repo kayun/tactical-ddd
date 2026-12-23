@@ -16,9 +16,14 @@ import {
 // the suite a generous budget.
 jest.setTimeout(1_200_000);
 
-/** How many times `needle` occurs in `text`. */
-const occurrences = (text: string, needle: string): number =>
-  text.split(needle).length - 1;
+/**
+ * How many times `needle` occurs in `text`, whitespace ignored: the workspace's
+ * Prettier wraps a long `bind(…).to(…).inSingletonScope()` chain over lines.
+ */
+const occurrences = (text: string, needle: string): number => {
+  const squash = (value: string): string => value.replace(/\s+/g, '');
+  return squash(text).split(squash(needle)).length - 1;
+};
 
 /** The content of every workspace file before and after a second run. */
 interface SecondRun {
@@ -184,11 +189,11 @@ describe.each(WORKSPACE_TYPES)(
         `@tactical-ddd/nx:init --prefix=${PREFIX} --sharedDirectory=libs/shared --linter=eslint --unitTestRunner=jest --preset=none`,
       );
       generate(
-        `@tactical-ddd/nx:domain ${CTX} --directory=libs/${CTX} --prefix=${PREFIX} --layers=contracts --layers=core --linter=eslint --unitTestRunner=jest --bundler=tsc --preset=none`,
+        `@tactical-ddd/nx:domain ${CTX} --directory=libs/${CTX} --prefix=${PREFIX} --layers=contracts --layers=core --linter=eslint --unitTestRunner=jest --preset=none`,
       );
       // Brings the context's ports library with it (TD-0024).
       generate(
-        `@tactical-ddd/nx:domain ${CTX} --directory=libs/${CTX} --prefix=${PREFIX} --layers=infrastructure --platform=node --linter=eslint --unitTestRunner=jest --bundler=tsc`,
+        `@tactical-ddd/nx:domain ${CTX} --directory=libs/${CTX} --prefix=${PREFIX} --layers=infrastructure --platform=node --linter=eslint --unitTestRunner=jest`,
       );
       coreBarrelAfterDomain = read('core', 'src', 'index.ts');
 
@@ -210,7 +215,7 @@ describe.each(WORKSPACE_TYPES)(
         secondRuns.set(label, generateTwice(command));
       }
       generate(
-        `@tactical-ddd/nx:domain ${SUBSCRIBER} --directory=libs/${SUBSCRIBER} --prefix=${PREFIX} --layers=contracts --layers=core --linter=eslint --unitTestRunner=jest --bundler=tsc --preset=none`,
+        `@tactical-ddd/nx:domain ${SUBSCRIBER} --directory=libs/${SUBSCRIBER} --prefix=${PREFIX} --layers=contracts --layers=core --linter=eslint --unitTestRunner=jest --preset=none`,
       );
       for (const [label, command] of A3_EVENT_RUNS) {
         secondRuns.set(label, generateTwice(command));
@@ -252,8 +257,10 @@ describe.each(WORKSPACE_TYPES)(
           ).toBe(1);
         });
 
-        it('declares inversify in the ports manifest', () => {
-          expect(ws.declaredPackages(lib('ports'))).toContain('inversify');
+        it('declares the kernel, which the token imports, in the ports manifest (ADR-0016)', () => {
+          expect(ws.declaredPackages(lib('ports'))).toContain(
+            '@tactical-ddd/core',
+          );
         });
       });
 

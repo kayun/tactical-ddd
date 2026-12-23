@@ -517,9 +517,9 @@ Add files *within* the generated layers by hand or with an element generator, fo
 - **Module format.** Match the workspace's module system in barrel re-exports
   (ESM workspaces use explicit `.js` import extensions; the generators already do
   this — keep it consistent).
-- **Bundler/strict.** Domain libraries build with `tsc` by default
-  (`--bundler`); shared-kernel libraries take the workspace's bundler, `none`
-  unless `init` was given one. Every library compiles with `strict: true`. Keep
+- **Bundler/strict.** Domain and shared-kernel libraries have no bundler by
+  default (`none`): the application builds them; pass `--bundler` only for a
+  library you publish. Every library compiles with `strict: true`. Keep
   types honest; don't loosen `tsconfig` to dodge errors.
 - **Tests.** Co-locate `*.spec.ts` with the code; `core` is framework-agnostic and
   unit-testable without mounting a UI.
