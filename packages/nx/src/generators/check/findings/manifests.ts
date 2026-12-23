@@ -8,6 +8,20 @@ import { PLUGIN_PACKAGE } from '../../../utils/lint-rules';
 import type { CheckContext } from '../context';
 import type { Finding, FindingFunction } from '../finding';
 
+/**
+ * The check-column ids of the TD-0028 signal inventory this module reports,
+ * one per `id` it emits; registered with `manifests` in `./index.ts`.
+ */
+export const ids = [
+  'eslint-plugin-dev-dependency',
+  'inversify-range',
+  'no-inversify-react',
+  'no-platform-entry-point',
+] as const;
+
+/** A finding this module emits: its `id` is one of {@link ids}. */
+type Emitted = Finding<(typeof ids)[number]>;
+
 /** The binding TD-0017 replaces with `useInjection` over the app's container. */
 const INVERSIFY_REACT_PACKAGE = 'inversify-react';
 
@@ -101,7 +115,7 @@ function declarations(
   );
 }
 
-function eslintPluginDevDependency(manifest: Manifest): Finding[] {
+function eslintPluginDevDependency(manifest: Manifest): Emitted[] {
   const dependencies = manifest.json['dependencies'];
   if (!isRecord(dependencies) || !(PLUGIN_PACKAGE in dependencies)) {
     return [];
@@ -117,7 +131,7 @@ function eslintPluginDevDependency(manifest: Manifest): Finding[] {
   ];
 }
 
-function inversifyRange(manifest: Manifest): Finding[] {
+function inversifyRange(manifest: Manifest): Emitted[] {
   const below = declarations(manifest.json, INVERSIFY_PACKAGE).filter(
     ([, range]) => typeof range === 'string' && !isSupportedRange(range),
   );
@@ -135,7 +149,7 @@ function inversifyRange(manifest: Manifest): Finding[] {
   ];
 }
 
-function noInversifyReact(manifest: Manifest): Finding[] {
+function noInversifyReact(manifest: Manifest): Emitted[] {
   const fields = declarations(manifest.json, INVERSIFY_REACT_PACKAGE).map(
     ([field]) => field,
   );
@@ -153,7 +167,7 @@ function noInversifyReact(manifest: Manifest): Finding[] {
   ];
 }
 
-function noPlatformEntryPoint(manifest: Manifest): Finding[] {
+function noPlatformEntryPoint(manifest: Manifest): Emitted[] {
   const exportsField = manifest.json['exports'];
   if (!manifest.sharedInfrastructure || !isRecord(exportsField)) {
     return [];

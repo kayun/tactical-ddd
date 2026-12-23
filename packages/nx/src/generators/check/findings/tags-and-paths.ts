@@ -11,6 +11,25 @@ import {
 } from '../context';
 import type { Finding, FindingFunction } from '../finding';
 
+/**
+ * The check-column ids of the TD-0028 signal inventory this module reports,
+ * one per `id` it emits; registered with `tagsAndPaths` in `./index.ts`.
+ */
+export const ids = [
+  'library-path',
+  'scope-and-type-tags',
+  'tsconfig-referenced',
+  'domain-tag-matches-folder',
+  'platform-tag-matches-suffix',
+  'no-platform-tag-on-core-layers',
+  'type-tag-without-suffix',
+  'one-platform-tag',
+  'one-library-per-layer-and-platform',
+  'shared-scope-placement',
+  'context-map-rows',
+  'app-has-platform-tag',
+] as const;
+
 /** The platform suffixes a library folder may carry (TD-0020). */
 const PLATFORM_SUFFIX = /-(node|web|native)$/;
 
@@ -152,7 +171,7 @@ function platformTags(project: ProjectContext): string[] {
 }
 
 function finding(
-  id: string,
+  id: (typeof ids)[number],
   record: Finding['record'],
   project: string,
   message: string,

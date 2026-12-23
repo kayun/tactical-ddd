@@ -17,6 +17,19 @@ import {
 import type { ProjectContext } from '../context';
 import type { Finding, FindingFunction } from '../finding';
 
+/**
+ * The check-column ids of the TD-0028 signal inventory this module reports,
+ * one per `id` it emits; registered with `moduleSpecs` in `./index.ts`.
+ */
+export const ids = [
+  'module-spec-present',
+  'module-spec-resolves-bindings',
+  'module-library-without-pass-with-no-tests',
+] as const;
+
+/** A finding this module emits: its `id` is one of {@link ids}. */
+type Emitted = Finding<(typeof ids)[number]>;
+
 const RECORD = 'TD-0017';
 
 const MODULE_SUFFIX = '.module.ts';
@@ -75,7 +88,7 @@ function moduleFindings(
   project: ProjectContext,
   modulePath: string,
   testTarget: boolean,
-): Finding[] {
+): Emitted[] {
   const specPath = moduleSpecPath(modulePath);
   const reading = readModuleSpec(tree, specPath);
   const moduleFile = posix.basename(modulePath);

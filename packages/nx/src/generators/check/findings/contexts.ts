@@ -18,6 +18,24 @@ import {
   ts,
 } from '../sources';
 
+/**
+ * The check-column ids of the TD-0028 signal inventory this module reports,
+ * one per `id` it emits; registered with `contexts` in `./index.ts`.
+ */
+export const ids = [
+  'one-facade-token-per-context',
+  'one-facade-class-per-context',
+  'no-facade-cycle',
+  'facade-interface-in-contracts',
+  'port-exported-from-contracts',
+  'config-port-exported',
+  'port-implemented-outside-core',
+  'event-has-handler',
+] as const;
+
+/** A finding this module emits: its `id` is one of {@link ids}. */
+type Emitted = Finding<(typeof ids)[number]>;
+
 /** The libraries of one bounded context (its `domain:` tag), by layer. */
 interface ContextLibraries {
   name: string;
@@ -215,7 +233,7 @@ function primaryAndSecond<T>(
 }
 
 /** TD-0002 #6: a second facade token in a context's contracts. */
-function oneFacadeTokenPerContext(reading: Reading): Finding[] {
+function oneFacadeTokenPerContext(reading: Reading): Emitted[] {
   return reading.contexts.flatMap((group) => {
     const tokens = reading.tokens.get(group.name) ?? [];
     const pair = primaryAndSecond(
@@ -240,7 +258,7 @@ function oneFacadeTokenPerContext(reading: Reading): Finding[] {
 }
 
 /** TD-0002 #6: a second `Core*Facade` class in a context. */
-function oneFacadeClassPerContext(reading: Reading): Finding[] {
+function oneFacadeClassPerContext(reading: Reading): Emitted[] {
   return reading.contexts.flatMap((group) => {
     const classes = reading.facadeClasses.get(group.name) ?? [];
     const pair = primaryAndSecond(
@@ -303,7 +321,7 @@ function noFacadeCycle(
   tree: Tree,
   context: CheckContext,
   reading: Reading,
-): Finding[] {
+): Emitted[] {
   const owners = new Map<string, string>();
   for (const [name, tokens] of reading.tokens) {
     for (const token of tokens) {
@@ -333,7 +351,7 @@ function noFacadeCycle(
     edges.set(group.name, targets);
   }
 
-  const findings: Finding[] = [];
+  const findings: Emitted[] = [];
   for (const group of reading.contexts) {
     for (const [other, file] of edges.get(group.name) ?? []) {
       const back = edges.get(other)?.get(group.name);
@@ -354,8 +372,8 @@ function noFacadeCycle(
 }
 
 /** TD-0007 #3: a facade implementation without its contracts interface, or the reverse. */
-function facadeInterfaceInContracts(tree: Tree, reading: Reading): Finding[] {
-  return reading.contexts.flatMap((group): Finding[] => {
+function facadeInterfaceInContracts(tree: Tree, reading: Reading): Emitted[] {
+  return reading.contexts.flatMap((group): Emitted[] => {
     const classes = (reading.facadeClasses.get(group.name) ?? []).filter(
       (declaration) =>
         group.core !== undefined && isUnder(declaration.file, group.core.root),
@@ -393,7 +411,7 @@ function facadeInterfaceInContracts(tree: Tree, reading: Reading): Finding[] {
       }))
       .filter((declaration) => !exported.has(declaration.facade))
       .map(
-        (declaration): Finding => ({
+        (declaration): Emitted => ({
           id: 'facade-interface-in-contracts',
           record: 'TD-0007',
           project: contracts.name,
@@ -417,7 +435,7 @@ function facadeInterfaceInContracts(tree: Tree, reading: Reading): Finding[] {
                 exported.has(token.name) && !implemented.has(token.name),
             )
             .map(
-              (token): Finding => ({
+              (token): Emitted => ({
                 id: 'facade-interface-in-contracts',
                 record: 'TD-0007',
                 project: core.name,
@@ -436,10 +454,10 @@ const EXPORTED_PORT = /(?:ConfigPort|StoragePort)$/;
 function portExportedFromContracts(
   tree: Tree,
   context: CheckContext,
-): Finding[] {
+): Emitted[] {
   return [...context.projects.values()]
     .filter((project) => project.type === 'contracts' && isLibrary(project))
-    .flatMap((project): Finding[] => {
+    .flatMap((project): Emitted[] => {
       const barrel = barrelOf(project);
       const ports = [...barrelExports(tree, barrel).names]
         .filter((name) => EXPORTED_PORT.test(name))
@@ -475,7 +493,7 @@ const CONFIG_PORT_FILE = '-config.port.ts';
  * once its barrel exports it, and asking for that export here would make the
  * two findings ask for opposite fixes.
  */
-function configPortExported(tree: Tree, context: CheckContext): Finding[] {
+function configPortExported(tree: Tree, context: CheckContext): Emitted[] {
   return [...context.projects.values()]
     .filter(
       (project) =>
@@ -500,7 +518,7 @@ function configPortExported(tree: Tree, context: CheckContext): Finding[] {
       return ports
         .filter((file) => !reached.has(file))
         .map(
-          (file): Finding => ({
+          (file): Emitted => ({
             id: 'config-port-exported',
             record,
             project: project.name,
@@ -531,7 +549,7 @@ function portImplementedOutsideCore(
   tree: Tree,
   context: CheckContext,
   reading: Reading,
-): Finding[] {
+): Emitted[] {
   const sources = new Map<string, string[]>();
   for (const project of context.projects.values()) {
     sources.set(project.name, projectSources(tree, project, context));
@@ -570,7 +588,7 @@ function portImplementedOutsideCore(
     group.ports.flatMap((library) =>
       (sources.get(library.name) ?? [])
         .filter((file) => file.endsWith('.port.ts'))
-        .flatMap((file): Finding[] => {
+        .flatMap((file): Emitted[] => {
           const implementors = declaredPorts(tree, file).flatMap((port) => [
             ...(implementations.get(library.name)?.get(port) ?? []),
           ]);
@@ -660,7 +678,7 @@ function eventHasHandler(
   tree: Tree,
   context: CheckContext,
   reading: Reading,
-): Finding[] {
+): Emitted[] {
   const subscribed = new Set<string>();
   for (const project of context.projects.values()) {
     for (const file of projectSources(tree, project, context)) {
@@ -678,7 +696,7 @@ function eventHasHandler(
 
     return projectSources(tree, contracts, context)
       .filter((file) => file.endsWith('.event.ts'))
-      .flatMap((file): Finding[] => {
+      .flatMap((file): Emitted[] => {
         const unhandled = declaredEvents(tree, file).filter(
           (event) => !subscribed.has(event.type),
         );

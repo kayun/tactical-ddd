@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Tree } from '@nx/devkit';
 
@@ -254,5 +254,116 @@ describe('check generator', () => {
     it('defaults format to text', () => {
       expect(schema.properties.format.default).toBe('text');
     });
+  });
+});
+
+/** One non-review clause of an appendix row and the name in its position. */
+interface ClauseName {
+  readonly row: string;
+  readonly clause: string;
+  readonly name: string;
+}
+
+const APPENDIX_HEADING = '## Appendix — signal inventory';
+
+/**
+ * The non-review clauses of the TD-0028 appendix with their names. Class and
+ * "Rule or finding" are the last two cells, counted from the end; the Class
+ * cell joins one class per clause with `+`, and the last cell holds one
+ * backticked name per clause that is not review (`—` when there is none).
+ */
+function appendixClauses(text: string): ClauseName[] {
+  const start = text.indexOf(APPENDIX_HEADING);
+  if (start < 0) {
+    throw new Error(`TD-0028 has no "${APPENDIX_HEADING}" heading`);
+  }
+  return text
+    .slice(start)
+    .split('\n')
+    .filter((line) => /^\| TD-\d{4} \|/.test(line))
+    .flatMap((line) => {
+      const cells = line
+        .split('|')
+        .slice(1, -1)
+        .map((cell) => cell.trim());
+      const row = `${cells[0] ?? ''} #${cells[1] ?? ''}`;
+      const clauses = (cells[cells.length - 2] ?? '')
+        .split('+')
+        .map((clause) => clause.trim())
+        .filter((clause) => clause !== 'review');
+      const names = [
+        ...(cells[cells.length - 1] ?? '').matchAll(/`([^`]+)`/g),
+      ].map((match) => match[1] ?? '');
+      if (clauses.length !== names.length) {
+        throw new Error(
+          `TD-0028 ${row}: ${clauses.length} non-review clause(s) but ${names.length} name(s)`,
+        );
+      }
+      return clauses.map((clause, index) => ({
+        row,
+        clause,
+        name: names[index] ?? '',
+      }));
+    });
+}
+
+const uniqueSorted = (values: readonly string[]): string[] =>
+  [...new Set(values)].sort();
+
+describe('the TD-0028 check column', () => {
+  // `./findings` is mocked above for the harness cases; read the real list.
+  const { FINDING_IDS } = jest.requireActual<{
+    FINDING_IDS: readonly string[];
+  }>('./findings');
+  const clauses = appendixClauses(
+    readFileSync(
+      join(
+        __dirname,
+        '../../../adr/TD-0028-a-signal-one-file-decides-is-a-lint-rule.md',
+      ),
+      'utf-8',
+    ),
+  );
+  const checkNames = clauses
+    .filter(({ clause }) => clause === 'check')
+    .map(({ name }) => name);
+  const lintNames = clauses
+    .filter(({ clause }) => clause === 'lint')
+    .map(({ name }) => name);
+
+  it('reads a check clause from the table', () => {
+    expect(checkNames.length).toBeGreaterThan(0);
+  });
+
+  it('names every check clause with a bare kebab-case finding id', () => {
+    for (const { row, clause, name } of clauses) {
+      if (clause !== 'check') continue;
+      expect([row, name]).toEqual([
+        row,
+        expect.stringMatching(/^[a-z0-9]+(-[a-z0-9]+)*$/),
+      ]);
+    }
+  });
+
+  it('has one registered finding module declaring every id of the column, and no other id', () => {
+    expect(uniqueSorted(FINDING_IDS)).toEqual(uniqueSorted(checkNames));
+  });
+
+  it('declares each id in one module only', () => {
+    expect(FINDING_IDS.length).toBe(new Set(FINDING_IDS).size);
+  });
+
+  it('never declares a rule id of the table as a finding id', () => {
+    const lint = new Set(lintNames);
+    expect(FINDING_IDS.filter((id) => lint.has(id))).toEqual([]);
+  });
+
+  it('breaks the scaffolded tree for every id in a finding spec', () => {
+    const findingsDir = join(__dirname, 'findings');
+    const specs = readdirSync(findingsDir)
+      .filter((file) => file.endsWith('.spec.ts'))
+      .map((file) => readFileSync(join(findingsDir, file), 'utf-8'))
+      .join('\n');
+    expect(FINDING_IDS.filter((id) => !specs.includes(`'${id}'`))).toEqual([]);
   });
 });

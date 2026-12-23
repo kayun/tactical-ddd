@@ -15,9 +15,13 @@ import type { CheckContext } from './context';
  *   goes / which generator writes it>`.
  * - `fix` is the exact generator command that writes the missing piece, when
  *   one exists.
+ *
+ * `Id` narrows `id` to the ids a finding module declares: each module builds
+ * its findings as `Finding<(typeof ids)[number]>`, so emitting an id missing
+ * from its `ids` (and so from the TD-0028 sync test) does not compile.
  */
-export interface Finding {
-  id: string;
+export interface Finding<Id extends string = string> {
+  id: Id;
   record: `TD-${string}`;
   project: string;
   file?: string;
@@ -26,9 +30,10 @@ export interface Finding {
 }
 
 /**
- * A finding module's single export: a pure function that reads the tree and
- * the prebuilt context and returns its findings, one per offending project or
- * file. It never writes to the tree.
+ * A finding module exports one function of this type and the `ids` it
+ * reports. The function is pure: it reads the tree and the prebuilt context
+ * and returns its findings, one per offending project or file. It never writes
+ * to the tree.
  */
 export type FindingFunction = (tree: Tree, context: CheckContext) => Finding[];
 

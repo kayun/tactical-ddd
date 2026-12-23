@@ -22,6 +22,22 @@ import {
 import type { CheckContext, ProjectContext } from '../context';
 import type { Finding, FindingFunction } from '../finding';
 
+/**
+ * The check-column ids of the TD-0028 signal inventory this module reports,
+ * one per `id` it emits; registered with `eslintConfig` in `./index.ts`.
+ */
+export const ids = [
+  'boundary-table-rows',
+  'node-imports-blocked',
+  'no-library-pattern-in-restricted-imports',
+  'layer-rule-keys',
+  'opt-out-recorded',
+  'plugin-namespace',
+] as const;
+
+/** A finding this module emits: its `id` is one of {@link ids}. */
+type Emitted = Finding<(typeof ids)[number]>;
+
 /** The ESLint core rule TD-0021 restricts imports with. */
 const RESTRICTED_IMPORTS_RULE = 'no-restricted-imports';
 
@@ -207,15 +223,15 @@ function widenings(entry: DepConstraint): Widening[] {
   return hits;
 }
 
-function boundaryTableRows(tree: Tree): Finding[] {
+function boundaryTableRows(tree: Tree): Emitted[] {
   const blocks = readDepConstraints(tree);
   const file = configPath(tree, '');
   if (blocks === undefined || file === undefined) {
     return [];
   }
 
-  const findings = new Map<string, Finding>();
-  const report = (finding: Finding): void => {
+  const findings = new Map<string, Emitted>();
+  const report = (finding: Emitted): void => {
     findings.set(`${finding.project}\0${finding.message}`, finding);
   };
 
@@ -245,7 +261,7 @@ function boundaryTableRows(tree: Tree): Finding[] {
 // node-imports-blocked
 // ---------------------------------------------------------------------------
 
-function nodeImportsBlocked(tree: Tree, context: CheckContext): Finding[] {
+function nodeImportsBlocked(tree: Tree, context: CheckContext): Emitted[] {
   return lintedProjects(tree, context)
     .filter(
       ({ project }) =>
@@ -334,7 +350,7 @@ function namesLibrary(
 function noLibraryPatternInRestrictedImports(
   tree: Tree,
   context: CheckContext,
-): Finding[] {
+): Emitted[] {
   const { lintConfigHasOverride } = eslintConfigUtils();
   const names = libraryNames(context);
   const scopes = libraryScopes(names);
@@ -368,7 +384,7 @@ function noLibraryPatternInRestrictedImports(
 // layer-rule-keys
 // ---------------------------------------------------------------------------
 
-function layerRuleKeys(tree: Tree, context: CheckContext): Finding[] {
+function layerRuleKeys(tree: Tree, context: CheckContext): Emitted[] {
   return lintedProjects(tree, context).flatMap(({ project, file }) => {
     const layer = lintLayerOfTags(project.tags);
     if (layer === undefined) {
@@ -434,7 +450,7 @@ function isRecorded(key: string, records: readonly string[]): boolean {
   return records.some((text) => word.test(text));
 }
 
-function optOutRecorded(tree: Tree, context: CheckContext): Finding[] {
+function optOutRecorded(tree: Tree, context: CheckContext): Emitted[] {
   let records: string[] | undefined;
 
   return lintedConfigs(tree, context).flatMap(({ name, root, file }) =>
@@ -446,7 +462,7 @@ function optOutRecorded(tree: Tree, context: CheckContext): Finding[] {
         return !isRecorded(key, records);
       })
       .map(
-        (key): Finding => ({
+        (key): Emitted => ({
           id: 'opt-out-recorded',
           record: 'TD-0028',
           project: name,
@@ -461,7 +477,7 @@ function optOutRecorded(tree: Tree, context: CheckContext): Finding[] {
 // plugin-namespace
 // ---------------------------------------------------------------------------
 
-function pluginNamespace(tree: Tree, context: CheckContext): Finding[] {
+function pluginNamespace(tree: Tree, context: CheckContext): Emitted[] {
   return lintedConfigs(tree, context).flatMap(({ name, root, file }) => {
     const elsewhere = pluginNamespaceBindings(tree, root).filter(
       (binding) => binding !== PLUGIN_PACKAGE,

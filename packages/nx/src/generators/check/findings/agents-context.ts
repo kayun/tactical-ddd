@@ -7,6 +7,15 @@ import {
 import type { CheckContext } from '../context';
 import type { Finding, FindingFunction } from '../finding';
 
+/**
+ * The check-column ids of the TD-0028 signal inventory this module reports,
+ * one per `id` it emits; registered with `agentsContext` in `./index.ts`.
+ */
+export const ids = ['agents-context-drift'] as const;
+
+/** A finding this module emits: its `id` is one of {@link ids}. */
+type Emitted = Finding<(typeof ids)[number]>;
+
 const FIX = 'nx g @tactical-ddd/nx:agents-context-sync';
 
 /** Problem lines name the guide's generated part with this prefix. */
@@ -24,7 +33,7 @@ const SECTION_PREFIX = 'generated section of ';
 export const agentsContext: FindingFunction = (
   tree: Tree,
   context: CheckContext,
-): Finding[] => {
+): Emitted[] => {
   const project = rootProject(context);
 
   return agentsContextDrift(tree, readRecordedChoices(tree)).map((problem) => {

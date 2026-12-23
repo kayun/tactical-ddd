@@ -16,6 +16,20 @@ import {
   ts,
 } from '../sources';
 
+/**
+ * The check-column ids of the TD-0028 signal inventory this module reports,
+ * one per `id` it emits; registered with `compositionRoot` in `./index.ts`.
+ */
+export const ids = [
+  'app-has-composition-root',
+  'composition-root-spec-exists',
+  'http-transport-bound',
+  'one-http-transport',
+] as const;
+
+/** A finding this module emits: its `id` is one of {@link ids}. */
+type Emitted = Finding<(typeof ids)[number]>;
+
 const HTTP_TRANSPORT = 'HttpTransport';
 
 /** The `type:app` projects, sorted by name. */
@@ -26,8 +40,8 @@ function apps(context: CheckContext): ProjectContext[] {
 }
 
 /** TD-0018 #2: `type:app` on a library, or an application with no root. */
-function appHasCompositionRoot(tree: Tree, context: CheckContext): Finding[] {
-  return apps(context).flatMap((project): Finding[] => {
+function appHasCompositionRoot(tree: Tree, context: CheckContext): Emitted[] {
+  return apps(context).flatMap((project): Emitted[] => {
     if (isLibrary(project)) {
       return [
         {
@@ -59,10 +73,10 @@ function appHasCompositionRoot(tree: Tree, context: CheckContext): Finding[] {
 function compositionRootSpecExists(
   tree: Tree,
   context: CheckContext,
-): Finding[] {
+): Emitted[] {
   return apps(context)
     .filter((project) => !isLibrary(project))
-    .flatMap((project): Finding[] => {
+    .flatMap((project): Emitted[] => {
       const root = compositionRootPath(project);
       const spec = joinPathFragments(
         posix.dirname(root),
@@ -140,10 +154,10 @@ function bindsHttpTransport(sourceFile: SourceFile): boolean {
 }
 
 /** TD-0026 #7: the root loads a core module with a resolver but binds no transport. */
-function httpTransportBound(tree: Tree, context: CheckContext): Finding[] {
+function httpTransportBound(tree: Tree, context: CheckContext): Emitted[] {
   return apps(context)
     .filter((project) => !isLibrary(project))
-    .flatMap((project): Finding[] => {
+    .flatMap((project): Emitted[] => {
       const root = compositionRootPath(project);
       const sourceFile = parseSource(tree, root);
       if (sourceFile === undefined || bindsHttpTransport(sourceFile)) {
@@ -186,7 +200,7 @@ function httpTransportBound(tree: Tree, context: CheckContext): Finding[] {
 const PREFERRED_TRANSPORT = 'fetch-http-transport.adapter.ts';
 
 /** TD-0026 #1 (check clause): a second `HttpTransport` in shared infrastructure. */
-function oneHttpTransport(tree: Tree, context: CheckContext): Finding[] {
+function oneHttpTransport(tree: Tree, context: CheckContext): Emitted[] {
   const transports = [...context.projects.values()]
     .filter(
       (project) =>
@@ -219,7 +233,7 @@ function oneHttpTransport(tree: Tree, context: CheckContext): Finding[] {
   return transports
     .filter((transport) => transport !== kept)
     .map(
-      ({ project, file }): Finding => ({
+      ({ project, file }): Emitted => ({
         id: 'one-http-transport',
         record: 'TD-0026',
         project: project.name,
