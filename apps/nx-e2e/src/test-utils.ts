@@ -30,7 +30,9 @@ export const E2E_NX_VERSION = process.env.E2E_NX_VERSION ?? '24';
  *     (the modern "TS solution" setup). Libraries are configured through the
  *     `package.json` `nx` block and resolved via the root `workspaces` field.
  *   - `tsconfig-paths`  — the classic integrated monorepo, where libraries are
- *     configured in `project.json` and resolved via `tsconfig.base.json` paths.
+ *     configured in `project.json` and resolved via `tsconfig.base.json` paths;
+ *     a library without a bundler has no `package.json` (see
+ *     {@link expectDeclarations}).
  */
 export const WORKSPACE_TYPES = ['ts-solution', 'tsconfig-paths'] as const;
 
@@ -64,12 +66,26 @@ const PINNED_NX_PACKAGES = [
 ];
 
 /**
- * `create-nx-workspace` flag selecting the linking strategy. This is the only
- * thing that decides the scaffolded shape — {@link createWorkspaceEnv} exists to
- * keep it that way.
+ * `create-nx-workspace` preset and flag selecting the linking strategy. This is
+ * the only thing that decides the scaffolded shape — {@link createWorkspaceEnv}
+ * exists to keep it that way.
+ *
+ *   - `ts-solution`: `--preset ts --workspaces` writes the `workspaces` field
+ *     of the root `package.json`, a root `tsconfig.json` with project
+ *     references, a `tsconfig.base.json` with the workspace's
+ *     `customConditions` and the `@nx/js/typescript` plugin; `@nx/js:library`
+ *     then gives every library a `package.json` holding its Nx config, with or
+ *     without a bundler. `--preset apps --workspaces` writes none of it on Nx
+ *     22, 23 or 24: it scaffolds the same integrated workspace as
+ *     `--no-workspaces`.
+ *   - `tsconfig-paths`: `--preset apps --no-workspaces`, an integrated
+ *     workspace; `init` writes its `tsconfig.base.json`, and a library without
+ *     a bundler has a `project.json` and no `package.json`.
  */
 function workspaceFlags(workspaceType: WorkspaceType): string {
-  return workspaceType === 'ts-solution' ? '--workspaces' : '--no-workspaces';
+  return workspaceType === 'ts-solution'
+    ? '--preset ts --workspaces'
+    : '--preset apps --no-workspaces';
 }
 
 /**
@@ -87,10 +103,7 @@ function workspaceFlags(workspaceType: WorkspaceType): string {
  * here.
  *
  * The classic flow needs no such signal to produce either shape: it derives both
- * from the flags we already pass — `--workspaces` gives package-manager
- * workspaces with the Nx config in `package.json` (the TS solution setup), and
- * `--no-workspaces` defaults `useProjectJson` to true, giving the integrated
- * `tsconfig.base.json` paths workspace.
+ * from the preset and flag we already pass (see {@link workspaceFlags}).
  */
 function createWorkspaceEnv(): NodeJS.ProcessEnv {
   const env = { ...process.env };
@@ -139,7 +152,7 @@ function scaffoldWorkspace(
   const projectDirectory = join(parentDir, TEMPLATE_WORKSPACE_NAME);
 
   execSync(
-    `npx create-nx-workspace@${E2E_NX_VERSION} ${TEMPLATE_WORKSPACE_NAME} --preset apps ${workspaceFlags(workspaceType)} --nxCloud=skip --no-interactive`,
+    `npx create-nx-workspace@${E2E_NX_VERSION} ${TEMPLATE_WORKSPACE_NAME} ${workspaceFlags(workspaceType)} --nxCloud=skip --no-interactive`,
     {
       cwd: parentDir,
       stdio: 'inherit',
@@ -660,6 +673,10 @@ export function createWorkspaceReader(projectDirectory: string) {
     return readFileSync(file, 'utf-8');
   };
 
+  /** Whether the workspace links its projects as a TS solution. */
+  const isTsSolution = (): boolean =>
+    Array.isArray(readJson('package.json').workspaces);
+
   /**
    * Runs one Nx command in the test workspace with the daemon disabled (so the
    * project graph reflects the files just written). A non-zero exit is
@@ -673,11 +690,21 @@ export function createWorkspaceReader(projectDirectory: string) {
    */
   const runNx = (command: string, env: NodeJS.ProcessEnv = {}): string => {
     try {
-      execSync(command, {
+      const options = {
         cwd: projectDirectory,
-        stdio: 'pipe',
+        stdio: 'pipe' as const,
         env: { ...process.env, NX_DAEMON: 'false', ...env },
-      });
+      };
+      // A generator that adds a library or a dependency between libraries of a
+      // TS solution leaves the project references to the
+      // `@nx/js:typescript-sync` generator. Without a terminal Nx refuses to
+      // run a task while they are stale ("The workspace is out of sync"), and
+      // `sync.applyChanges` acts only in interactive runs, so the sync runs
+      // here, as a user runs `nx sync` after the generators.
+      if (isTsSolution()) {
+        execSync('npx nx sync', options);
+      }
+      execSync(command, options);
       return '';
     } catch (error) {
       const e = error as { stdout?: Buffer | null; stderr?: Buffer | null };
@@ -782,3 +809,30 @@ export function createWorkspaceReader(projectDirectory: string) {
 
 /** The file/lint assertions an e2e spec runs against a generated workspace. */
 export type WorkspaceReader = ReturnType<typeof createWorkspaceReader>;
+
+/**
+ * Runs `assert` on the packages a library's `package.json` declares, in the
+ * workspace type that gives the library one.
+ *
+ * A `ts-solution` library always has a manifest. A `tsconfig-paths` library
+ * generated without a bundler has none, and declaring a dependency there is a
+ * no-op by design (`packages/nx/src/utils/declare-dependencies.ts`): in that
+ * workspace the check is that the manifest is absent.
+ *
+ * @param ws The reader of the workspace.
+ * @param workspaceType The type the workspace was created as.
+ * @param libDir The library's workspace-relative directory.
+ * @param assert The expectations on the declared package names.
+ */
+export function expectDeclarations(
+  ws: WorkspaceReader,
+  workspaceType: WorkspaceType,
+  libDir: string,
+  assert: (declared: string[]) => void,
+): void {
+  if (workspaceType === 'tsconfig-paths') {
+    expect(existsSync(ws.resolve(libDir, 'package.json'))).toBe(false);
+    return;
+  }
+  assert(ws.declaredPackages(libDir));
+}

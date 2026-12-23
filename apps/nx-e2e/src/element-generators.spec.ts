@@ -6,6 +6,7 @@ import {
   cleanupProject,
   createTestProject,
   createWorkspaceReader,
+  expectDeclarations,
   ESLINT_CONFIG_FILES,
   WORKSPACE_TYPES,
   type WorkspaceReader,
@@ -258,8 +259,8 @@ describe.each(WORKSPACE_TYPES)(
         });
 
         it('declares the kernel, which the token imports, in the ports manifest (ADR-0016)', () => {
-          expect(ws.declaredPackages(lib('ports'))).toContain(
-            '@tactical-ddd/core',
+          expectDeclarations(ws, workspaceType, lib('ports'), (declared) =>
+            expect(declared).toContain('@tactical-ddd/core'),
           );
         });
       });
@@ -297,11 +298,15 @@ describe.each(WORKSPACE_TYPES)(
         });
 
         it('declares the ports package once in the infrastructure-node manifest', () => {
-          expect(
-            ws
-              .declaredPackages(lib('infrastructure-node'))
-              .filter((name) => name === PORTS_PACKAGE),
-          ).toEqual([PORTS_PACKAGE]);
+          expectDeclarations(
+            ws,
+            workspaceType,
+            lib('infrastructure-node'),
+            (declared) =>
+              expect(declared.filter((name) => name === PORTS_PACKAGE)).toEqual(
+                [PORTS_PACKAGE],
+              ),
+          );
         });
 
         it('adds no adapter line to the infrastructure-node barrel', () => {
@@ -414,8 +419,8 @@ describe.each(WORKSPACE_TYPES)(
         });
 
         it('declares the shared contracts in the core manifest', () => {
-          expect(ws.declaredPackages(lib('core'))).toContain(
-            `${PREFIX}/shared-contracts`,
+          expectDeclarations(ws, workspaceType, lib('core'), (declared) =>
+            expect(declared).toContain(`${PREFIX}/shared-contracts`),
           );
         });
       });
@@ -556,12 +561,19 @@ describe.each(WORKSPACE_TYPES)(
         );
 
         it('declares the publisher contracts, and not its core, in the subscriber manifest', () => {
-          const declared = ws.declaredPackages(libIn(SUBSCRIBER, 'core'));
-
-          expect(
-            declared.filter((name) => name === `${PREFIX}/${CTX}-contracts`),
-          ).toEqual([`${PREFIX}/${CTX}-contracts`]);
-          expect(declared).not.toContain(`${PREFIX}/${CTX}-core`);
+          expectDeclarations(
+            ws,
+            workspaceType,
+            libIn(SUBSCRIBER, 'core'),
+            (declared) => {
+              expect(
+                declared.filter(
+                  (name) => name === `${PREFIX}/${CTX}-contracts`,
+                ),
+              ).toEqual([`${PREFIX}/${CTX}-contracts`]);
+              expect(declared).not.toContain(`${PREFIX}/${CTX}-core`);
+            },
+          );
         });
 
         it('imports nothing of the publisher core in the subscriber', () => {
