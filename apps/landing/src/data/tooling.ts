@@ -1,6 +1,6 @@
 /**
- * The 0.6.0 tooling names the landing shows: the lint plugin, one command
- * line per element generator and `check`, the `agents-context-sync` runs,
+ * The tooling names the landing shows: the four start commands, the lint
+ * plugin, one command line per element generator and `check`, the `agents-context-sync` runs,
  * and the agent skills that ship
  * with `@tactical-ddd/nx`.
  *
@@ -27,6 +27,24 @@ export const GENERATOR_COMMANDS = {
 } as const;
 
 export type ToolingGenerator = keyof typeof GENERATOR_COMMANDS;
+
+/**
+ * The four start steps, in the order a workspace runs them. A required option
+ * the generator asks for through its `x-prompt` may be left out: Nx prompts
+ * for it (ADR-0036).
+ */
+export const START_COMMANDS = {
+  init: 'nx g @tactical-ddd/nx:init',
+  'shared-kernel': 'nx g @tactical-ddd/nx:shared-kernel',
+  domain: 'nx g @tactical-ddd/nx:domain payments',
+  'composition-root': 'nx g @tactical-ddd/nx:composition-root --project=web',
+} as const;
+
+export type StartGenerator = keyof typeof START_COMMANDS;
+
+/** The `domain` run the layer stack shows: every layer of one context. */
+export const LAYERS_COMMAND =
+  'nx g @tactical-ddd/nx:domain payments --layers=contracts,core,ui,features,infrastructure --preset=react';
 
 /**
  * The `agents-context-sync` runs the FAQ names: the plain run that writes the

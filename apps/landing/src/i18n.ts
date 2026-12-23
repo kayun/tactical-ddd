@@ -2,6 +2,7 @@ import { DOCS_SITE } from 'astro:env/server';
 import {
   AGENT_COMMANDS,
   GENERATOR_COMMANDS,
+  START_COMMANDS,
   LINT_PLUGIN,
   SKILLS,
   type ToolingGenerator,
@@ -104,13 +105,10 @@ export interface Strings {
 }
 
 const steps = (texts: [string, string, string, string]): Step[] => [
-  { cmd: 'nx g @tactical-ddd/nx:init', text: texts[0] },
-  { cmd: 'nx g @tactical-ddd/nx:shared-kernel', text: texts[1] },
-  { cmd: 'nx g @tactical-ddd/nx:domain payments', text: texts[2] },
-  {
-    cmd: 'nx g @tactical-ddd/nx:composition-root --project=web',
-    text: texts[3],
-  },
+  { cmd: START_COMMANDS.init, text: texts[0] },
+  { cmd: START_COMMANDS['shared-kernel'], text: texts[1] },
+  { cmd: START_COMMANDS.domain, text: texts[2] },
+  { cmd: START_COMMANDS['composition-root'], text: texts[3] },
 ];
 
 /**

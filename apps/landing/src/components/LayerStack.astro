@@ -1,5 +1,6 @@
 ---
 import { layerColor } from '../data/layers';
+import { LAYERS_COMMAND } from '../data/tooling';
 import { DOCS_PAGES, docsUrl, STRINGS, type Lang } from '../i18n';
 
 interface Props {
@@ -8,8 +9,7 @@ interface Props {
 
 const { lang } = Astro.props;
 const t = STRINGS[lang].layers;
-const command =
-  'nx g @tactical-ddd/nx:domain payments --layers=contracts,core,ui,features,infrastructure --preset=react';
+const command = LAYERS_COMMAND;
 ---
 
 <section class="band">

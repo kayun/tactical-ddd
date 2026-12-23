@@ -8,6 +8,8 @@ import {
   AGENT_GENERATOR,
   ELEMENT_GENERATORS,
   GENERATOR_COMMANDS,
+  START_COMMANDS,
+  LAYERS_COMMAND,
   LINT_PLUGIN,
   SKILLS,
 } from './data/tooling';
@@ -74,6 +76,7 @@ interface GeneratorSchema {
       type?: string;
       enum?: string[];
       $default?: { $source?: string; index?: number };
+      'x-prompt'?: unknown;
     }
   >;
   required?: string[];
@@ -168,7 +171,10 @@ describe('data/tooling.ts', () => {
     if (parsed.positional !== undefined) {
       given.add('name');
     }
+    // A required option the generator prompts for may be left out: Nx asks
+    // for it through `x-prompt` (ADR-0036).
     for (const required of schema.required ?? []) {
+      if (schema.properties[required]?.['x-prompt'] !== undefined) continue;
       expect(given.has(required), `${key} requires --${required}`).toBe(true);
     }
   };
@@ -177,6 +183,14 @@ describe('data/tooling.ts', () => {
     'shows `%s` with a generator and options its schema.json backs',
     (key, command) => expectBackedBySchema(key, command),
   );
+
+  it.each(Object.entries(START_COMMANDS))(
+    'backs the start step %s with generators.json and its schema.json',
+    (key, command) => expectBackedBySchema(key, command),
+  );
+
+  it('backs the layer-stack command with the domain schema.json', () =>
+    expectBackedBySchema('domain', LAYERS_COMMAND));
 
   it.each(Object.entries(AGENT_COMMANDS))(
     'shows the `%s` run of agents-context-sync with options its schema.json backs',
@@ -206,6 +220,8 @@ describe('data/tooling.ts', () => {
   it.each([
     ['the lint plugin name', LINT_PLUGIN],
     ...[
+      ...Object.values(START_COMMANDS),
+      LAYERS_COMMAND,
       ...Object.values(GENERATOR_COMMANDS),
       ...Object.values(AGENT_COMMANDS),
     ].map((command) => ['a command', command]),
