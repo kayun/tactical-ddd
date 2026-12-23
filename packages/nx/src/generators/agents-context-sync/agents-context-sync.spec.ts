@@ -1,11 +1,21 @@
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import * as devkit from '@nx/devkit';
-import { logger, type Tree } from '@nx/devkit';
+import {
+  addProjectConfiguration,
+  logger,
+  readNxJson,
+  type Tree,
+} from '@nx/devkit';
 import { readFileSync, readdirSync } from 'fs';
 import { resolve } from 'path';
 
 import { CONTEXT_MAP_PATH } from '../../utils/context-map';
-import { agentsContextSyncGenerator } from './agents-context-sync';
+import { LibraryPlatform, LibraryScope, LibraryType } from '../../types';
+import {
+  agentsContextSyncGenerator,
+  writeLibraryGuides,
+} from './agents-context-sync';
+import { allowedImports, libraryLayer, librarySection } from './library-guide';
 
 jest.mock('@nx/devkit', () => ({
   ...jest.requireActual('@nx/devkit'),
@@ -893,6 +903,324 @@ describe('agentsContextSyncGenerator', () => {
       expect(tree.read(CONTEXT_MAP_PATH, 'utf-8')).toContain(
         `(../adr/${TD_0019})`,
       );
+    });
+  });
+
+  describe('library guides', () => {
+    const CONTRACTS = 'libs/orders/contracts';
+    const CORE = 'libs/orders/core';
+    const INFRASTRUCTURE = 'libs/orders/infrastructure-web';
+    const UNTAGGED = 'libs/legacy';
+    const APP = 'apps/shop';
+    const LIBRARIES = [CONTRACTS, CORE, INFRASTRUCTURE];
+
+    const TAGS: Record<string, string[]> = {
+      [CONTRACTS]: [
+        LibraryScope.Domain,
+        'domain:orders',
+        LibraryType.Contracts,
+      ],
+      [CORE]: [LibraryScope.Domain, 'domain:orders', LibraryType.Core],
+      [INFRASTRUCTURE]: [
+        LibraryScope.Domain,
+        'domain:orders',
+        LibraryType.Infrastructure,
+        LibraryPlatform.Web,
+      ],
+    };
+
+    const addProjects = () => {
+      addProjectConfiguration(tree, 'orders-contracts', {
+        root: CONTRACTS,
+        tags: TAGS[CONTRACTS],
+      });
+      addProjectConfiguration(tree, 'orders-core', {
+        root: CORE,
+        tags: TAGS[CORE],
+      });
+      addProjectConfiguration(tree, 'orders-infrastructure-web', {
+        root: INFRASTRUCTURE,
+        tags: TAGS[INFRASTRUCTURE],
+      });
+      addProjectConfiguration(tree, 'legacy', { root: UNTAGGED });
+      addProjectConfiguration(tree, 'shop', {
+        root: APP,
+        projectType: 'application',
+        tags: ['type:app', LibraryPlatform.Web],
+      });
+    };
+
+    /** What the generator must write for a library with no team text. */
+    const expectedGuide = (root: string, guide: string) => {
+      const layer = libraryLayer(TAGS[root]);
+      if (layer === null) {
+        throw new Error(`no layer for ${root}`);
+      }
+      return `${librarySection(layer, {
+        version: pluginVersion(),
+        guidePath: guide,
+        domain: 'orders',
+      })}\n`;
+    };
+
+    /** Init-style agent context: a first run writes the root guide with markers. */
+    const withAgentContext = async () => {
+      await agentsContextSyncGenerator(tree);
+      addProjects();
+    };
+
+    const snapshot = () =>
+      tree
+        .listChanges()
+        .map(({ path, type, content }) => ({
+          path,
+          type,
+          content: content?.toString('utf-8') ?? null,
+        }))
+        .sort((a, b) => a.path.localeCompare(b.path));
+
+    it('writes one guide per tagged library with its layer section', async () => {
+      await withAgentContext();
+
+      await agentsContextSyncGenerator(tree);
+
+      for (const root of LIBRARIES) {
+        expect(tree.read(`${root}/AGENTS.md`, 'utf-8')).toBe(
+          expectedGuide(root, '../../../AGENTS.md'),
+        );
+      }
+      const contracts = tree.read(`${CONTRACTS}/AGENTS.md`, 'utf-8') ?? '';
+      expect(contracts.split('\n', 1)[0]).toContain('layer=contracts');
+      expect(contracts).toContain('`domain:orders`');
+      expect(contracts).toContain('`../../../AGENTS.md`');
+      expect(contracts).not.toContain('domain:<name>');
+      expect(
+        (tree.read(`${CORE}/AGENTS.md`, 'utf-8') ?? '').split('\n', 1)[0],
+      ).toContain('layer=core');
+
+      const infrastructure =
+        tree.read(`${INFRASTRUCTURE}/AGENTS.md`, 'utf-8') ?? '';
+      expect(infrastructure.split('\n', 1)[0]).toContain(
+        'layer=infrastructure-platform',
+      );
+      const layer = libraryLayer(TAGS[INFRASTRUCTURE]);
+      if (layer === null) {
+        throw new Error('the infrastructure tags give no layer');
+      }
+      const web = allowedImports(layer, 'orders').find(
+        (rule) => rule.sourceTag === LibraryPlatform.Web,
+      );
+      expect(web?.never?.length).toBeGreaterThan(0);
+      expect(infrastructure).toContain(
+        `- as \`${LibraryPlatform.Web}\`: never ${(web?.never ?? [])
+          .map((tag) => `\`${tag}\``)
+          .join(', ')}`,
+      );
+    });
+
+    it('gives an untagged project and an application no guide', async () => {
+      await withAgentContext();
+
+      await agentsContextSyncGenerator(tree);
+
+      expect(tree.exists(`${UNTAGGED}/AGENTS.md`)).toBe(false);
+      expect(tree.exists(`${UNTAGGED}/CLAUDE.md`)).toBe(false);
+      expect(tree.exists(`${APP}/AGENTS.md`)).toBe(false);
+      expect(tree.exists(`${APP}/CLAUDE.md`)).toBe(false);
+    });
+
+    it('names the library guides CLAUDE.md when that is the root guide', async () => {
+      await agentsContextSyncGenerator(tree);
+      tree.rename('AGENTS.md', 'CLAUDE.md');
+      addProjects();
+
+      await agentsContextSyncGenerator(tree);
+
+      expect(tree.exists('AGENTS.md')).toBe(false);
+      for (const root of LIBRARIES) {
+        expect(tree.read(`${root}/CLAUDE.md`, 'utf-8')).toBe(
+          expectedGuide(root, '../../../CLAUDE.md'),
+        );
+        expect(tree.exists(`${root}/AGENTS.md`)).toBe(false);
+      }
+    });
+
+    it('moves the library guides when the root guide is renamed after a sync', async () => {
+      await withAgentContext();
+      await agentsContextSyncGenerator(tree);
+      const team = '# Orders contracts\n\nWritten by the team.\n';
+      tree.write(
+        `${CONTRACTS}/AGENTS.md`,
+        `${team}\n${tree.read(`${CONTRACTS}/AGENTS.md`, 'utf-8') ?? ''}`,
+      );
+      tree.rename('AGENTS.md', 'CLAUDE.md');
+      const info = jest
+        .spyOn(logger, 'info')
+        .mockImplementation(() => undefined);
+
+      await agentsContextSyncGenerator(tree);
+
+      for (const root of LIBRARIES) {
+        expect(tree.read(`${root}/CLAUDE.md`, 'utf-8')).toBe(
+          expectedGuide(root, '../../../CLAUDE.md'),
+        );
+      }
+      expect(tree.exists(`${CORE}/AGENTS.md`)).toBe(false);
+      expect(tree.exists(`${INFRASTRUCTURE}/AGENTS.md`)).toBe(false);
+      expect(tree.read(`${CONTRACTS}/AGENTS.md`, 'utf-8')).toBe(team);
+      expect(
+        info.mock.calls.some(([message]) =>
+          String(message).includes(`removed ${CORE}/AGENTS.md`),
+        ),
+      ).toBe(true);
+      info.mockRestore();
+    });
+
+    it.each([
+      ['no domain tag', [LibraryScope.Domain, LibraryType.Core]],
+      [
+        'two domain tags',
+        [
+          LibraryScope.Domain,
+          'domain:orders',
+          'domain:billing',
+          LibraryType.Core,
+        ],
+      ],
+    ])(
+      'skips a domain library with %s and warns instead of writing a placeholder',
+      async (_, tags) => {
+        await agentsContextSyncGenerator(tree);
+        addProjectConfiguration(tree, 'orphan-core', {
+          root: 'libs/orphan/core',
+          tags,
+        });
+        const warn = jest
+          .spyOn(logger, 'warn')
+          .mockImplementation(() => undefined);
+
+        await agentsContextSyncGenerator(tree);
+
+        expect(tree.exists('libs/orphan/core/AGENTS.md')).toBe(false);
+        expect(writeLibraryGuides(tree, ['orphan-core'])).toEqual([]);
+        expect(
+          warn.mock.calls.some(([message]) =>
+            String(message).includes('orphan-core'),
+          ),
+        ).toBe(true);
+        warn.mockRestore();
+      },
+    );
+
+    it('never writes a library section into the root guide of a project at the workspace root', async () => {
+      await agentsContextSyncGenerator(tree);
+      tree.write('CLAUDE.md', '# Team guide\n');
+      addProjectConfiguration(tree, 'root-utils', {
+        root: '.',
+        tags: [LibraryScope.Shared, LibraryType.Utils],
+      });
+      const root = tree.read('AGENTS.md', 'utf-8');
+
+      await agentsContextSyncGenerator(tree);
+
+      expect(tree.read('AGENTS.md', 'utf-8')).toBe(root);
+      expect(tree.read('AGENTS.md', 'utf-8')).not.toContain('layer=');
+      expect(tree.read('CLAUDE.md', 'utf-8')).toBe('# Team guide\n');
+      expect(writeLibraryGuides(tree, ['root-utils'])).toEqual([]);
+    });
+
+    it('names the library guides AGENTS.md when a custom guide has another name', async () => {
+      await agentsContextSyncGenerator(tree);
+      tree.rename('AGENTS.md', 'docs/GUIDE.md');
+      addProjects();
+
+      await agentsContextSyncGenerator(tree, { guide: 'docs/GUIDE.md' });
+
+      for (const root of LIBRARIES) {
+        expect(tree.read(`${root}/AGENTS.md`, 'utf-8')).toBe(
+          expectedGuide(root, '../../../docs/GUIDE.md'),
+        );
+        expect(tree.exists(`${root}/GUIDE.md`)).toBe(false);
+      }
+      expect(writeLibraryGuides(tree)).toEqual([]);
+      expect(
+        readNxJson(tree)?.generators?.['@tactical-ddd/nx']?.[
+          'agents-context-sync'
+        ]?.guide,
+      ).toBe('docs/GUIDE.md');
+    });
+
+    it('writes no library guide without agent context', async () => {
+      tree.write('CLAUDE.md', '# Our guide\n\nTeam rules.\n');
+      addProjects();
+
+      await agentsContextSyncGenerator(tree);
+
+      expect(writeLibraryGuides(tree)).toEqual([]);
+      for (const root of LIBRARIES) {
+        expect(tree.exists(`${root}/AGENTS.md`)).toBe(false);
+        expect(tree.exists(`${root}/CLAUDE.md`)).toBe(false);
+      }
+    });
+
+    it('writes nothing from the helper when the workspace has no root guide', () => {
+      addProjects();
+
+      expect(writeLibraryGuides(tree)).toEqual([]);
+      expect(tree.exists(`${CORE}/AGENTS.md`)).toBe(false);
+    });
+
+    it('keeps team text around the markers and restores an edited section', async () => {
+      await withAgentContext();
+      await agentsContextSyncGenerator(tree);
+      const path = `${CORE}/AGENTS.md`;
+      const section = (tree.read(path, 'utf-8') ?? '').trimEnd();
+      const above = '# Orders core\n\nTeam notes above.\n\n';
+      const below = '\n\n## Our own rules\n\n- keep me\n';
+      const edited = section.replace('# Core library', '# Hand-edited');
+      tree.write(path, `${above}${edited}${below}`);
+
+      await agentsContextSyncGenerator(tree);
+
+      expect(tree.read(path, 'utf-8')).toBe(`${above}${section}${below}`);
+    });
+
+    it('appends the section after the team text of a guide without markers', async () => {
+      await withAgentContext();
+      const path = `${CONTRACTS}/AGENTS.md`;
+      const team = '# Orders contracts\n\nWritten by the team.\n';
+      tree.write(path, team);
+
+      await agentsContextSyncGenerator(tree);
+
+      expect(tree.read(path, 'utf-8')).toBe(
+        `${team}\n${expectedGuide(CONTRACTS, '../../../AGENTS.md')}`,
+      );
+    });
+
+    it('leaves the tree unchanged on a second run', async () => {
+      await withAgentContext();
+      await agentsContextSyncGenerator(tree);
+      const first = snapshot();
+
+      await agentsContextSyncGenerator(tree);
+
+      expect(snapshot()).toEqual(first);
+      expect(writeLibraryGuides(tree)).toEqual([]);
+    });
+
+    it('writes only the guides of the projects it is given', async () => {
+      await agentsContextSyncGenerator(tree);
+      addProjects();
+
+      expect(writeLibraryGuides(tree, ['orders-core'])).toEqual([
+        `${CORE}/AGENTS.md`,
+      ]);
+      expect(tree.read(`${CORE}/AGENTS.md`, 'utf-8')).toBe(
+        expectedGuide(CORE, '../../../AGENTS.md'),
+      );
+      expect(tree.exists(`${CONTRACTS}/AGENTS.md`)).toBe(false);
+      expect(tree.exists(`${INFRASTRUCTURE}/AGENTS.md`)).toBe(false);
     });
   });
 });

@@ -1,5 +1,7 @@
 import {
   formatFiles,
+  getProjects,
+  joinPathFragments,
   logger,
   readJsonFile,
   readNxJson,
@@ -7,8 +9,9 @@ import {
   type NxJsonConfiguration,
   type Tree,
 } from '@nx/devkit';
-import { join, resolve } from 'path';
+import { join, posix, resolve } from 'path';
 
+import { LibraryScope } from '../../types';
 import { CONTEXT_MAP_PATH, ensureContextMap } from '../../utils/context-map';
 import {
   GUIDE_HEADING,
@@ -26,6 +29,7 @@ import {
   readShippedFiles,
   stampedSection,
 } from './guide-stamp';
+import { libraryLayer, librarySection } from './library-guide';
 import type { AgentsContextSyncGeneratorSchema } from './schema';
 
 const DEFAULT_ADR_DIRECTORY = 'docs/adr/td';
@@ -85,6 +89,13 @@ const ADR_SOURCE_CANDIDATES = ['../../adr', '../../../adr'] as const;
  * header), and a map that exists is never rewritten. `check` mode neither
  * creates nor reports it.
  *
+ * **Library guides** follow the guide's ownership rule one level down: every
+ * library whose tags give a layer gets a guide file at its root, named like the
+ * root guide, whose generated part sits between the same `tactical-ddd:guide`
+ * markers and is re-rendered on every run; text outside them is the team's and
+ * is never rewritten (TD-0007). They are written only when the workspace has
+ * agent context, i.e. its root guide carries the markers.
+ *
  * The package's own files (records, guide template) are read through
  * `generateFiles` into a scratch tree, never with `fs`. `formatFiles` runs last,
  * as in every generator: a workspace formatter may reflow a record body, which is
@@ -117,6 +128,8 @@ export async function agentsContextSyncGenerator(
   writePointer(tree, guide, directory);
   rememberChoices(tree, directory, guide);
 
+  const libraryGuides = syncLibraryGuides(tree, guide, version);
+
   if (ensureContextMap(tree, directory)) {
     logger.info(
       `[tactical-ddd] created ${CONTEXT_MAP_PATH}; fill a row per bounded context (TD-0019).`,
@@ -126,6 +139,12 @@ export async function agentsContextSyncGenerator(
   logger.info(
     `[tactical-ddd] synced ${expected.size} decision record(s) into ${directory} and pointed ${guide} at them (v${version}).`,
   );
+
+  if (libraryGuides.length > 0) {
+    logger.info(
+      `[tactical-ddd] wrote ${libraryGuides.length} library guide(s): ${libraryGuides.join(', ')}.`,
+    );
+  }
 
   await formatFiles(tree);
 }
@@ -569,6 +588,192 @@ function writePointer(tree: Tree, guide: string, directory: string): void {
   }
 
   tree.write(guide, `${current.trimEnd()}\n\n---\n\n${block}\n`);
+}
+
+/**
+ * The file name of a library guide: the root guide's own name when it is one of
+ * {@link GUIDE_CANDIDATES}, so TD-0023 accepts it at a library root. A custom
+ * `--guide` with any other name gives `AGENTS.md`, the name this generator
+ * writes by default; there is deliberately no option to choose another one.
+ */
+function libraryGuideName(guide: string): (typeof GUIDE_CANDIDATES)[number] {
+  const name = posix.basename(guide);
+
+  return (
+    GUIDE_CANDIDATES.find((candidate) => candidate === name) ?? DEFAULT_GUIDE
+  );
+}
+
+/**
+ * The context a domain library belongs to, from its one `domain:<name>` tag;
+ * `undefined` when it has none or several.
+ */
+function domainOf(tags: readonly string[]): string | undefined {
+  const domains = tags
+    .filter((tag) => tag.startsWith('domain:'))
+    .map((tag) => tag.slice('domain:'.length));
+
+  return domains.length === 1 ? domains[0] : undefined;
+}
+
+/**
+ * Writes the guide of every library whose tags give a layer (all of them, or
+ * only `projects` when given) and returns the paths it created or changed. Does
+ * nothing unless `guide` holds the `tactical-ddd:guide` markers. A missing file
+ * gets the section alone; in an existing one only the text between the markers
+ * is replaced, and a file without them gets the section appended after the
+ * team's text, which is never rewritten (TD-0007).
+ *
+ * A domain library without exactly one `domain:<name>` tag is skipped with a
+ * warning: its guide would name tags and import rules it does not have. The
+ * generated section of the library guide under the other candidate name (left
+ * by a run before the root guide was renamed) is removed, so no stamped copy is
+ * left behind that no later run re-syncs.
+ */
+function syncLibraryGuides(
+  tree: Tree,
+  guide: string,
+  version: string,
+  projects?: readonly string[],
+): string[] {
+  if (!findGuideSection(tree.read(guide, 'utf-8') ?? '')) {
+    return [];
+  }
+
+  const fileName = libraryGuideName(guide);
+  const selected = projects ? new Set(projects) : null;
+  const written: string[] = [];
+
+  const entries = [...getProjects(tree)]
+    .filter(([name]) => selected === null || selected.has(name))
+    .sort(([a], [b]) => a.localeCompare(b));
+
+  for (const [name, project] of entries) {
+    const tags = project.tags ?? [];
+    const layer = libraryLayer(tags);
+    const path = joinPathFragments(project.root, fileName);
+
+    if (layer === null || path === joinPathFragments(guide)) {
+      continue;
+    }
+
+    removeStaleLibraryGuide(tree, project.root, fileName);
+
+    const domain =
+      layer.scope === LibraryScope.Domain ? domainOf(tags) : undefined;
+
+    if (layer.scope === LibraryScope.Domain && domain === undefined) {
+      logger.warn(
+        `[tactical-ddd] skipped the guide of ${name}: a domain library needs exactly one domain:<name> tag.`,
+      );
+      continue;
+    }
+    const section = librarySection(layer, {
+      version,
+      guidePath: posix.relative(project.root, guide),
+      ...(domain === undefined ? {} : { domain }),
+    });
+    const next = mergeLibraryGuide(tree.read(path, 'utf-8'), section);
+
+    if (next !== null) {
+      tree.write(path, next);
+      written.push(path);
+    }
+  }
+
+  return written;
+}
+
+/**
+ * Removes the generated section from the library guide at `root` named after
+ * the other {@link GUIDE_CANDIDATES} entry than `fileName`, and the file itself
+ * when nothing else is left in it; the team's text around the markers is kept.
+ * Never touches a file at the workspace root, where the candidates are root
+ * guides.
+ */
+function removeStaleLibraryGuide(
+  tree: Tree,
+  root: string,
+  fileName: (typeof GUIDE_CANDIDATES)[number],
+): void {
+  const other = GUIDE_CANDIDATES.find((candidate) => candidate !== fileName);
+
+  if (other === undefined) {
+    return;
+  }
+
+  const path = joinPathFragments(root, other);
+
+  if (posix.dirname(path) === '.') {
+    return;
+  }
+
+  const current = tree.read(path, 'utf-8');
+  const found = current === null ? null : findGuideSection(current);
+
+  if (current === null || found === null) {
+    return;
+  }
+
+  const rest = [
+    current.slice(0, found.start).trimEnd(),
+    current.slice(found.end).trim(),
+  ]
+    .filter((part) => part !== '')
+    .join('\n\n');
+
+  if (rest === '') {
+    tree.delete(path);
+    logger.info(
+      `[tactical-ddd] removed ${path}; the library guide is now ${joinPathFragments(root, fileName)}.`,
+    );
+    return;
+  }
+
+  tree.write(path, `${rest}\n`);
+  logger.info(
+    `[tactical-ddd] removed the generated section from ${path}; the library guide is now ${joinPathFragments(root, fileName)}.`,
+  );
+}
+
+/** The new content of a library guide, or `null` when it is already current. */
+function mergeLibraryGuide(
+  current: string | null,
+  section: string,
+): string | null {
+  if (current === null) {
+    return `${section}\n`;
+  }
+
+  const found = findGuideSection(current);
+
+  if (!found) {
+    return `${current.trimEnd()}\n\n${section}\n`;
+  }
+
+  if (current.slice(found.start, found.end) === section) {
+    return null;
+  }
+
+  return current.slice(0, found.start) + section + current.slice(found.end);
+}
+
+/**
+ * Writes the library guides of `projects` (every project when omitted) and
+ * returns the paths it created or changed, for the generators that add
+ * libraries. Writes nothing when the workspace has no agent context, i.e. no
+ * root guide (the recorded custom `guide`, else `AGENTS.md` or `CLAUDE.md`)
+ * holding the `tactical-ddd:guide` markers. Does not call `formatFiles`; the
+ * calling generator does.
+ */
+export function writeLibraryGuides(tree: Tree, projects?: string[]): string[] {
+  const guide = resolveGuide(tree, readRecordedChoices(tree));
+
+  if (guide === null) {
+    return [];
+  }
+
+  return syncLibraryGuides(tree, guide, resolveAdrSource().version, projects);
 }
 
 /** The guide the workspace already has, or `null` when there is none yet. */

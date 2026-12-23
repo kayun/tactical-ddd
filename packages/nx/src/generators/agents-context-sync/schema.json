@@ -12,7 +12,7 @@
     },
     "guide": {
       "type": "string",
-      "description": "Path to an existing architecture guide to point at instead of the default. Without it, CLAUDE.md is used when it is the only guide present, and AGENTS.md is generated when the workspace has none.",
+      "description": "Path to an existing architecture guide to point at instead of the default. Without it, CLAUDE.md is used when it is the only guide present, and AGENTS.md is generated when the workspace has none. Library guides take this file's name when it is AGENTS.md or CLAUDE.md, and AGENTS.md otherwise.",
       "x-prompt": "Which existing file holds the architecture guide for agents?"
     },
     "prefix": {
