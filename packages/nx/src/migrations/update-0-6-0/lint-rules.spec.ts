@@ -5,6 +5,8 @@ import {
   updateJson,
   type Tree,
 } from '@nx/devkit';
+import { readFileSync } from 'fs';
+import { resolve } from 'path';
 
 import lintRules from './lint-rules';
 import { hasTacticalPlugin } from '../../utils/eslint-lint-rules';
@@ -330,5 +332,26 @@ export default [
 
     expect(task).toBeUndefined();
     expect(snapshot()).toEqual(afterFirst);
+  });
+
+  it('is registered for 0.6.0 right after 0-6-0-boundaries-by-tags', () => {
+    const pkgRoot = resolve(__dirname, '../../..');
+    const { generators } = JSON.parse(
+      readFileSync(resolve(pkgRoot, 'migrations.json'), 'utf-8'),
+    ) as { generators: Record<string, { version: string; factory: string }> };
+    const keys = Object.keys(generators);
+    const entry = generators['0-6-0-lint-rules'];
+
+    expect(entry).toMatchObject({
+      version: '0.6.0',
+      factory: './src/migrations/update-0-6-0/lint-rules',
+    });
+    expect(keys.indexOf('0-6-0-boundaries-by-tags')).not.toBe(-1);
+    expect(keys.indexOf('0-6-0-lint-rules')).toBe(
+      keys.indexOf('0-6-0-boundaries-by-tags') + 1,
+    );
+    expect(require.resolve(resolve(pkgRoot, entry.factory))).toBe(
+      require.resolve('./lint-rules'),
+    );
   });
 });
