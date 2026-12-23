@@ -824,6 +824,170 @@ describe('agentsContextSyncGenerator', () => {
     });
   });
 
+  describe('skills', () => {
+    const SKILLS = '.claude/skills';
+    const SKILLS_SOURCE = resolve(__dirname, '../../../skills');
+    const shippedSkills = () =>
+      readdirSync(SKILLS_SOURCE)
+        .filter((name) => name.startsWith('tactical-ddd-'))
+        .sort();
+    const read = (path: string) => tree.read(path, 'utf-8') ?? '';
+    const sync = () =>
+      agentsContextSyncGenerator(tree, { skillsDirectory: SKILLS });
+
+    it('writes no skill without skillsDirectory', async () => {
+      await agentsContextSyncGenerator(tree);
+
+      expect(
+        tree
+          .listChanges()
+          .filter((change) => change.path.includes('tactical-ddd-')),
+      ).toEqual([]);
+    });
+
+    it('copies every shipped skill, stamped right after its frontmatter', async () => {
+      await sync();
+
+      expect(shippedSkills().length).toBeGreaterThan(0);
+
+      for (const skill of shippedSkills()) {
+        const lines = read(`${SKILLS}/${skill}/SKILL.md`).split('\n');
+        const close = lines.indexOf('---', 1);
+        const stamp = lines[close + 1];
+        const shipped = readFileSync(
+          resolve(SKILLS_SOURCE, skill, 'SKILL.md'),
+          'utf-8',
+        );
+
+        expect(lines[0]).toBe('---');
+        expect(close).toBeGreaterThan(0);
+        expect(stamp).toMatch(
+          new RegExp(`^<!-- tactical-ddd:skill v${pluginVersion()} `),
+        );
+        expect(stamp).toMatch(/sha256:[0-9a-f]{12}/);
+        expect(lines.filter((_, index) => index !== close + 1).join('\n')).toBe(
+          shipped,
+        );
+      }
+    });
+
+    it('never reads or writes a foreign folder or file', async () => {
+      const foreignSkill = '---\nname: my-skill\n---\n\nMine.\n';
+      const foreignFile = '# My skills\n';
+      tree.write(`${SKILLS}/my-skill/SKILL.md`, foreignSkill);
+      tree.write(`${SKILLS}/README.md`, foreignFile);
+
+      await sync();
+
+      expect(read(`${SKILLS}/my-skill/SKILL.md`)).toBe(foreignSkill);
+      expect(read(`${SKILLS}/README.md`)).toBe(foreignFile);
+    });
+
+    it('removes a tactical-ddd-* folder and a file this release does not ship', async () => {
+      tree.write(`${SKILLS}/tactical-ddd-gone/SKILL.md`, '---\n---\n');
+      tree.write(`${SKILLS}/tactical-ddd-place/notes.md`, 'mine\n');
+
+      await sync();
+
+      expect(tree.exists(`${SKILLS}/tactical-ddd-gone/SKILL.md`)).toBe(false);
+      expect(tree.exists(`${SKILLS}/tactical-ddd-place/notes.md`)).toBe(false);
+    });
+
+    it('replaces a hand edit inside a tactical-ddd-* folder', async () => {
+      await sync();
+      const path = `${SKILLS}/tactical-ddd-place/SKILL.md`;
+      const stamped = read(path);
+      tree.write(path, `${stamped}\n## My rule\n`);
+
+      await sync();
+
+      expect(read(path)).toBe(stamped);
+    });
+
+    it('records skillsDirectory in nx.json and keeps it on a run without it', async () => {
+      const recorded = (): unknown =>
+        readNxJson(tree)?.generators?.['@tactical-ddd/nx']?.[
+          'agents-context-sync'
+        ]?.skillsDirectory;
+
+      await sync();
+      expect(recorded()).toBe(SKILLS);
+
+      await agentsContextSyncGenerator(tree);
+      expect(recorded()).toBe(SKILLS);
+    });
+
+    it('writes and records nothing for a blank skillsDirectory', async () => {
+      await agentsContextSyncGenerator(tree, { skillsDirectory: '   ' });
+
+      expect(
+        tree
+          .listChanges()
+          .filter((change) => change.path.includes('tactical-ddd-')),
+      ).toEqual([]);
+      expect(
+        readNxJson(tree)?.generators?.['@tactical-ddd/nx']?.[
+          'agents-context-sync'
+        ]?.skillsDirectory,
+      ).toBeUndefined();
+    });
+
+    it.each(['../outside', 'skills/../../outside', '/abs/skills', '.', './'])(
+      'rejects %s as skillsDirectory before writing anything',
+      async (skillsDirectory) => {
+        const before = tree.listChanges().length;
+
+        await expect(
+          agentsContextSyncGenerator(tree, { skillsDirectory }),
+        ).rejects.toThrow(
+          /skillsDirectory must be a folder inside the workspace/,
+        );
+        expect(tree.listChanges()).toHaveLength(before);
+      },
+    );
+
+    it('removes its folders from the old directory when skillsDirectory changes', async () => {
+      const moved = '.agents/skills';
+      const foreign = `${SKILLS}/my-skill/SKILL.md`;
+      tree.write(foreign, '---\nname: my-skill\n---\n');
+      await sync();
+
+      await agentsContextSyncGenerator(tree, { skillsDirectory: moved });
+
+      expect(
+        tree
+          .children(SKILLS)
+          .filter((name) => name.startsWith('tactical-ddd-')),
+      ).toEqual([]);
+      expect(tree.exists(foreign)).toBe(true);
+      for (const skill of shippedSkills()) {
+        expect(tree.exists(`${moved}/${skill}/SKILL.md`)).toBe(true);
+      }
+      expect(
+        readNxJson(tree)?.generators?.['@tactical-ddd/nx']?.[
+          'agents-context-sync'
+        ]?.skillsDirectory,
+      ).toBe(moved);
+    });
+
+    it('changes nothing on a second run', async () => {
+      const snapshot = () =>
+        tree
+          .listChanges()
+          .map(({ path, type, content }) => [
+            path,
+            type,
+            content?.toString() ?? '',
+          ]);
+
+      await sync();
+      const first = snapshot();
+      await sync();
+
+      expect(snapshot()).toEqual(first);
+    });
+  });
+
   describe('the context map', () => {
     afterEach(() => {
       jest.restoreAllMocks();

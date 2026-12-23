@@ -28,6 +28,7 @@ import {
   digest,
   readShippedFiles,
   stampedSection,
+  stampedSkill,
 } from './guide-stamp';
 import { libraryLayer, librarySection } from './library-guide';
 import type { AgentsContextSyncGeneratorSchema } from './schema';
@@ -60,6 +61,12 @@ const DEFAULT_GUIDE = GUIDE_CANDIDATES[0];
  * working tree, so unit tests would assert against stale records.
  */
 const ADR_SOURCE_CANDIDATES = ['../../adr', '../../../adr'] as const;
+
+/** Where the agent skills shipped with this package are, resolved like the records. */
+const SKILLS_SOURCE_CANDIDATES = ['../../skills', '../../../skills'] as const;
+
+/** A folder in the skills directory with this prefix belongs to the generator. */
+const SKILL_PREFIX = 'tactical-ddd-';
 
 /**
  * Owns everything this plugin writes for AI agents: the architecture guide, the
@@ -96,7 +103,15 @@ const ADR_SOURCE_CANDIDATES = ['../../adr', '../../../adr'] as const;
  * is never rewritten (TD-0007). They are written only when the workspace has
  * agent context, i.e. its root guide carries the markers.
  *
- * The package's own files (records, guide template) are read through
+ * **Agent skills** are written only when
+ * {@link AgentsContextSyncGeneratorSchema.skillsDirectory} is set: each shipped
+ * skill becomes a stamped `tactical-ddd-*` folder there, re-synced on every
+ * run and removed when this release no longer ships it; every other folder and
+ * file in that directory is the workspace's and is never read or written. The
+ * directory must lie inside the workspace; when it changes, the `tactical-ddd-*`
+ * folders under the previously recorded one are removed.
+ *
+ * The package's own files (records, guide template, skills) are read through
  * `generateFiles` into a scratch tree, never with `fs`. `formatFiles` runs last,
  * as in every generator: a workspace formatter may reflow a record body, which is
  * why the stamps carry a digest of the source and `check` compares stamps
@@ -113,6 +128,7 @@ export async function agentsContextSyncGenerator(
     return;
   }
 
+  const skillsDirectory = normalizeSkillsDirectory(options.skillsDirectory);
   const { expected, stale, version } = shippedRecords(tree, directory);
 
   for (const [path, content] of expected) {
@@ -126,7 +142,19 @@ export async function agentsContextSyncGenerator(
   const guide = await ensureGuide(tree, version, options);
 
   writePointer(tree, guide, directory);
-  rememberChoices(tree, directory, guide);
+
+  const previousSkillsDirectory = readRecordedChoices(tree).skillsDirectory;
+
+  if (skillsDirectory && previousSkillsDirectory) {
+    // A recorded value that is not a workspace folder is never cleaned up.
+    const previous = workspaceSubfolder(previousSkillsDirectory);
+
+    if (previous && previous !== skillsDirectory) {
+      removeOwnedSkills(tree, previous);
+    }
+  }
+
+  rememberChoices(tree, directory, guide, skillsDirectory);
 
   const libraryGuides = syncLibraryGuides(tree, guide, version);
 
@@ -146,7 +174,180 @@ export async function agentsContextSyncGenerator(
     );
   }
 
+  if (skillsDirectory) {
+    const skills = syncSkills(tree, skillsDirectory, version);
+
+    logger.info(
+      `[tactical-ddd] synced ${skills.length} skill(s) into ${skillsDirectory} (v${version}).`,
+    );
+  }
+
   await formatFiles(tree);
+}
+
+/**
+ * The `skillsDirectory` option as a workspace-relative path, or `undefined`
+ * when it is absent or blank. Throws before anything is written when the path
+ * is absolute, is the workspace root, or leaves the workspace: the generator
+ * writes and deletes `tactical-ddd-*` folders there, and the value is recorded
+ * in `nx.json` for every later run.
+ */
+function normalizeSkillsDirectory(
+  value: string | undefined,
+): string | undefined {
+  const trimmed = value?.trim();
+
+  if (!trimmed) {
+    return undefined;
+  }
+
+  const relative = workspaceSubfolder(trimmed);
+
+  if (!relative) {
+    throw new Error(
+      `[tactical-ddd] skillsDirectory must be a folder inside the workspace, relative to its root (e.g. .claude/skills); got ${JSON.stringify(trimmed)}.`,
+    );
+  }
+
+  return relative;
+}
+
+/**
+ * `path` normalized to a folder strictly inside the workspace root, or
+ * `undefined` when it is absolute, the root itself, or climbs out with `..`.
+ */
+function workspaceSubfolder(path: string): string | undefined {
+  const normalized = posix.normalize(path.replace(/\\/g, '/'));
+
+  if (
+    posix.isAbsolute(normalized) ||
+    /^[A-Za-z]:/.test(normalized) ||
+    normalized === '.' ||
+    normalized === './' ||
+    normalized === '..' ||
+    normalized.startsWith('../')
+  ) {
+    return undefined;
+  }
+
+  return joinPathFragments(normalized);
+}
+
+/**
+ * Deletes every file the generator owns under `directory` (its `tactical-ddd-*`
+ * children); used when the recorded `skillsDirectory` moves, so the copies left
+ * at the old place do not stay frozen at an old version. Any other child of
+ * `directory` is never read.
+ */
+function removeOwnedSkills(tree: Tree, directory: string): void {
+  if (!tree.exists(directory) || tree.isFile(directory)) {
+    return;
+  }
+
+  for (const child of tree.children(directory)) {
+    if (child.startsWith(SKILL_PREFIX)) {
+      for (const path of filesUnder(
+        tree,
+        joinPathFragments(directory, child),
+      )) {
+        tree.delete(path);
+      }
+    }
+  }
+}
+
+/**
+ * Writes every skill this release ships into `directory` and deletes what the
+ * generator owns there but no longer ships. Returns the synced skill names.
+ */
+function syncSkills(tree: Tree, directory: string, version: string): string[] {
+  const { expected, stale, skills } = shippedSkills(tree, directory, version);
+
+  for (const [path, content] of expected) {
+    tree.write(path, content);
+  }
+
+  for (const path of stale) {
+    tree.delete(path);
+  }
+
+  return skills;
+}
+
+/**
+ * The skills this release ships for `directory`, keyed by their path in the
+ * workspace (each `SKILL.md` stamped by {@link stampedSkill}, any other shipped
+ * file verbatim), the files the generator owns there but no longer ships, and
+ * the skill names. Ownership (TD-0007): a `tactical-ddd-*` folder this release
+ * does not ship is stale as a whole; inside a shipped folder every file the
+ * release does not ship is stale; any other child of `directory` is never read.
+ * Reads the tree and, through {@link readShippedFiles}, the package's own
+ * skills; writes nothing.
+ */
+function shippedSkills(
+  tree: Tree,
+  directory: string,
+  version: string,
+): { expected: Map<string, string>; stale: string[]; skills: string[] } {
+  const { source } = resolvePackageAsset(
+    SKILLS_SOURCE_CANDIDATES,
+    'agent skills',
+  );
+
+  const files = [...readShippedFiles(source, {})]
+    .filter(([file]) => file.startsWith(SKILL_PREFIX) && file.includes('/'))
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+
+  const skills = [
+    ...new Set(
+      files
+        .filter(([file]) => file.endsWith('/SKILL.md'))
+        .map(([file]) => file.split('/')[0]),
+    ),
+  ];
+
+  if (skills.length === 0) {
+    throw new Error(
+      `[tactical-ddd] no agent skills found in ${source}. The plugin build is incomplete.`,
+    );
+  }
+
+  const expected = new Map(
+    files.map(([file, body]) => {
+      const skill = file.split('/')[0];
+
+      return [
+        joinPathFragments(directory, file),
+        file === `${skill}/SKILL.md`
+          ? stampedSkill(body, version, skill)
+          : body,
+      ];
+    }),
+  );
+
+  const owned = tree.exists(directory)
+    ? tree.children(directory).filter((child) => child.startsWith(SKILL_PREFIX))
+    : [];
+
+  const stale = owned
+    .flatMap((child) => filesUnder(tree, joinPathFragments(directory, child)))
+    .filter((path) => !expected.has(path));
+
+  return { expected, stale, skills };
+}
+
+/**
+ * Every file under `path` (or `path` itself when it is a file), walked through
+ * `tree.children`, so gitignored folders are seen too.
+ */
+function filesUnder(tree: Tree, path: string): string[] {
+  if (tree.isFile(path)) {
+    return [path];
+  }
+
+  return tree
+    .children(path)
+    .flatMap((child) => filesUnder(tree, joinPathFragments(path, child)));
 }
 
 /**
@@ -354,7 +555,12 @@ function findGuideSection(
  * Only deviations are stored: a workspace on the defaults keeps a clean
  * `nx.json`, and switching back removes the entry.
  */
-function rememberChoices(tree: Tree, directory: string, guide: string): void {
+function rememberChoices(
+  tree: Tree,
+  directory: string,
+  guide: string,
+  skillsDirectory: string | undefined,
+): void {
   const nxJson = readNxJson(tree);
 
   if (!nxJson) {
@@ -381,6 +587,12 @@ function rememberChoices(tree: Tree, directory: string, guide: string): void {
     guide,
     !GUIDE_CANDIDATES.includes(guide as (typeof GUIDE_CANDIDATES)[number]),
   );
+
+  // Kept when set: a run without it (e.g. from `init`) leaves a recorded
+  // directory in place, so the migration keeps syncing the skills.
+  if (skillsDirectory) {
+    choices.skillsDirectory = skillsDirectory;
+  }
 
   if (Object.keys(choices).length > 0) {
     collection[GENERATOR] = choices;
@@ -410,7 +622,10 @@ function setOrDelete(
  */
 export function readRecordedChoices(
   tree: Tree,
-): Pick<AgentsContextSyncGeneratorSchema, 'adrDirectory' | 'guide'> {
+): Pick<
+  AgentsContextSyncGeneratorSchema,
+  'adrDirectory' | 'guide' | 'skillsDirectory'
+> {
   const recorded = readNxJson(tree)?.generators?.[COLLECTION] as
     | Record<string, Record<string, unknown>>
     | undefined;
@@ -420,6 +635,7 @@ export function readRecordedChoices(
   return {
     adrDirectory: choices.adrDirectory as string | undefined,
     guide: choices.guide as string | undefined,
+    skillsDirectory: choices.skillsDirectory as string | undefined,
   };
 }
 
@@ -901,7 +1117,19 @@ ${POINTER_END}`;
  * so a stray `adr` folder elsewhere is never picked up.
  */
 function resolveAdrSource(): { source: string; version: string } {
-  for (const candidate of ADR_SOURCE_CANDIDATES) {
+  return resolvePackageAsset(ADR_SOURCE_CANDIDATES, 'decision records');
+}
+
+/**
+ * The first of `candidates` (relative to this generator) whose sibling
+ * `package.json` is this package's, and that package's version. `what` names
+ * the asset in the error thrown when no candidate matches.
+ */
+function resolvePackageAsset(
+  candidates: readonly string[],
+  what: string,
+): { source: string; version: string } {
+  for (const candidate of candidates) {
     const source = resolve(__dirname, candidate);
     const manifest = readManifest(resolve(source, '../package.json'));
 
@@ -911,7 +1139,7 @@ function resolveAdrSource(): { source: string; version: string } {
   }
 
   throw new Error(
-    `[tactical-ddd] cannot locate the decision records shipped with this plugin (looked in ${ADR_SOURCE_CANDIDATES.join(', ')} relative to ${__dirname}).`,
+    `[tactical-ddd] cannot locate the ${what} shipped with this plugin (looked in ${candidates.join(', ')} relative to ${__dirname}).`,
   );
 }
 

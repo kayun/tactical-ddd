@@ -75,6 +75,25 @@ describe('0-2-0-sync-agents-context', () => {
       expect(refreshed).toContain('## Team rules');
     });
 
+    it('syncs the skills into the recorded skillsDirectory', async () => {
+      const nxJson = readNxJson(tree) ?? {};
+      updateNxJson(tree, {
+        ...nxJson,
+        generators: {
+          ...nxJson.generators,
+          '@tactical-ddd/nx': {
+            'agents-context-sync': { skillsDirectory: '.claude/skills' },
+          },
+        },
+      });
+
+      await syncAgentsContext(tree);
+
+      expect(tree.exists('.claude/skills/tactical-ddd-place/SKILL.md')).toBe(
+        true,
+      );
+    });
+
     it('runs again for 0.6.0, from the same factory', () => {
       const { generators } = JSON.parse(
         readFileSync(resolve(__dirname, '../../../migrations.json'), 'utf-8'),
