@@ -15,12 +15,16 @@ function compareFindings(a: Finding, b: Finding): number {
   );
 }
 
-/** Keeps one finding per `id`, project and file. */
+/**
+ * Keeps one finding per `id`, project, file and message: two findings of one
+ * id on one file that name different things (two unresolved tokens of one
+ * module spec) are both kept.
+ */
 function dedupe(findings: readonly Finding[]): Finding[] {
   const seen = new Set<string>();
 
   return findings.filter((finding) => {
-    const key = `${finding.id}|${finding.project}|${finding.file ?? ''}`;
+    const key = `${finding.id}|${finding.project}|${finding.file ?? ''}|${finding.message}`;
 
     if (seen.has(key)) {
       return false;

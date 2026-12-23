@@ -5,6 +5,8 @@ import {
   addBinding,
   loadEnsureTypescript,
   type ModuleBinding,
+  moduleBinds,
+  moduleBoundTokens,
 } from './module-bindings';
 
 // `domain/files/core/src/lib/__name__-core.module.ts.template` rendered for
@@ -734,5 +736,63 @@ export const m = new ContainerModule(() => {
 });
 `);
     });
+  });
+});
+
+describe('moduleBoundTokens', () => {
+  let tree: Tree;
+
+  beforeEach(() => {
+    tree = createTreeWithEmptyWorkspace();
+    tree.write(CORE_PATH, CORE_MODULE);
+    tree.write(INFRASTRUCTURE_PATH, INFRASTRUCTURE_MODULE);
+  });
+
+  it('lists the facade token of the core template, not the commented examples', () => {
+    expect(moduleBoundTokens(tree, CORE_PATH)).toEqual(['OrdersDomain.$']);
+  });
+
+  it('lists nothing for the infrastructure template', () => {
+    expect(moduleBoundTokens(tree, INFRASTRUCTURE_PATH)).toEqual([]);
+  });
+
+  it('appends a binding added later, and a multi-bound token once', () => {
+    expect(addBinding(tree, CORE_PATH, PORT_TO_ADAPTER)).toBe('added');
+    expect(addBinding(tree, CORE_PATH, AUTH_INTERCEPTOR)).toBe('added');
+    expect(addBinding(tree, CORE_PATH, TRACE_INTERCEPTOR)).toBe('added');
+
+    const tokens = moduleBoundTokens(tree, CORE_PATH);
+
+    expect(tokens).toEqual([
+      'OrdersDomain.$',
+      'OrderRepository.$',
+      'HttpInterceptor.$',
+    ]);
+    for (const token of tokens ?? []) {
+      expect(moduleBinds(tree, CORE_PATH, token)).toBe(true);
+    }
+  });
+
+  it('is undefined for a missing module or two modules', () => {
+    expect(moduleBoundTokens(tree, 'libs/missing.module.ts')).toBeUndefined();
+
+    tree.write(
+      CORE_PATH,
+      `import { ContainerModule } from 'inversify';
+
+export const a = new ContainerModule((options) => {});
+export const b = new ContainerModule((options) => {});
+`,
+    );
+
+    expect(moduleBoundTokens(tree, CORE_PATH)).toBeUndefined();
+  });
+
+  it('writes nothing', () => {
+    const before = tree.read(CORE_PATH, 'utf-8');
+
+    moduleBoundTokens(tree, CORE_PATH);
+
+    expect(tree.read(CORE_PATH, 'utf-8')).toBe(before);
   });
 });

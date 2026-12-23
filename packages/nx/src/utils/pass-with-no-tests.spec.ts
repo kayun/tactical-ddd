@@ -5,7 +5,11 @@ import {
   KERNEL_TRANSFORM_IGNORE_PATTERN,
   applyContainerJestTransform,
 } from './jest-container-transform';
-import { applyPassWithNoTests } from './pass-with-no-tests';
+import {
+  applyPassWithNoTests,
+  setsPassWithNoTests,
+  testConfigFile,
+} from './pass-with-no-tests';
 
 const ROOT = 'libs/orders/core';
 
@@ -182,4 +186,74 @@ describe('applyPassWithNoTests (ADR-0018)', () => {
       expect(read('jest.config.cts')).toBe(written);
     },
   );
+});
+
+describe('testConfigFile and setsPassWithNoTests (ADR-0018)', () => {
+  let tree: Tree;
+
+  const VITEST_TS = `import { defineConfig } from 'vitest/config';
+
+export default defineConfig({
+  test: {
+    name: 'orders-core',
+  },
+});
+`;
+  const VITE_BUILD_ONLY = `import { defineConfig } from 'vite';
+
+export default defineConfig({ root: __dirname });
+`;
+
+  beforeEach(() => {
+    tree = createTreeWithEmptyWorkspace();
+  });
+
+  it.each([
+    ['jest.config.cts', JEST_CTS],
+    ['jest.config.ts', JEST_TS],
+    ['vitest.config.ts', VITEST_TS],
+    ['vite.config.ts', VITE_TS],
+  ])(
+    'finds %s and reads the key as applyPassWithNoTests writes it',
+    (file, content) => {
+      tree.write(`${ROOT}/${file}`, content);
+
+      const config = testConfigFile(tree, ROOT);
+      expect(config).toBe(`${ROOT}/${file}`);
+      expect(setsPassWithNoTests(tree, `${ROOT}/${file}`)).toBe(false);
+
+      applyPassWithNoTests(tree, ROOT);
+
+      expect(setsPassWithNoTests(tree, `${ROOT}/${file}`)).toBe(true);
+    },
+  );
+
+  it('prefers jest over vitest, and vitest over vite', () => {
+    tree.write(`${ROOT}/vite.config.ts`, VITE_TS);
+    expect(testConfigFile(tree, ROOT)).toBe(`${ROOT}/vite.config.ts`);
+
+    tree.write(`${ROOT}/vitest.config.ts`, VITEST_TS);
+    expect(testConfigFile(tree, ROOT)).toBe(`${ROOT}/vitest.config.ts`);
+
+    tree.write(`${ROOT}/jest.config.cts`, JEST_CTS);
+    expect(testConfigFile(tree, ROOT)).toBe(`${ROOT}/jest.config.cts`);
+  });
+
+  it('ignores a vite config without a test key, and a library with none', () => {
+    expect(testConfigFile(tree, ROOT)).toBeUndefined();
+
+    tree.write(`${ROOT}/vite.config.ts`, VITE_BUILD_ONLY);
+
+    expect(testConfigFile(tree, ROOT)).toBeUndefined();
+  });
+
+  it('reads a key set to any value, and false for a missing file', () => {
+    tree.write(
+      `${ROOT}/jest.config.cts`,
+      JEST_CTS.replace('{', '{\n  passWithNoTests: false,'),
+    );
+
+    expect(setsPassWithNoTests(tree, `${ROOT}/jest.config.cts`)).toBe(true);
+    expect(setsPassWithNoTests(tree, `${ROOT}/jest.config.ts`)).toBe(false);
+  });
 });

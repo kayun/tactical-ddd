@@ -51,29 +51,55 @@ ${indent}  passWithNoTests: true,`;
  * reported with the line to add by hand, and left unchanged.
  */
 export function applyPassWithNoTests(tree: Tree, root: string): void {
-  const existing = (files: readonly string[]): string | undefined =>
-    files.map((name) => `${root}/${name}`).find((path) => tree.exists(path));
+  const config = testConfigFile(tree, root);
 
-  const jestConfig = existing(JEST_CONFIG_FILES);
-
-  if (jestConfig) {
-    insertAfter(tree, jestConfig, JEST_CONFIG_OBJECT, 'exported config object');
+  if (config === undefined) {
     return;
   }
 
-  const vitestConfig = existing(VITEST_CONFIG_FILES);
+  if (isJestConfig(config)) {
+    insertAfter(tree, config, JEST_CONFIG_OBJECT, 'exported config object');
+  } else {
+    insertAfter(tree, config, TEST_BLOCK, '`test` block');
+  }
+}
 
-  if (vitestConfig) {
-    insertAfter(tree, vitestConfig, TEST_BLOCK, '`test` block');
-    return;
+/**
+ * The test config of the library at `root` that {@link applyPassWithNoTests}
+ * writes into, looked up in the same order: its `jest.config.*`, else its
+ * `vitest.config.*`, else a `vite.config.*` that has a `test` key (one
+ * without builds the library and tests nothing). `undefined` when there is
+ * none (runner `none`). Reads only.
+ */
+export function testConfigFile(tree: Tree, root: string): string | undefined {
+  const existing = (files: readonly string[]): string | undefined =>
+    files.map((name) => `${root}/${name}`).find((path) => tree.exists(path));
+
+  const config = existing(JEST_CONFIG_FILES) ?? existing(VITEST_CONFIG_FILES);
+
+  if (config !== undefined) {
+    return config;
   }
 
   const viteConfig = existing(VITE_CONFIG_FILES);
 
-  // A vite config without a `test` key builds the library and tests nothing.
-  if (viteConfig && TEST_KEY.test(tree.read(viteConfig, 'utf-8') ?? '')) {
-    insertAfter(tree, viteConfig, TEST_BLOCK, '`test` block');
-  }
+  return viteConfig !== undefined &&
+    TEST_KEY.test(tree.read(viteConfig, 'utf-8') ?? '')
+    ? viteConfig
+    : undefined;
+}
+
+/**
+ * Whether the test config `file` already sets `passWithNoTests`, whatever its
+ * value: the check {@link applyPassWithNoTests} makes before it writes, so the
+ * writer and a reader agree. `false` for a missing file. Reads only.
+ */
+export function setsPassWithNoTests(tree: Tree, file: string): boolean {
+  return PASS_WITH_NO_TESTS.test(tree.read(file, 'utf-8') ?? '');
+}
+
+function isJestConfig(file: string): boolean {
+  return JEST_CONFIG_FILES.some((name) => file.endsWith(`/${name}`));
 }
 
 /** Inserts the entry right after the `{` that `anchor` ends with. */
@@ -83,11 +109,11 @@ function insertAfter(
   anchor: RegExp,
   where: string,
 ): void {
-  const content = tree.read(file, 'utf-8') ?? '';
-
-  if (PASS_WITH_NO_TESTS.test(content)) {
+  if (setsPassWithNoTests(tree, file)) {
     return;
   }
+
+  const content = tree.read(file, 'utf-8') ?? '';
 
   const opening = anchor.exec(content);
 

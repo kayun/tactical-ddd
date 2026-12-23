@@ -171,6 +171,23 @@ describe('check generator', () => {
       expect(document.findings).toHaveLength(1);
     });
 
+    it('keeps findings of one id and file that differ in message', async () => {
+      mockFindings = [
+        () => [STUB, { ...STUB, message: 'TD-0029: another stub' }],
+      ];
+
+      await expect(checkGenerator(tree, { format: 'json' })).rejects.toThrow(
+        /2 finding/,
+      );
+      const document = JSON.parse(String(stdout.mock.calls[0][0])) as {
+        findings: Finding[];
+      };
+      expect(document.findings.map(({ message }) => message)).toEqual([
+        STUB.message,
+        'TD-0029: another stub',
+      ]);
+    });
+
     it('sorts by project, then id', async () => {
       mockFindings = [
         () => [

@@ -247,6 +247,95 @@ export function resolveInModuleSpec(
   return result;
 }
 
+/** What a module spec does, as the workspace check reads it (TD-0017). */
+export interface ModuleSpecReading {
+  /** Some call `<container>.load(…)`. */
+  loads: boolean;
+  /** Some call `expect(…)`. */
+  expects: boolean;
+  /**
+   * The first argument, as written, of every `<container>.get(…)` and
+   * `<container>.getAll(…)` whose receiver is a container the spec loads a
+   * module into.
+   */
+  resolved: ReadonlySet<string>;
+}
+
+/**
+ * Reads the spec at `specPath` through the TypeScript AST: whether it loads a
+ * module into a container and asserts anything, and which tokens it resolves
+ * from a loaded container; comments are trivia, so the commented example of
+ * the templates resolves nothing. `undefined` when the file is missing.
+ * Reads only and logs nothing.
+ */
+export function readModuleSpec(
+  tree: Tree,
+  specPath: string,
+): ModuleSpecReading | undefined {
+  const source = tree.read(specPath, 'utf-8');
+  if (source === null) {
+    return undefined;
+  }
+
+  const ts = loadEnsureTypescript()();
+  const sourceFile = ts.createSourceFile(
+    specPath,
+    source,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS,
+  );
+
+  const calls: CallExpression[] = [];
+  const visit = (node: Node): void => {
+    if (ts.isCallExpression(node)) {
+      calls.push(node);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(sourceFile);
+
+  /** `<receiver>.<method>(…)`, the receiver an identifier. */
+  const receiverOf = (
+    call: CallExpression,
+    methods: readonly string[],
+  ): string | undefined => {
+    const callee = call.expression;
+    return ts.isPropertyAccessExpression(callee) &&
+      methods.includes(callee.name.text) &&
+      ts.isIdentifier(callee.expression)
+      ? callee.expression.text
+      : undefined;
+  };
+
+  const containers = new Set(
+    calls
+      .map((call) => receiverOf(call, ['load']))
+      .filter((receiver): receiver is string => receiver !== undefined),
+  );
+  const resolved = new Set<string>();
+  for (const call of calls) {
+    const receiver = receiverOf(call, ['get', 'getAll']);
+    const [first] = call.arguments;
+    if (
+      receiver !== undefined &&
+      containers.has(receiver) &&
+      first !== undefined
+    ) {
+      resolved.add(first.getText(sourceFile));
+    }
+  }
+
+  return {
+    loads: containers.size > 0,
+    expects: calls.some(
+      (call) =>
+        ts.isIdentifier(call.expression) && call.expression.text === 'expect',
+    ),
+    resolved,
+  };
+}
+
 /**
  * The block body of the first `it(…)`/`test(…)` whose callback loads a
  * module (`<container>.load(…)`), with the container's name; `undefined`

@@ -187,6 +187,50 @@ export function moduleBinds(
 }
 
 /**
+ * The first argument of every `bind(…)` / `<x>.bind(…)` call in the callback
+ * of the `ContainerModule` of `modulePath`, as written, in source order and
+ * each once (a multi-bound token such as `HttpInterceptor.$` is listed once);
+ * `undefined` for a missing module or one not in the shape {@link addBinding}
+ * edits. Comments are trivia, so the commented examples of the templates are
+ * not listed. The workspace check reads a module's tokens through it, so only
+ * this file parses a `*.module.ts` (ADR-0014). Reads only.
+ */
+export function moduleBoundTokens(
+  tree: Tree,
+  modulePath: string,
+): string[] | undefined {
+  const source = tree.read(modulePath, 'utf-8');
+  if (source === null) {
+    return undefined;
+  }
+  const ts = loadEnsureTypescript()();
+  const sourceFile = ts.createSourceFile(
+    modulePath,
+    source,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS,
+  );
+  const callback = findCallback(ts, sourceFile);
+  if (callback === undefined || !ts.isBlock(callback.body)) {
+    return undefined;
+  }
+  const tokens = new Set<string>();
+  const visit = (node: Node): void => {
+    if (ts.isCallExpression(node)) {
+      const isBind = isBindCall(ts, node);
+      const [first] = node.arguments;
+      if (isBind && first !== undefined) {
+        tokens.add(first.getText(sourceFile));
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(callback.body);
+  return [...tokens];
+}
+
+/**
  * The `import { <name> } from '<from>';` lines `imports` still need, every name
  * being used as a value; `undefined` when a name is already imported only as a
  * type or from another specifier, or planned twice from two specifiers: the
@@ -278,6 +322,18 @@ function findCallback(ts: Ts, sourceFile: SourceFile): Callback | undefined {
   return undefined;
 }
 
+/** A call `bind(…)` or `<x>.bind(…)`. */
+function isBindCall(
+  ts: Ts,
+  call: ReturnType<Ts['factory']['createCallExpression']>,
+): boolean {
+  const callee = call.expression;
+  return (
+    (ts.isIdentifier(callee) && callee.text === 'bind') ||
+    (ts.isPropertyAccessExpression(callee) && callee.name.text === 'bind')
+  );
+}
+
 /**
  * Whether the callback body holds a call `bind(<token>…)` or
  * `<x>.bind(<token>…)` and, when `target` is given, a `.to(<target>)` in the
@@ -297,10 +353,7 @@ function hasBinding(
       return;
     }
     if (ts.isCallExpression(node)) {
-      const callee = node.expression;
-      const isBind =
-        (ts.isIdentifier(callee) && callee.text === 'bind') ||
-        (ts.isPropertyAccessExpression(callee) && callee.name.text === 'bind');
+      const isBind = isBindCall(ts, node);
       const [first] = node.arguments;
       if (
         isBind &&

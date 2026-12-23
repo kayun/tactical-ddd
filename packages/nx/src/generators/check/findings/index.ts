@@ -1,6 +1,7 @@
 import type { FindingFunction } from '../finding';
 import { eslintConfig } from './eslint-config';
 import { manifests } from './manifests';
+import { moduleSpecs } from './module-specs';
 import { tagsAndPaths } from './tags-and-paths';
 
 /**
@@ -13,4 +14,5 @@ export const FINDINGS: readonly FindingFunction[] = [
   tagsAndPaths,
   eslintConfig,
   manifests,
+  moduleSpecs,
 ];

@@ -5,6 +5,7 @@ import { loadEnsureTypescript, moduleBinds } from './module-bindings';
 import {
   addResolution,
   moduleSpecPath,
+  readModuleSpec,
   resolutionLines,
   resolveInModuleSpec,
   type SpecResolution,
@@ -429,5 +430,71 @@ describe('resolveInModuleSpec', () => {
     const warned = String(warn.mock.calls[0]?.[0]);
     expect(warned).toContain(CORE_SPEC_PATH);
     expect(warned).toContain(resolutionLines(RESOLVER));
+  });
+});
+
+describe('readModuleSpec', () => {
+  let tree: Tree;
+
+  const read = (text: string) => {
+    tree.write(CORE_SPEC_PATH, text);
+    return readModuleSpec(tree, CORE_SPEC_PATH);
+  };
+
+  beforeEach(() => {
+    tree = createTreeWithEmptyWorkspace();
+  });
+
+  it('reads the core spec template: loads, expects, resolves the facade only', () => {
+    const reading = read(CORE_SPEC);
+
+    expect(reading?.loads).toBe(true);
+    expect(reading?.expects).toBe(true);
+    expect([...(reading?.resolved ?? [])]).toEqual(['OrdersDomain.$']);
+  });
+
+  it('follows a renamed container variable and counts getAll', () => {
+    const reading = read(
+      CORE_SPEC.replaceAll('container', 'c').replace(
+        '// Each binding',
+        'expect(c.getAll(HttpInterceptor.$)).toHaveLength(1);\n    // Each binding',
+      ),
+    );
+
+    expect([...(reading?.resolved ?? [])]).toEqual([
+      'OrdersDomain.$',
+      'HttpInterceptor.$',
+    ]);
+  });
+
+  it('ignores get on a receiver that loads nothing', () => {
+    const reading = read(
+      CORE_SPEC.replace('container.load(ordersCoreModule);', '').replace(
+        'container.get(',
+        'other.get(',
+      ),
+    );
+
+    expect(reading).toEqual({
+      loads: false,
+      expects: true,
+      resolved: new Set(),
+    });
+  });
+
+  it('reads a spec without expect', () => {
+    const reading = read(
+      `describe('m', () => {\n  it('x', () => {\n    container.load(m);\n  });\n});\n`,
+    );
+
+    expect(reading?.loads).toBe(true);
+    expect(reading?.expects).toBe(false);
+  });
+
+  it('is undefined for a missing spec, and writes nothing', () => {
+    const before = tree.listChanges().length;
+
+    expect(readModuleSpec(tree, CORE_SPEC_PATH)).toBeUndefined();
+    expect(tree.listChanges()).toHaveLength(before);
   });
 });
