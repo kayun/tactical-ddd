@@ -1,4 +1,6 @@
 import type { FindingFunction } from '../finding';
+import { compositionRoot } from './composition-root';
+import { contexts } from './contexts';
 import { eslintConfig } from './eslint-config';
 import { manifests } from './manifests';
 import { moduleSpecs } from './module-specs';
@@ -15,4 +17,6 @@ export const FINDINGS: readonly FindingFunction[] = [
   eslintConfig,
   manifests,
   moduleSpecs,
+  contexts,
+  compositionRoot,
 ];
