@@ -25,6 +25,7 @@ import {
   GUIDE_END,
   GUIDE_START,
   PACKAGE_NAME,
+  SKILL_STAMP,
   digest,
   readShippedFiles,
   stampedSection,
@@ -124,6 +125,8 @@ export async function agentsContextSyncGenerator(
   const directory = options.adrDirectory ?? DEFAULT_ADR_DIRECTORY;
 
   if (options.check) {
+    // An explicit bad option is a usage error, not drift.
+    normalizeSkillsDirectory(options.skillsDirectory);
     reportDrift(tree, directory, options);
     return;
   }
@@ -691,14 +694,18 @@ function existingRecords(tree: Tree, directory: string): string[] {
  * record that is missing, unstamped, out of date or edited, then each copy no
  * longer shipped, then each library guide whose section is missing, out of
  * date or edited (only under a root guide with the markers, ADR-0033; text
- * outside a library guide's markers is the team's and never drift). A stamp that differs from the one this release writes is
+ * outside a library guide's markers is the team's and never drift), then, when
+ * a `skillsDirectory` is given or recorded in `nx.json`, each shipped skill
+ * file that is missing, unstamped, out of date or edited and each file of a
+ * `tactical-ddd-*` folder this release no longer ships (other folders and files
+ * there are the workspace's and never drift). A stamp that differs from the one this release writes is
  * "out of date"; a matching stamp over different words is "edited" (TD-0007:
  * the next sync replaces the edit). Bodies are compared by their words only
  * ({@link wordsOf}), so a workspace formatter that reflows, re-wraps or
  * re-punctuates a body is not drift. An empty list means in sync.
  *
- * Pure: it only reads the tree (and the package's own records through
- * {@link readShippedFiles}) and never throws on drift, so `--check` and the
+ * Pure: it only reads the tree (and the package's own records and skills
+ * through {@link readShippedFiles}) and never throws on drift, so `--check` and the
  * workspace check share one definition of "stale". The context map is neither
  * created nor reported.
  */
@@ -765,7 +772,92 @@ export function agentsContextDrift(
     problems.push(...libraryGuideDrift(tree, guide, version));
   }
 
+  // Drift is reported, never thrown: a hand-edited `skillsDirectory` in
+  // `nx.json` that is not a workspace folder becomes one problem line.
+  const skillsChoice = (
+    options.skillsDirectory ?? readRecordedChoices(tree).skillsDirectory
+  )?.trim();
+
+  if (skillsChoice) {
+    const skillsDirectory = workspaceSubfolder(skillsChoice);
+
+    if (skillsDirectory) {
+      problems.push(...skillDrift(tree, skillsDirectory, version));
+    } else {
+      problems.push(
+        `invalid skillsDirectory: ${JSON.stringify(skillsChoice)} is not a folder inside the workspace`,
+      );
+    }
+  }
+
   return problems;
+}
+
+/**
+ * How the `tactical-ddd-*` folders in `directory` differ from the skills this
+ * release ships, one line per problem: a shipped file that is missing (or a
+ * `SKILL.md` without its stamp), a stamp from another version or digest, a
+ * body edited below a matching stamp (compared by {@link wordsOf}), then every
+ * file inside a `tactical-ddd-*` folder this release does not ship. Any other
+ * child of `directory` is never read (TD-0007). Reads only.
+ */
+function skillDrift(tree: Tree, directory: string, version: string): string[] {
+  const { expected, stale } = shippedSkills(tree, directory, version);
+  const problems: string[] = [];
+
+  for (const [path, content] of expected) {
+    const actual = tree.read(path, 'utf-8');
+
+    if (path.endsWith('/SKILL.md')) {
+      const stamp = actual === null ? null : readSkillStamp(actual);
+
+      if (actual === null || stamp === null) {
+        problems.push(`missing or unstamped: ${path}`);
+        continue;
+      }
+
+      if (stamp !== readSkillStamp(content)) {
+        problems.push(`out of date: ${path}`);
+        continue;
+      }
+    } else if (actual === null) {
+      problems.push(`missing or unstamped: ${path}`);
+      continue;
+    }
+
+    if (wordsOf(actual) !== wordsOf(content)) {
+      problems.push(`edited: ${path}`);
+    }
+  }
+
+  for (const path of stale) {
+    problems.push(`no longer shipped: ${path}`);
+  }
+
+  return problems;
+}
+
+/** How far below the frontmatter a skill's stamp line is still looked for. */
+const SKILL_STAMP_WINDOW = 40;
+
+/**
+ * The stamp line of a synced `SKILL.md` ({@link stampedSkill} puts it right
+ * after the frontmatter; a formatter may push it a few lines down), or `null`
+ * when the file has no frontmatter or no stamp there.
+ */
+function readSkillStamp(content: string): string | null {
+  const lines = content.split('\n');
+  const close = lines[0] === '---' ? lines.indexOf('---', 1) : -1;
+
+  if (close === -1) {
+    return null;
+  }
+
+  return (
+    lines
+      .slice(close + 1, close + 1 + SKILL_STAMP_WINDOW)
+      .find((line) => line.startsWith(SKILL_STAMP)) ?? null
+  );
 }
 
 /**

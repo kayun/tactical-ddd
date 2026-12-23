@@ -1,4 +1,10 @@
-import { addProjectConfiguration, getProjects, type Tree } from '@nx/devkit';
+import {
+  addProjectConfiguration,
+  getProjects,
+  readNxJson,
+  updateNxJson,
+  type Tree,
+} from '@nx/devkit';
 
 import { agentsContextSyncGenerator } from '../../agents-context-sync/agents-context-sync';
 import {
@@ -252,6 +258,66 @@ describe('agents-context findings', () => {
         message: expect.stringMatching(/^TD-0007: edited: docs\/decisions\//),
       }),
     ]);
+  });
+
+  describe('skills', () => {
+    const SKILLS = '.claude/skills';
+    const PLACE = `${SKILLS}/tactical-ddd-place/SKILL.md`;
+
+    beforeEach(async () => {
+      await agentsContextSyncGenerator(tree, { skillsDirectory: SKILLS });
+    });
+
+    it('reports agents-context-drift for an edited stamped skill', () => {
+      expect(read(PLACE)).toContain('<!-- tactical-ddd:skill ');
+      tree.write(PLACE, `${read(PLACE)}\n${TEAM_RULE}\n`);
+
+      findings = run();
+
+      expect(findings).toEqual([
+        {
+          id: 'agents-context-drift',
+          record: 'TD-0007',
+          project: '.',
+          file: PLACE,
+          message: `TD-0007: edited: ${PLACE} — generated agent context is re-rendered by ${FIX}, not edited`,
+          fix: FIX,
+        },
+      ]);
+    });
+
+    it('reports nothing for a foreign skill folder', () => {
+      tree.write(`${SKILLS}/my-skill/SKILL.md`, '---\nname: my-skill\n---\n');
+
+      findings = run();
+
+      expect(findings).toEqual([]);
+    });
+
+    it('reports a recorded skillsDirectory outside the workspace instead of throwing', () => {
+      const nxJson = readNxJson(tree) ?? {};
+      updateNxJson(tree, {
+        ...nxJson,
+        generators: {
+          ...nxJson.generators,
+          '@tactical-ddd/nx': {
+            'agents-context-sync': { skillsDirectory: '../shared-skills' },
+          },
+        },
+      });
+
+      findings = run();
+
+      expect(findings).toEqual([
+        {
+          id: 'agents-context-drift',
+          record: 'TD-0007',
+          project: '.',
+          message: `TD-0007: invalid skillsDirectory: "../shared-skills" is not a folder inside the workspace — generated agent context is re-rendered by ${FIX}, not edited`,
+          fix: FIX,
+        },
+      ]);
+    });
   });
 
   it('names the project rooted at the workspace root as the owner', () => {

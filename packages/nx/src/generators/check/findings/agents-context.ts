@@ -24,11 +24,14 @@ const SECTION_PREFIX = 'generated section of ';
 /**
  * TD-0007 (TD-0028 appendix, `agents-context-drift`): the generated agent
  * context — the stamped record copies, the guide's generated section and its
- * decision pointer, and every library guide's generated section — differs
- * from what this release of `@tactical-ddd/nx` renders. One finding per problem line of `agentsContextDrift`, the same
- * definition of "stale" `nx g @tactical-ddd/nx:agents-context-sync --check`
- * fails on, with the `adrDirectory` and `guide` a previous run recorded in
- * `nx.json`. The workspace root project owns them.
+ * decision pointer, every library guide's generated section, and the stamped
+ * `tactical-ddd-*` skill folders — differs from what this release of
+ * `@tactical-ddd/nx` renders. One finding per problem line of
+ * `agentsContextDrift`, the same definition of "stale"
+ * `nx g @tactical-ddd/nx:agents-context-sync --check` fails on, with the
+ * `adrDirectory`, `guide` and `skillsDirectory` a previous run recorded in
+ * `nx.json` (no recorded `skillsDirectory`, no skill finding). The workspace
+ * root project owns them.
  */
 export const agentsContext: FindingFunction = (
   tree: Tree,

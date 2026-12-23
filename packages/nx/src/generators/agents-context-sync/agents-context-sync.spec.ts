@@ -946,6 +946,19 @@ describe('agentsContextSyncGenerator', () => {
       },
     );
 
+    it('rejects an explicit skillsDirectory outside the workspace in --check', async () => {
+      await sync();
+
+      await expect(
+        agentsContextSyncGenerator(tree, {
+          check: true,
+          skillsDirectory: '../outside',
+        }),
+      ).rejects.toThrow(
+        /skillsDirectory must be a folder inside the workspace/,
+      );
+    });
+
     it('removes its folders from the old directory when skillsDirectory changes', async () => {
       const moved = '.agents/skills';
       const foreign = `${SKILLS}/my-skill/SKILL.md`;
@@ -985,6 +998,167 @@ describe('agentsContextSyncGenerator', () => {
       await sync();
 
       expect(snapshot()).toEqual(first);
+    });
+
+    describe('in check mode', () => {
+      const PLACE = `${SKILLS}/tactical-ddd-place/SKILL.md`;
+      const check = () =>
+        agentsContextSyncGenerator(tree, {
+          check: true,
+          skillsDirectory: SKILLS,
+        });
+
+      it('reports no skill line without a skills directory', async () => {
+        await agentsContextSyncGenerator(tree);
+
+        await expect(
+          agentsContextSyncGenerator(tree, { check: true }),
+        ).resolves.toBeUndefined();
+      });
+
+      it('passes after a sync', async () => {
+        await sync();
+
+        await expect(check()).resolves.toBeUndefined();
+      });
+
+      it('reads the skills directory recorded in nx.json', async () => {
+        await sync();
+        tree.delete(PLACE);
+
+        await expect(
+          agentsContextSyncGenerator(tree, { check: true }),
+        ).rejects.toThrow(`missing or unstamped: ${PLACE}`);
+      });
+
+      it('fails when a shipped skill is missing', async () => {
+        await sync();
+        tree.delete(PLACE);
+
+        await expect(check()).rejects.toThrow(`missing or unstamped: ${PLACE}`);
+      });
+
+      it('fails when a skill stamp came from another plugin version', async () => {
+        await sync();
+        tree.write(
+          PLACE,
+          read(PLACE).replace(
+            `tactical-ddd:skill v${pluginVersion()} `,
+            'tactical-ddd:skill v0.0.0 ',
+          ),
+        );
+
+        await expect(check()).rejects.toThrow(`out of date: ${PLACE}`);
+      });
+
+      it('fails when a skill stamp was removed', async () => {
+        await sync();
+        tree.write(
+          PLACE,
+          read(PLACE)
+            .split('\n')
+            .filter((line) => !line.startsWith('<!-- tactical-ddd:skill'))
+            .join('\n'),
+        );
+
+        await expect(check()).rejects.toThrow(`missing or unstamped: ${PLACE}`);
+      });
+
+      it('fails when a stamped skill was edited below its stamp', async () => {
+        await sync();
+        tree.write(
+          PLACE,
+          `${read(PLACE)}\nOur team rule: never call the api.\n`,
+        );
+
+        await expect(check()).rejects.toThrow(`edited: ${PLACE}`);
+      });
+
+      it('passes when a formatter only re-wrapped a stamped skill', async () => {
+        await sync();
+        const lines = read(PLACE).split('\n');
+        const stamp =
+          lines.findIndex((line) =>
+            line.startsWith('<!-- tactical-ddd:skill'),
+          ) + 1;
+        expect(stamp).toBeGreaterThan(0);
+        tree.write(
+          PLACE,
+          [
+            ...lines.slice(0, stamp),
+            ...lines
+              .slice(stamp)
+              .map((line) => line.replace(/\*/g, '_') + '  '),
+          ].join('\n\n'),
+        );
+
+        await expect(check()).resolves.toBeUndefined();
+      });
+
+      it('fails on a tactical-ddd-* folder this release does not ship', async () => {
+        await sync();
+        tree.write(`${SKILLS}/tactical-ddd-gone/SKILL.md`, '---\n---\n');
+
+        await expect(check()).rejects.toThrow(
+          `no longer shipped: ${SKILLS}/tactical-ddd-gone/SKILL.md`,
+        );
+      });
+
+      it('fails on a file inside a shipped folder this release does not ship', async () => {
+        await sync();
+        tree.write(`${SKILLS}/tactical-ddd-place/notes.md`, 'mine\n');
+
+        await expect(check()).rejects.toThrow(
+          `no longer shipped: ${SKILLS}/tactical-ddd-place/notes.md`,
+        );
+      });
+
+      it('never reports a foreign folder or file', async () => {
+        await sync();
+        tree.write(`${SKILLS}/my-skill/SKILL.md`, '---\nname: my-skill\n---\n');
+        tree.write(`${SKILLS}/README.md`, '# My skills\n');
+
+        await expect(check()).resolves.toBeUndefined();
+      });
+
+      it('lists every skill drift in one error', async () => {
+        await sync();
+        const other = shippedSkills().find(
+          (skill) => skill !== 'tactical-ddd-place',
+        );
+        expect(other).toBeDefined();
+        const edited = `${SKILLS}/${other ?? ''}/SKILL.md`;
+        tree.delete(PLACE);
+        tree.write(edited, `${read(edited)}\nOur team rule.\n`);
+        tree.write(`${SKILLS}/tactical-ddd-gone/SKILL.md`, '---\n---\n');
+
+        const failure = check();
+
+        await expect(failure).rejects.toThrow(`missing or unstamped: ${PLACE}`);
+        await expect(failure).rejects.toThrow(`edited: ${edited}`);
+        await expect(failure).rejects.toThrow(
+          `no longer shipped: ${SKILLS}/tactical-ddd-gone/SKILL.md`,
+        );
+      });
+
+      it('writes nothing while reporting', async () => {
+        await sync();
+        tree.write(`${SKILLS}/tactical-ddd-gone/SKILL.md`, '---\n---\n');
+        tree.write(PLACE, `${read(PLACE)}\nOur team rule.\n`);
+        const snapshot = () =>
+          tree
+            .listChanges()
+            .map(({ path, type, content }) => [
+              path,
+              type,
+              content?.toString() ?? '',
+            ]);
+        const before = snapshot();
+
+        await expect(check()).rejects.toThrow();
+
+        expect(snapshot()).toEqual(before);
+      });
     });
   });
 
