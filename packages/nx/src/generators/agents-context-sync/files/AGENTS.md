@@ -406,30 +406,30 @@ display it? Subscribe to the event.
 
 | You're adding… | Put it in | Notes |
 | -------------- | --------- | ----- |
-| An Entity / Value Object / domain service | `<domain>/core` → `src/lib/domain` | Pure; no framework/I/O. |
-| A Use Case / application service | `<domain>/core` → `src/lib/application` | Orchestrates domain + ports. |
+| An Entity / Value Object / domain service | `<domain>/core` → `src/lib/domain` | Pure; no framework/I/O. Written by hand; no generator covers it. |
+| A Use Case / application service | `<domain>/core` → `src/lib/application` | Orchestrates domain + ports. `nx g @tactical-ddd/nx:use-case <name> --domain=<context>` writes it. |
 | The domain's public API (facade) **interface** | `<domain>/contracts` | `<Name>Facade` + DI token. |
 | The facade **implementation** | `<domain>/core` → `src/lib/application` | `Core<Name>Facade implements <Name>Facade`. |
-| A repository/gateway **port** `core` needs | `<domain>/core` → `src/lib/application/ports/<x>.port.ts` | With its `$` token; the adapter goes to `infrastructure`. |
-| A resolver/repository/adapter using only ports and pure JS | `<domain>/core` → `src/lib/infrastructure/{resolvers,repositories,adapters}/` | `<x>.resolver.ts`, `<x>.repository.ts`, `<x>.adapter.ts`; wired via DI. |
-| A remote call (one endpoint) | `<domain>/core` → `src/lib/infrastructure/resolvers/<x>.resolver.ts` | `extends HttpResolver` from `@tactical-ddd/core`, `@inject(HttpTransport.$)`; its port is `type XPort = Resolver<In, Out>` in `application/ports/<x>.port.ts` (TD-0016). A failure that callers tell apart comes from `failure(error, input)` as a failure the port declares; the use case names no status code (TD-0027). |
-| An HTTP interceptor that needs the domain's state | `<domain>/core` → `src/lib/infrastructure/interceptors/<x>.interceptor.ts` | `@injectable()`, no session state, not exported; bound by `<name>CoreModule` on `HttpInterceptor.$`, not by `start<Name>` (TD-0027). |
+| A repository/gateway **port** `core` needs | `<domain>/core` → `src/lib/application/ports/<x>.port.ts` | With its `$` token; the adapter goes to `infrastructure`. `nx g @tactical-ddd/nx:port <x> --domain=<context>` writes it (placement `core`, the default). |
+| A resolver/repository/adapter using only ports and pure JS | `<domain>/core` → `src/lib/infrastructure/{resolvers,repositories,adapters}/` | `<x>.resolver.ts`, `<x>.repository.ts`, `<x>.adapter.ts`; wired via DI. `nx g @tactical-ddd/nx:adapter <x> --domain=<context> --port=<port> --platform=core` writes an adapter; a repository is written by hand. |
+| A remote call (one endpoint) | `<domain>/core` → `src/lib/infrastructure/resolvers/<x>.resolver.ts` | `extends HttpResolver` from `@tactical-ddd/core`, `@inject(HttpTransport.$)`; its port is `type XPort = Resolver<In, Out>` in `application/ports/<x>.port.ts` (TD-0016). A failure that callers tell apart comes from `failure(error, input)` as a failure the port declares; the use case names no status code (TD-0027). `nx g @tactical-ddd/nx:resolver <x> --domain=<context>` writes the resolver and its port. |
+| An HTTP interceptor that needs the domain's state | `<domain>/core` → `src/lib/infrastructure/interceptors/<x>.interceptor.ts` | `@injectable()`, no session state, not exported; bound by `<name>CoreModule` on `HttpInterceptor.$`, not by `start<Name>` (TD-0027). `nx g @tactical-ddd/nx:interceptor <x> --domain=<context>` writes and binds it. |
 | A value that must stay fresh (a watch of `Loadable`) | `<domain>/core` → a state or query port in `src/lib/application/ports`, its adapter in `src/lib/infrastructure/` | The adapter creates `Loadable` with `loading()`/`ready()`/`failed()`; the facade returns the watch unchanged (TD-0008). |
-| A **port** a platform adapter implements | `<domain>/ports` → `src/lib/<x>.port.ts` | With its `$` token, types only; `core` injects it. Never a `contracts` interface (TD-0024). |
-| An adapter that needs a platform SDK | `<domain>/infrastructure-<platform>` | Its port is `libs/<context>/ports/src/lib/<x>.port.ts` (TD-0025); bound by `<name><Platform>InfrastructureModule`; imports no `core`. |
-| A context's config **port** | `<domain>/ports` → `src/lib/<x>-config.port.ts` | Implemented by the application's config service in `apps/<app>/src`; bound by the composition root (TD-0025). |
-| A domain-specific DTO / event / type | `<domain>/contracts` | If other domains consume it, it *must* live here. |
+| A **port** a platform adapter implements | `<domain>/ports` → `src/lib/<x>.port.ts` | With its `$` token, types only; `core` injects it. Never a `contracts` interface (TD-0024). `nx g @tactical-ddd/nx:port <x> --domain=<context> --placement=ports` writes it. |
+| An adapter that needs a platform SDK | `<domain>/infrastructure-<platform>` | Its port is `libs/<context>/ports/src/lib/<x>.port.ts` (TD-0025); bound by `<name><Platform>InfrastructureModule`; imports no `core`. `nx g @tactical-ddd/nx:adapter <x> --domain=<context> --port=<port> --platform=<p>` writes and binds it. |
+| A context's config **port** | `<domain>/ports` → `src/lib/<x>-config.port.ts` | Implemented by the application's config service in `apps/<app>/src`; bound by the composition root (TD-0025). `nx g @tactical-ddd/nx:port <x> --domain=<context> --placement=config` writes it. |
+| A domain-specific DTO / event / type | `<domain>/contracts` | If other domains consume it, it *must* live here. For a domain event, `nx g @tactical-ddd/nx:event <fact> --domain=<publisher> --subscriber=<context> --handler=<what-it-does>` writes the fact (`.event.ts`) here and its `.event-handler.ts` in the subscriber's `core`. |
 | A global DTO / API shape / interface | `shared/contracts` | Reused across domains. |
 | A pure helper (format/parse/transform) | `shared/utils` | Or a domain-local helper inside `core` if domain-specific. |
 | A global HTTP/WS adapter (no platform SDK) | `shared/infrastructure` | Implements a `shared/contracts` interface: the `HttpTransport` adapter (`FetchHttpTransport` when the shared kernel scaffolded it) implements `HttpTransport`; the composition root binds `HttpTransport.$` to it. |
-| A business-agnostic HTTP interceptor | `shared/infrastructure` → `src/lib/<x>.interceptor.ts` | Implements `HttpInterceptor`; bound on `HttpInterceptor.$` by the composition root, before the domain modules load (TD-0027). |
+| A business-agnostic HTTP interceptor | `shared/infrastructure` → `src/lib/<x>.interceptor.ts` | Implements `HttpInterceptor`; bound on `HttpInterceptor.$` by the composition root, before the domain modules load (TD-0027). `nx g @tactical-ddd/nx:interceptor <x>` (no `--domain`) writes it. |
 | A shared adapter's config **port** | beside the adapter, `<x>-config.port.ts`, exported from that library's `src/index.ts` | `FetchHttpTransportConfigPort` is one, when the shared kernel scaffolded `FetchHttpTransport`; implemented and bound by the application (TD-0025). |
 | A global adapter that needs a platform SDK | `shared/infrastructure-<platform>` | Implements a `shared/contracts` interface; tagged `platform:<p>`. |
 | A presentational component / hook | `<domain>/ui` | No business logic. |
 | The root navigator, the config service, the app's resources | `apps/<app>/src` | Never moved into a library. |
 | A screen transition into another context | a prop/callback (`on<Event>`) of the `features` screen | `features` exports what describes its own screens; the app composes the root. |
 | A screen flow (wizard steps, submit/retry), a provider, a hook over the facade | `<domain>/features` | Talks to domains through facades only; no business rule inside. |
-| A business-state machine (session, sync run) | `<domain>/core` → `src/lib/application` | Published through the facade as watches + commands. |
+| A business-state machine (session, sync run) | `<domain>/core` → `src/lib/application` | Published through the facade as watches + commands. Written by hand; no generator covers it. |
 | A domain's DI bindings | `<domain>/core` → `src/lib/<name>-core.module.ts` | `<name>CoreModule` + `start<Name>`; `features` has `<name>FeaturesModule` for screen flows; neither instantiates a `Container`. |
 | A hook/composable over the facade | `<domain>/features` | `use<Name>Facade()` over `useInjection(<Name>Facade.$)`. |
 | The `Container` / composition root | `apps/<app>/src/composition-root.ts` | `initAppContainer()` loads every module, calls the start hooks, owns disposal. Generated by `composition-root`. |
@@ -461,6 +461,23 @@ nx g @tactical-ddd/nx:shared-kernel --platforms=web
 
 # The application's composition root (one Container, every domain module loaded)
 nx g @tactical-ddd/nx:composition-root <app> --preset=react
+
+# Files inside the layers of an existing context (paths and suffixes: TD-0023)
+# A use case in core/src/lib/application
+nx g @tactical-ddd/nx:use-case <name> --domain=<context>
+# A port: in core (default), in the ports library, or a config port
+nx g @tactical-ddd/nx:port <name> --domain=<context> --placement=<core|ports|config>
+# An adapter of an existing port: in core, or in infrastructure-<platform>
+nx g @tactical-ddd/nx:adapter <name> --domain=<context> --port=<port> --platform=<core|node|web|native>
+# A resolver for one remote endpoint, with its port (TD-0016)
+nx g @tactical-ddd/nx:resolver <name> --domain=<context>
+# An HTTP interceptor in the context's core; without --domain it goes to shared/infrastructure (TD-0027)
+nx g @tactical-ddd/nx:interceptor <name> --domain=<context>
+# A domain event: the fact in the publisher's contracts, the handler in the subscriber's core
+nx g @tactical-ddd/nx:event <fact> --domain=<publisher> --subscriber=<context> --handler=<what-it-does>
+
+# The workspace check: what no single file decides, run in CI (TD-0029); --format=json for scripts and agents
+nx g @tactical-ddd/nx:check
 ```
 
 Add files *within* the generated layers by hand or with an element generator, following [§7](#7-where-do-i-put-). A generator adds files and never rewrites one you own.
@@ -513,9 +530,15 @@ Add files *within* the generated layers by hand or with an element generator, fo
 
 **Do**
 - Run `nx lint <project>` after changes — it is the source of truth for boundaries.
+- Run `nx g @tactical-ddd/nx:check` before you push; it reports what no
+  single file decides, and each finding names the command that fixes it
+  (TD-0029).
+- Read a `@tactical-ddd/<rule>` lint report as: the rule key says what, the
+  record in its message says why (TD-0028). Fix the code where it says.
 - Depend on interfaces (`contracts`); inject implementations via DI.
 - Keep `core` free of framework and I/O specifics.
-- Add new domains/libs through the generators.
+- Add domains, libraries and wired files (use case, port, adapter, resolver,
+  interceptor, event) through the generators.
 
 **Don't**
 - Import another domain's `core`/`ui`/`features` (use its `contracts`).
@@ -531,3 +554,9 @@ Add files *within* the generated layers by hand or with an element generator, fo
 - Import a Node built-in in a `platform:web`/`platform:native` project, or create
   a library outside `libs/<context>/<layer>` and `libs/shared/<layer>`.
 - Edit `tags` or relax ESLint boundaries to force a forbidden import.
+- Silence a `@tactical-ddd/*` report with `eslint-disable`. A rule is switched
+  off only in the library's `eslint.config.*` block, with a line in the
+  workspace's `docs/adr/` (TD-0028).
+- Make a check finding go away by deleting a tag, a boundary row or an
+  `eslint.config.*` entry. Skip its id under `@tactical-ddd/nx:check` in
+  `nx.json`, with a `docs/adr/` line (TD-0029).

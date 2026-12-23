@@ -564,6 +564,26 @@ describe('agentsContextSyncGenerator', () => {
       );
     });
 
+    it('names the element generators, the check and the lint rules by record (TD-0028, TD-0029)', async () => {
+      const guide = await createdGuide();
+
+      for (const generator of [
+        'use-case',
+        'port',
+        'adapter',
+        'resolver',
+        'interceptor',
+        'event',
+        'check',
+      ]) {
+        expect(guide).toContain(`nx g @tactical-ddd/nx:${generator}`);
+      }
+      expect(guide).toContain('eslint-disable');
+      expect(guide).toContain('TD-0028');
+      expect(guide).toContain('TD-0029');
+      expect(guide).toContain('docs/adr/');
+    });
+
     it('says where Loadable is created', async () => {
       const guide = await createdGuide();
 
