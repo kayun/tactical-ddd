@@ -1362,6 +1362,68 @@ describe('domain generator', () => {
       expect(features).toContain("'@babel/preset-env'");
     });
 
+    it('moves the sample @nx/react-native writes into the scope folder out of it, barrel included', async () => {
+      // @nx/react-native names the sample after the full project name.
+      mockReactNativeLibraryGenerator.mockImplementation(
+        async (t: Tree, opts: StubLibraryOptions) => {
+          const { directory: root, name } = opts as {
+            directory: string;
+            name: string;
+          };
+          t.write(`${root}/src/lib/${name}.tsx`, 'export default 1;\n');
+          t.write(
+            `${root}/src/lib/${name}.spec.tsx`,
+            "import X from './orders-ui';\n",
+          );
+          t.write(`${root}/src/index.ts`, `export * from './lib/${name}';\n`);
+          return () => undefined as void;
+        },
+      );
+
+      try {
+        await domainGenerator(tree, {
+          ...rnOptions,
+          layers: ['ui'],
+          prefix: '@org',
+        });
+      } finally {
+        mockReactNativeLibraryGenerator.mockImplementation(
+          stubLibraryGenerator,
+        );
+      }
+
+      expect(tree.exists('libs/orders/ui/src/lib/orders-ui.tsx')).toBe(true);
+      expect(tree.exists('libs/orders/ui/src/lib/orders-ui.spec.tsx')).toBe(
+        true,
+      );
+      expect(tree.exists('libs/orders/ui/src/lib/@org/orders-ui.tsx')).toBe(
+        false,
+      );
+      expect(tree.read('libs/orders/ui/src/index.ts', 'utf-8')).toContain(
+        "export * from './lib/orders-ui';",
+      );
+    });
+
+    it('declares @types/react, which skipPackageJson leaves out, at the major of react', async () => {
+      await domainGenerator(tree, rnOptions);
+
+      const pkg = readJson(tree, 'package.json');
+      expect(pkg.devDependencies['@types/react']).toBe('^19.0.0');
+    });
+
+    it('keeps an @types/react the workspace already declares', async () => {
+      updateJson(tree, 'package.json', (pkg) => ({
+        ...pkg,
+        devDependencies: { ...pkg.devDependencies, '@types/react': '18.3.1' },
+      }));
+
+      await domainGenerator(tree, rnOptions);
+
+      expect(
+        readJson(tree, 'package.json').devDependencies['@types/react'],
+      ).toBe('18.3.1');
+    });
+
     it('generates ui and features via @nx/react-native, not @nx/js', async () => {
       await domainGenerator(tree, rnOptions);
 

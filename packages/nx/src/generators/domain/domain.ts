@@ -47,6 +47,7 @@ import {
 import { resolveLibraryModuleFormat } from '../../utils/resolve-module-format';
 import {
   reactNativeRuntimeDependencies,
+  reactTypesDependencies,
   reactRuntimeDependencies,
 } from '../../utils/react-runtime';
 import { jestEnvironmentDependencies } from '../../utils/jest-environment';
@@ -631,6 +632,16 @@ export async function domainGenerator(
       tasks.push(addDependenciesToPackageJson(tree, runtime, {}));
     }
 
+    // A `.tsx` the React generators write type-checks only with React's types,
+    // which `skipPackageJson` keeps them from declaring.
+    if (options.preset === 'react' || options.preset === 'react-native') {
+      const types = reactTypesDependencies(tree);
+
+      if (Object.keys(types).length > 0) {
+        tasks.push(addDependenciesToPackageJson(tree, {}, types));
+      }
+    }
+
     // The React library's jest config runs in jsdom, and `skipPackageJson`
     // keeps `@nx/jest` from declaring the environment.
     if (options.preset === 'react' && options.unitTestRunner === 'jest') {
@@ -1168,6 +1179,46 @@ function layerRoot(
 }
 
 /**
+ * Moves the sample component `@nx/react-native:library` writes out of the
+ * scope folder. It names the files after the full project name, so a prefixed
+ * `@org/orders-ui` lands in `src/lib/@org/orders-ui.tsx` (and its spec); the
+ * other framework generators write `src/lib/orders-ui.tsx`. The files move
+ * there and the barrel's export follows, so every preset leaves the sample —
+ * and anything that removes it — at the same path.
+ */
+function unscopeSampleComponent(
+  tree: Tree,
+  root: string,
+  projectName: string,
+): void {
+  const slash = projectName.lastIndexOf('/');
+  if (!projectName.startsWith('@') || slash < 0) {
+    return;
+  }
+  const scope = projectName.slice(0, slash);
+  const fileName = projectName.slice(slash + 1);
+
+  for (const extension of ['.tsx', '.spec.tsx']) {
+    const from = `${root}/src/lib/${scope}/${fileName}${extension}`;
+    const content = tree.read(from);
+    if (content === null) {
+      continue;
+    }
+    tree.write(`${root}/src/lib/${fileName}${extension}`, content);
+    tree.delete(from);
+  }
+
+  const barrel = `${root}/src/index.ts`;
+  const source = tree.read(barrel, 'utf-8');
+  if (source !== null) {
+    tree.write(
+      barrel,
+      source.split(`./lib/${scope}/${fileName}`).join(`./lib/${fileName}`),
+    );
+  }
+}
+
+/**
  * Generates a presentational/feature layer library and returns its install
  * callback. All framework generators are loaded lazily via `ensurePackage` so
  * the domain generator never hard-depends on a framework plugin in a workspace
@@ -1235,7 +1286,7 @@ async function generateLayerLibrary(
     // through and rejected. Unlike the React web generator it has no `bundler`
     // (Metro is fixed) or `style` option. `skipFormat` is left to the shared
     // `formatFiles` at the end of the generator.
-    return await reactNativeLibraryGenerator(tree, {
+    const task = await reactNativeLibraryGenerator(tree, {
       name: layer.name,
       directory: layer.root,
       addPlugin: true,
@@ -1246,6 +1297,8 @@ async function generateLayerLibrary(
       skipFormat: false,
       skipPackageJson: true,
     });
+    unscopeSampleComponent(tree, layer.root, layer.name);
+    return task;
   }
 
   if (options.preset === 'vue') {

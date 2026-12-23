@@ -80,3 +80,22 @@ export function reactNativeRuntimeDependencies(
     'react-native': REACT_NATIVE_VERSION,
   };
 }
+
+/**
+ * `@types/react`, which a `react` or `react-native` library's `.tsx` needs to
+ * type-check: React ships no types of its own, and the framework generators run
+ * with `skipPackageJson`, so nothing else declares them. A TS-solution
+ * workspace builds every library with `tsc --build` and fails there with
+ * TS7016 without them. Added as a dev dependency at the major of the `react`
+ * the workspace declares (else {@link REACT_VERSION}), and only when the
+ * workspace declares no `@types/react` yet, so a pin is never bumped.
+ */
+export function reactTypesDependencies(tree: Tree): Record<string, string> {
+  const declared = declaredPackages(tree);
+  if ('@types/react' in declared) {
+    return {};
+  }
+
+  const major = /\d+/.exec(declared['react'] ?? '')?.[0];
+  return { '@types/react': major ? `^${major}.0.0` : REACT_VERSION };
+}
