@@ -1,10 +1,10 @@
 import { DOCS_SITE } from 'astro:env/server';
-import { docsHref, type Lang } from './urls';
+import { DOCS_PAGES, docsHref, type DocsSlug, type Lang } from './urls';
 
-export { otherLang, type Lang } from './urls';
+export { DOCS_PAGES, otherLang, type DocsSlug, type Lang } from './urls';
 
 /** A page of the documentation site in the language of the landing page. */
-export function docsUrl(lang: Lang, slug = ''): string {
+export function docsUrl(lang: Lang, slug: DocsSlug | '' = ''): string {
   return docsHref(DOCS_SITE, lang, slug);
 }
 
@@ -29,7 +29,7 @@ export interface Strings {
   title: string;
   description: string;
   socialImageAlt: string;
-  nav: { label: string; slug: string }[];
+  nav: { label: string; slug: DocsSlug }[];
   navLabel: string;
   skip: string;
   themeToDark: string;
@@ -84,7 +84,7 @@ export interface Strings {
   };
   faq: {
     title: string;
-    items: { q: string; a: string; link?: { label: string; slug: string } }[];
+    items: { q: string; a: string; link?: { label: string; slug: DocsSlug } }[];
   };
   footer: { license: string; source: string };
 }
@@ -126,10 +126,10 @@ export const STRINGS: Record<Lang, Strings> = {
       'The @tactical-ddd mark, the line “Architecture your linter enforces” and the layers of a bounded context',
     navLabel: 'Sections',
     nav: [
-      { label: 'Quick start', slug: 'getting-started/' },
-      { label: 'Concepts', slug: 'concepts/core-concepts/' },
-      { label: 'Packages', slug: 'packages/nx/' },
-      { label: 'Decisions (ADR)', slug: 'adr/' },
+      { label: 'Quick start', slug: DOCS_PAGES.gettingStarted },
+      { label: 'Concepts', slug: DOCS_PAGES.coreConcepts },
+      { label: 'Packages', slug: DOCS_PAGES.packagesNx },
+      { label: 'Decisions (ADR)', slug: DOCS_PAGES.adr },
     ],
     skip: 'Skip to content',
     themeToDark: 'Switch to the dark theme',
@@ -299,7 +299,7 @@ export const STRINGS: Record<Lang, Strings> = {
         {
           q: 'How do I upgrade?',
           a: 'nx migrate @tactical-ddd/nx. A migration edits the workspace the way the new version expects and only adds to your boundary rule.',
-          link: { label: 'Upgrading to 0.6.0', slug: 'upgrading-to-0-6-0/' },
+          link: { label: 'Upgrading to 0.6.0', slug: DOCS_PAGES.upgrading060 },
         },
       ],
     },
@@ -313,10 +313,10 @@ export const STRINGS: Record<Lang, Strings> = {
       'Знак @tactical-ddd, строка «Архитектура, которую проверяет линтер» и слои ограниченного контекста',
     navLabel: 'Разделы',
     nav: [
-      { label: 'Быстрый старт', slug: 'getting-started/' },
-      { label: 'Концепции', slug: 'concepts/core-concepts/' },
-      { label: 'Пакеты', slug: 'packages/nx/' },
-      { label: 'Решения (ADR)', slug: 'adr/' },
+      { label: 'Быстрый старт', slug: DOCS_PAGES.gettingStarted },
+      { label: 'Концепции', slug: DOCS_PAGES.coreConcepts },
+      { label: 'Пакеты', slug: DOCS_PAGES.packagesNx },
+      { label: 'Решения (ADR)', slug: DOCS_PAGES.adr },
     ],
     skip: 'Перейти к содержанию',
     themeToDark: 'Включить тёмную тему',
@@ -491,7 +491,7 @@ export const STRINGS: Record<Lang, Strings> = {
         {
           q: 'Как обновляться?',
           a: 'nx migrate @tactical-ddd/nx. Миграция приводит workspace к тому, что ждёт новая версия, и в правило границ только добавляет.',
-          link: { label: 'Переход на 0.6.0', slug: 'upgrading-to-0-6-0/' },
+          link: { label: 'Переход на 0.6.0', slug: DOCS_PAGES.upgrading060 },
         },
       ],
     },
