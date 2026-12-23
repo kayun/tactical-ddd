@@ -157,6 +157,29 @@ describe('data/tooling.ts', () => {
     expect(LINT_PLUGIN).toBe(pkg.name);
   });
 
+  it('shows the lint plugin name only through LINT_PLUGIN (ADR-0036)', () => {
+    const sourceFiles = (dir: string): string[] =>
+      readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+        const file = path.join(dir, entry.name);
+        if (entry.isDirectory()) return sourceFiles(file);
+        return /\.(astro|ts)$/.test(entry.name) ? [file] : [];
+      });
+    const files = [
+      path.join(landingRoot, 'src/i18n.ts'),
+      ...sourceFiles(path.join(landingRoot, 'src/components')),
+      ...sourceFiles(path.join(landingRoot, 'src/pages')),
+    ];
+    for (const file of files) {
+      const source = readFileSync(file, 'utf-8');
+      for (const quote of ["'", '"', '`']) {
+        expect(source, path.relative(landingRoot, file)).not.toContain(
+          `${quote}${LINT_PLUGIN}`,
+        );
+      }
+    }
+    expect(readFileSync(files[0], 'utf-8')).toContain('name: LINT_PLUGIN');
+  });
+
   it.each(SKILLS)('ships the skill %s with a SKILL.md', (skill) => {
     expect(existsSync(path.join(skillsRoot, skill, 'SKILL.md'))).toBe(true);
   });

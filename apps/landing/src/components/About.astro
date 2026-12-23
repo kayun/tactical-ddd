@@ -25,7 +25,15 @@ const t = STRINGS[lang].about;
       t.items.map((item) => (
         <div class="item">
           <dt>{item.name}</dt>
-          <dd>{item.text}</dd>
+          <dd>
+            {item.text}
+            {item.link && (
+              <>
+                {' '}
+                <a href={docsUrl(lang, item.link.slug)}>{item.link.label}</a>
+              </>
+            )}
+          </dd>
         </div>
       ))
     }
@@ -79,5 +87,9 @@ const t = STRINGS[lang].about;
   dd {
     margin: 6px 0 0;
     color: var(--td-text);
+  }
+  dd a {
+    font-weight: 600;
+    white-space: nowrap;
   }
 </style>

@@ -1,4 +1,5 @@
 import { DOCS_SITE } from 'astro:env/server';
+import { LINT_PLUGIN } from './data/tooling';
 import { DOCS_PAGES, docsHref, type DocsSlug, type Lang } from './urls';
 
 export { DOCS_PAGES, otherLang, type DocsSlug, type Lang } from './urls';
@@ -23,6 +24,7 @@ interface Step {
 interface PackageCard {
   name: string;
   text: string;
+  link?: { label: string; slug: DocsSlug };
 }
 
 export interface Strings {
@@ -138,7 +140,7 @@ export const STRINGS: Record<Lang, Strings> = {
     github: 'Repository on GitHub',
     hero: {
       title: 'Architecture your linter enforces',
-      lead: 'Domain-Driven Design for TypeScript frontends in an Nx monorepo. Generators split every bounded context into layers and write the ESLint module boundary rules themselves. A stray import fails',
+      lead: 'Domain-Driven Design for TypeScript frontends in an Nx monorepo. Generators split every bounded context into layers and write the ESLint boundary rule and the record rules themselves. A stray import fails',
       leadCode: 'nx lint',
       leadTail: ' instead of waiting for a review.',
       start: 'Start in five minutes',
@@ -229,6 +231,11 @@ export const STRINGS: Record<Lang, Strings> = {
           text: 'Generators and migrations. They create the libraries of a context, tag them and write the boundary rules into ESLint. A devDependency that never reaches the bundle.',
         },
         {
+          name: LINT_PLUGIN,
+          text: 'Lint rules for what one file shows, beyond import boundaries. Each report names the TD- record it enforces. A devDependency next to @tactical-ddd/nx; the generators turn its rules on per layer.',
+          link: { label: 'The rules', slug: DOCS_PAGES.eslintPlugin },
+        },
+        {
           name: '@tactical-ddd/core',
           text: 'The building blocks of the domain: Entity, AggregateRoot, ValueObject, use cases, the event bus and HTTP resolvers. Plain TypeScript, no framework.',
         },
@@ -264,7 +271,7 @@ export const STRINGS: Record<Lang, Strings> = {
         [
           'Who keeps the rules',
           'The team, with a separate linter if it adds one',
-          'nx lint, with the rules the generators wrote',
+          `nx lint, with the boundary rule and the ${LINT_PLUGIN} rules the generators wrote`,
         ],
       ],
       more: 'The full comparison',
@@ -325,7 +332,7 @@ export const STRINGS: Record<Lang, Strings> = {
     github: 'Репозиторий на GitHub',
     hero: {
       title: 'Архитектура, которую проверяет линтер',
-      lead: 'Domain-Driven Design для фронтенда на TypeScript в монорепозитории Nx. Генераторы раскладывают каждый ограниченный контекст на слои и сами пишут правила границ модулей для ESLint. Лишний импорт ломает',
+      lead: 'Domain-Driven Design для фронтенда на TypeScript в монорепозитории Nx. Генераторы раскладывают каждый ограниченный контекст на слои и сами пишут для ESLint правило границ и правила записей решений. Лишний импорт ломает',
       leadCode: 'nx lint',
       leadTail: ', а не ждёт ревью.',
       start: 'Начать за пять минут',
@@ -421,6 +428,11 @@ export const STRINGS: Record<Lang, Strings> = {
           text: 'Генераторы и миграции. Создают библиотеки контекста, расставляют теги и пишут правила границ в ESLint. Ставится в devDependencies и в бандл не попадает.',
         },
         {
+          name: LINT_PLUGIN,
+          text: 'Правила линтера для того, что видно в одном файле, сверх границ импорта. Каждое сообщение называет запись TD-, которую оно защищает. Ставится в devDependencies рядом с @tactical-ddd/nx; генераторы включают его правила для каждого слоя.',
+          link: { label: 'Правила', slug: DOCS_PAGES.eslintPlugin },
+        },
+        {
           name: '@tactical-ddd/core',
           text: 'Строительные блоки домена: Entity, AggregateRoot, ValueObject, use case, шина событий и HTTP-ресолверы. Чистый TypeScript без фреймворка.',
         },
@@ -456,7 +468,7 @@ export const STRINGS: Record<Lang, Strings> = {
         [
           'Кто следит за правилами',
           'Команда, плюс отдельный линтер, если его подключили',
-          'nx lint по правилам, которые записали генераторы',
+          `nx lint по правилу границ и правилам ${LINT_PLUGIN}, которые записали генераторы`,
         ],
       ],
       more: 'Полное сравнение',
