@@ -77,6 +77,7 @@ import { moduleSpecRunnerImport } from '../../utils/module-spec';
 import { declareDependencies } from '../../utils/declare-dependencies';
 import { addDomLibToTsConfig } from '../../utils/dom-lib';
 import { workspacePackageRange } from '../../utils/workspace-package-range';
+import { writeLibraryGuides } from '../agents-context-sync/agents-context-sync';
 
 /** Conventional location of the shared kernel's contracts library. */
 const SHARED_CONTRACTS_ROOT = 'libs/shared/contracts';
@@ -117,6 +118,9 @@ export async function domainGenerator(
   // without `--platform` writes no framework code, so it writes no platform
   // tag.
   const platform = resolvePlatform(options);
+  // ADR-0033: the projects that exist before this run, so the libraries it
+  // creates — and only those — get a library guide at the end.
+  const existingProjects = new Set(getProjects(tree).keys());
   const platformTagSuffix = platform ? `,${platform}` : '';
   let wrotePlatformProject = false;
 
@@ -686,9 +690,32 @@ export async function domainGenerator(
     applyPortsDepConstraints(tree);
   }
 
+  // ADR-0033, TD-0007: each library this run created gets its layer's guide,
+  // in a workspace whose root guide holds the generated section; the helper
+  // writes nothing otherwise and keeps a guide's team text.
+  writeCreatedLibraryGuides(tree, existingProjects);
+
   await formatFiles(tree);
 
   return runTasksInSerial(...tasks);
+}
+
+/**
+ * Writes the library guides of the projects added since `existingProjects`
+ * was taken (ADR-0033). Always an explicit list: an omitted one would refresh
+ * the guides of libraries this run did not create.
+ */
+function writeCreatedLibraryGuides(
+  tree: Tree,
+  existingProjects: ReadonlySet<string>,
+): void {
+  const createdProjects = [...getProjects(tree).keys()].filter(
+    (name) => !existingProjects.has(name),
+  );
+
+  if (createdProjects.length > 0) {
+    writeLibraryGuides(tree, createdProjects);
+  }
 }
 
 /**

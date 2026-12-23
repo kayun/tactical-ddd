@@ -2,6 +2,7 @@ import {
   addDependenciesToPackageJson,
   formatFiles,
   generateFiles,
+  getProjects,
   names,
   OverwriteStrategy,
   runTasksInSerial,
@@ -24,6 +25,7 @@ import { libraryExists } from '../../utils/library-exist';
 import { info, warning } from '../../utils/logger';
 import { declareDependencies } from '../../utils/declare-dependencies';
 import { workspacePackageRange } from '../../utils/workspace-package-range';
+import { writeLibraryGuides } from '../agents-context-sync/agents-context-sync';
 import {
   applyDecoratorCompilerOptions,
   applyExportsAwareResolution,
@@ -144,6 +146,9 @@ export async function sharedKernelGenerator(
   const infrastructureRoot = `${sharedDirectory}/infrastructure`;
   // The package the transport adapter takes its port from (TD-0005).
   const contractsPackage = sharedLibraryName(options, 'contracts');
+  // ADR-0033: the projects that exist before this run, so the libraries it
+  // creates — and only those — get a library guide at the end.
+  const existingProjects = new Set(getProjects(tree).keys());
 
   // Install callbacks returned by the delegated `@nx/js:library` generator.
   // They must be returned to Nx so the packages backing the inferred plugins
@@ -426,6 +431,17 @@ export async function sharedKernelGenerator(
   const lintPluginTask = ensureLintPlugin(tree, lintEdits);
   if (lintPluginTask) {
     tasks.push(lintPluginTask);
+  }
+
+  // ADR-0033, TD-0007: each library this run created gets its layer's guide,
+  // in a workspace whose root guide holds the generated section; the helper
+  // writes nothing otherwise and keeps a guide's team text. Always an explicit
+  // list: an omitted one would refresh the guides of libraries left alone.
+  const createdProjects = [...getProjects(tree).keys()].filter(
+    (name) => !existingProjects.has(name),
+  );
+  if (createdProjects.length > 0) {
+    writeLibraryGuides(tree, createdProjects);
   }
 
   await formatFiles(tree);

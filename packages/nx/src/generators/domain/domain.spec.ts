@@ -28,6 +28,7 @@ import {
 import type { DepConstraint } from '../../utils/eslint-module-boundaries';
 import { filesWithoutRole, hasFileRole } from '../../utils/file-roles.testing';
 import { appTestRunner } from '../../utils/app-test-runner';
+import { GUIDE_END, GUIDE_START } from '../agents-context-sync/guide-stamp';
 import { hasTacticalPlugin } from '../../utils/eslint-lint-rules';
 import {
   PLUGIN_NAMESPACE,
@@ -1105,6 +1106,29 @@ describe('domain generator', () => {
       },
     );
 
+    it('names every source file by its role with library guides at the library roots', async () => {
+      tree.write(
+        'AGENTS.md',
+        `# Guide\n\n${GUIDE_START} -->\nGenerated rules.\n${GUIDE_END}\n`,
+      );
+
+      await domainGenerator(tree, {
+        ...baseOptions,
+        platform: 'node',
+        layers: ['contracts', 'core', 'ports', 'infrastructure'],
+      });
+
+      expect(filesWithoutRole(tree)).toEqual([]);
+      for (const layer of [
+        'contracts',
+        'core',
+        'ports',
+        'infrastructure-node',
+      ]) {
+        expect(tree.exists(`libs/orders/${layer}/AGENTS.md`)).toBe(true);
+      }
+    });
+
     // Open decision (M3/t6): the `@nx/js:library` sample the generator leaves
     // in `ui` (`none`, `lit`) is not a template file and carries no role; `ui`
     // is outside TD-0023's scope, so deleting it changes the generated output
@@ -1133,6 +1157,128 @@ describe('domain generator', () => {
         expect(filesWithoutRole(tree)).toEqual(offenders);
       },
     );
+  });
+
+  describe('library guides (ADR-0033)', () => {
+    /** A root guide holding the generated section, as `init` leaves it. */
+    const seedRootGuide = (name: 'AGENTS.md' | 'CLAUDE.md'): void => {
+      tree.write(
+        name,
+        `# Guide\n\n${GUIDE_START} -->\nGenerated rules.\n${GUIDE_END}\n`,
+      );
+    };
+
+    const guideOptions: DomainGeneratorSchema = {
+      ...baseOptions,
+      platform: 'node',
+      layers: ['contracts', 'core', 'ports', 'infrastructure'],
+    };
+
+    const LIBRARY_LAYERS: ReadonlyArray<[string, string]> = [
+      ['libs/orders/contracts', 'contracts'],
+      ['libs/orders/core', 'core'],
+      ['libs/orders/ports', 'ports'],
+      ['libs/orders/infrastructure-node', 'infrastructure-platform'],
+    ];
+
+    /** Every `AGENTS.md`/`CLAUDE.md` under `libs/`, by path, with its content. */
+    const libraryGuides = (): Record<string, string> =>
+      Object.fromEntries(
+        Object.entries(filesUnder('libs')).filter(([path]) =>
+          /\/(AGENTS|CLAUDE)\.md$/.test(path),
+        ),
+      );
+
+    it.each<'AGENTS.md' | 'CLAUDE.md'>(['AGENTS.md', 'CLAUDE.md'])(
+      'writes each created library its layer section, named like the root %s',
+      async (name) => {
+        seedRootGuide(name);
+
+        await domainGenerator(tree, guideOptions);
+
+        for (const [root, layer] of LIBRARY_LAYERS) {
+          const guide = tree.read(`${root}/${name}`, 'utf-8') ?? '';
+          expect(guide.startsWith(GUIDE_START)).toBe(true);
+          expect(guide.split('\n', 1)[0]).toContain(`layer=${layer}`);
+          expect(guide).toContain('`domain:orders`');
+          expect(guide).toContain(`\`../../../${name}\``);
+        }
+        expect(Object.keys(libraryGuides()).sort()).toEqual(
+          LIBRARY_LAYERS.map(([root]) => `${root}/${name}`).sort(),
+        );
+      },
+    );
+
+    it('writes no library guide and logs no error without agent context', async () => {
+      const error = jest
+        .spyOn(console, 'error')
+        .mockImplementation(() => undefined);
+
+      await domainGenerator(tree, guideOptions);
+
+      expect(libraryGuides()).toEqual({});
+      expect(error).not.toHaveBeenCalled();
+      error.mockRestore();
+    });
+
+    it('writes no library guide when the root guide has no generated section', async () => {
+      tree.write('AGENTS.md', '# Our guide\n\nTeam rules.\n');
+
+      await domainGenerator(tree, guideOptions);
+
+      expect(libraryGuides()).toEqual({});
+    });
+
+    it('keeps the team text of a guide the library already had', async () => {
+      seedRootGuide('AGENTS.md');
+      const team = '# Team notes\n\nKeep me.\n';
+      tree.write('libs/orders/contracts/AGENTS.md', team);
+
+      await domainGenerator(tree, guideOptions);
+
+      const guide = tree.read('libs/orders/contracts/AGENTS.md', 'utf-8') ?? '';
+      expect(guide.startsWith(`${team.trimEnd()}\n\n${GUIDE_START}`)).toBe(
+        true,
+      );
+      expect(guide.split(GUIDE_START)[1]).toContain('layer=contracts');
+    });
+
+    it('changes no library guide on a second run', async () => {
+      seedRootGuide('AGENTS.md');
+      await domainGenerator(tree, guideOptions);
+      const first = libraryGuides();
+
+      await domainGenerator(tree, guideOptions);
+
+      expect(libraryGuides()).toEqual(first);
+    });
+
+    it('writes only the guide of a library a later run adds and leaves an edited one alone', async () => {
+      seedRootGuide('AGENTS.md');
+      await domainGenerator(tree, guideOptions);
+      const corePath = 'libs/orders/core/AGENTS.md';
+      const edited = `# Orders core\n\nOur notes.\n\n${tree.read(corePath, 'utf-8') ?? ''}\n## More\n`;
+      tree.write(corePath, edited);
+      const before = libraryGuides();
+
+      await domainGenerator(tree, {
+        ...baseOptions,
+        preset: 'react',
+        layers: ['ui'],
+      });
+
+      const after = libraryGuides();
+      expect(after[corePath]).toBe(edited);
+      expect(Object.keys(after).sort()).toEqual(
+        [...Object.keys(before), 'libs/orders/ui/AGENTS.md'].sort(),
+      );
+      for (const path of Object.keys(before)) {
+        expect(after[path]).toBe(before[path]);
+      }
+      expect(
+        (after['libs/orders/ui/AGENTS.md'] ?? '').split('\n', 1)[0],
+      ).toContain('layer=ui');
+    });
   });
 
   describe('facade interface lifecycle (TD-0017)', () => {

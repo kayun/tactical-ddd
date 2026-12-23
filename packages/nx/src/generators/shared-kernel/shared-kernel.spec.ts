@@ -22,6 +22,7 @@ import { PLATFORM_DEP_CONSTRAINTS } from '../init/module-boundaries';
 import type { DepConstraint } from '../../utils/eslint-module-boundaries';
 import { filesWithoutRole, hasFileRole } from '../../utils/file-roles.testing';
 import { appTestRunner } from '../../utils/app-test-runner';
+import { GUIDE_END, GUIDE_START } from '../agents-context-sync/guide-stamp';
 import { hasTacticalPlugin } from '../../utils/eslint-lint-rules';
 import {
   PLUGIN_NAMESPACE,
@@ -1693,6 +1694,150 @@ describe('shared-kernel generator', () => {
         expect(filesWithoutRole(tree)).toEqual([]);
       },
     );
+  });
+
+  describe('library guides (ADR-0033)', () => {
+    /** A root guide holding the generated section, as `init` leaves it. */
+    const seedRootGuide = (name: 'AGENTS.md' | 'CLAUDE.md'): void => {
+      tree.write(
+        name,
+        `# Guide\n\n${GUIDE_START} -->\nGenerated rules.\n${GUIDE_END}\n`,
+      );
+    };
+
+    const guideOptions: SharedKernelGeneratorSchema = {
+      ...baseOptions,
+      platforms: ['web'],
+    };
+
+    const LAYER_IDS: Record<(typeof LAYERS)[number]['root'], string> = {
+      'libs/shared/contracts': 'shared-contracts',
+      'libs/shared/utils': 'shared-utils',
+      'libs/shared/infrastructure': 'shared-infrastructure',
+    };
+
+    const LIBRARY_LAYERS: ReadonlyArray<[string, string]> = [
+      ...LAYERS.map(({ root }): [string, string] => [root, LAYER_IDS[root]]),
+      ['libs/shared/infrastructure-web', 'shared-infrastructure-platform'],
+      ['libs/shared/ui-web', 'shared-ui-platform'],
+    ];
+
+    /** Every `AGENTS.md`/`CLAUDE.md` under `libs/`, by path, with its content. */
+    const libraryGuides = (): Record<string, string> => {
+      const guides: Record<string, string> = {};
+      const walk = (dir: string): void => {
+        for (const child of tree.children(dir)) {
+          const path = `${dir}/${child}`;
+          if (!tree.isFile(path)) {
+            walk(path);
+          } else if (/\/(AGENTS|CLAUDE)\.md$/.test(path)) {
+            guides[path] = tree.read(path, 'utf-8') ?? '';
+          }
+        }
+      };
+      walk('libs');
+      return guides;
+    };
+
+    it.each<'AGENTS.md' | 'CLAUDE.md'>(['AGENTS.md', 'CLAUDE.md'])(
+      'writes each created library its layer section, named like the root %s',
+      async (name) => {
+        seedRootGuide(name);
+
+        await sharedKernelGenerator(tree, guideOptions);
+
+        for (const [root, layer] of LIBRARY_LAYERS) {
+          const guide = tree.read(`${root}/${name}`, 'utf-8') ?? '';
+          expect(guide.startsWith(GUIDE_START)).toBe(true);
+          expect(guide.split('\n', 1)[0]).toContain(`layer=${layer}`);
+          expect(guide).toContain(`\`../../../${name}\``);
+        }
+        expect(Object.keys(libraryGuides()).sort()).toEqual(
+          LIBRARY_LAYERS.map(([root]) => `${root}/${name}`).sort(),
+        );
+      },
+    );
+
+    it('writes no library guide and logs no error without agent context', async () => {
+      const error = jest
+        .spyOn(console, 'error')
+        .mockImplementation(() => undefined);
+
+      await sharedKernelGenerator(tree, guideOptions);
+
+      expect(libraryGuides()).toEqual({});
+      expect(error).not.toHaveBeenCalled();
+      error.mockRestore();
+    });
+
+    it('writes no library guide when the root guide has no generated section', async () => {
+      tree.write('AGENTS.md', '# Our guide\n\nTeam rules.\n');
+
+      await sharedKernelGenerator(tree, guideOptions);
+
+      expect(libraryGuides()).toEqual({});
+    });
+
+    it('keeps the team text of a guide the library already had', async () => {
+      seedRootGuide('AGENTS.md');
+      const team = '# Team notes\n\nKeep me.\n';
+      tree.write('libs/shared/utils/AGENTS.md', team);
+
+      await sharedKernelGenerator(tree, guideOptions);
+
+      const guide = tree.read('libs/shared/utils/AGENTS.md', 'utf-8') ?? '';
+      expect(guide.startsWith(`${team.trimEnd()}\n\n${GUIDE_START}`)).toBe(
+        true,
+      );
+      expect(guide.split(GUIDE_START)[1]).toContain('layer=shared-utils');
+    });
+
+    it('changes no library guide on a second run', async () => {
+      seedRootGuide('AGENTS.md');
+      await sharedKernelGenerator(tree, guideOptions);
+      const first = libraryGuides();
+
+      await sharedKernelGenerator(tree, guideOptions);
+
+      expect(libraryGuides()).toEqual(first);
+    });
+
+    it('writes a guide only for the libraries the run created', async () => {
+      seedRootGuide('AGENTS.md');
+      await sharedKernelGenerator(tree, guideOptions);
+      const utilsGuide = 'libs/shared/utils/AGENTS.md';
+      const original = tree.read(utilsGuide, 'utf-8') ?? '';
+      expect(original).toContain(GUIDE_END);
+      const edited = original.replace(
+        GUIDE_END,
+        `Edited by hand.\n${GUIDE_END}`,
+      );
+      tree.write(utilsGuide, edited);
+
+      await sharedKernelGenerator(tree, {
+        ...guideOptions,
+        platforms: ['web', 'node'],
+      });
+
+      expect(tree.read(utilsGuide, 'utf-8')).toBe(edited);
+      const nodeGuide =
+        tree.read('libs/shared/infrastructure-node/AGENTS.md', 'utf-8') ?? '';
+      expect(nodeGuide.startsWith(GUIDE_START)).toBe(true);
+      expect(nodeGuide.split('\n', 1)[0]).toContain(
+        'layer=shared-infrastructure-platform',
+      );
+    });
+
+    it('names every source file by its role with library guides at the library roots', async () => {
+      seedRootGuide('AGENTS.md');
+
+      await sharedKernelGenerator(tree, guideOptions);
+
+      expect(filesWithoutRole(tree)).toEqual([]);
+      for (const [root] of LIBRARY_LAYERS) {
+        expect(tree.exists(`${root}/AGENTS.md`)).toBe(true);
+      }
+    });
   });
 
   describe('platforms option (TD-0020, TD-0021)', () => {
