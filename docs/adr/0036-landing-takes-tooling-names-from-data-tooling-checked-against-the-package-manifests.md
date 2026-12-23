@@ -33,7 +33,10 @@ without a record. This record states it.
 ## Decision
 
 **Every generator command line, the lint plugin package name and every skill name the landing HTML shows comes from `apps/landing/src/data/tooling.ts`.**
-`LINT_PLUGIN` is the plugin package name. `GENERATOR_COMMANDS` is an
+`LINT_PLUGIN` is the plugin package name. `START_COMMANDS` holds the four
+start steps (`init`, `shared-kernel`, `domain`, `composition-root`) and
+`LAYERS_COMMAND` the `domain` run the layer stack shows; `AGENT_COMMANDS`
+holds the `agents-context-sync` runs. `GENERATOR_COMMANDS` is an
 `as const` object that maps a generator name to the line a user types
 (`port: 'nx g @tactical-ddd/nx:port payment-gateway --domain=orders --placement=ports'`).
 `ELEMENT_GENERATORS` lists the keys that are element generators.
@@ -56,7 +59,10 @@ of `landing.spec.ts` checks five things. The key is a key of
 `src/generators/<key>/schema.json`. A value of an `enum` option is in the
 enum. A positional `<name>` appears only when the schema's `name` has
 `$default: { $source: 'argv', index: 0 }`. Every `required` property is
-given. A line the spec's pattern cannot parse fails the spec. It is not
+given, except one with an `x-prompt`: Nx asks the user for it when the line
+leaves it out, so the line still runs (amended 2026-12-23, so that the start
+steps can show `nx g @tactical-ddd/nx:init` without its prompted `prefix`,
+`linter` and `unitTestRunner`). A line the spec's pattern cannot parse fails the spec. It is not
 skipped.
 
 **`ELEMENT_GENERATORS` is a subset of the `GENERATOR_COMMANDS` keys.** An element generator the landing names always has a command to show.
@@ -80,7 +86,7 @@ no dependency on either package.
 
 **A diff in `packages/nx` or `packages/eslint-plugin` that changes a name the landing shows also updates `tooling.ts`.**
 Renaming or removing a generator, an option the landing uses, or an enum
-value it shows, making an option required, adding, renaming or removing a
+value it shows, making an option required without an `x-prompt`, adding, renaming or removing a
 `tactical-ddd-*` skill, or renaming the plugin makes
 `nx test @tactical-ddd/landing` fail. The same diff fixes `tooling.ts`, and
 the landing component text if needed. The spec is never changed to fit. This
@@ -97,10 +103,10 @@ is the same rule ADR-0010 sets for `layers.ts`.
 
 ## Consequences for code
 
-- A generator command, the plugin package name or a skill name in `apps/landing/src/components/*.astro`, `apps/landing/src/pages/**` or `apps/landing/src/i18n.ts` is `GENERATOR_COMMANDS.<key>`, `LINT_PLUGIN` or an entry of `SKILLS`, imported from `data/tooling.ts` directly or through `i18n.ts`. It is never a string literal.
+- A generator command, the plugin package name or a skill name in `apps/landing/src/components/*.astro`, `apps/landing/src/pages/**` or `apps/landing/src/i18n.ts` is an entry of `START_COMMANDS`, `GENERATOR_COMMANDS` or `AGENT_COMMANDS`, `LAYERS_COMMAND`, `LINT_PLUGIN` or an entry of `SKILLS`, imported from `data/tooling.ts` directly or through `i18n.ts`. It is never a string literal.
 - A generator or skill the landing shows for the first time gets its entry in `tooling.ts` in the same diff as the component text that shows it.
 - `tooling.ts` imports nothing from `astro:*`, `node:*` or `packages/**`, and stays `as const`.
-- `landing.spec.ts` keeps, for `tooling.ts`, the generator-key check, the option, enum, positional-name and required-option checks against `schema.json`, the `ELEMENT_GENERATORS` subset check, the `LINT_PLUGIN` name check, the exact `SKILLS` set check with `SKILL.md`, and the check of the four `test` inputs.
+- `landing.spec.ts` keeps, for `tooling.ts`, the generator-key check, the option, enum, positional-name and required-option checks against `schema.json` (a required option with an `x-prompt` may be left out, nothing else is exempt), the `ELEMENT_GENERATORS` subset check, the `LINT_PLUGIN` name check, the exact `SKILLS` set check with `SKILL.md`, and the check of the four `test` inputs.
 - `apps/landing/package.json` keeps the four manifest paths in the `test` inputs and declares no `implicitDependencies` on `@tactical-ddd/nx` or `@tactical-ddd/eslint-plugin`.
 - A diff that renames or removes a generator, a shown option or enum value, makes an option required, changes the `tactical-ddd-*` skill folders, or renames `@tactical-ddd/eslint-plugin` updates `apps/landing/src/data/tooling.ts` in the same diff. The gate on that diff includes `@tactical-ddd/landing`.
 
@@ -108,9 +114,9 @@ is the same rule ADR-0010 sets for `layers.ts`.
 
 - `nx g @tactical-ddd/nx:`, `'@tactical-ddd/eslint-plugin'` or `'tactical-ddd-` as a string literal in `apps/landing/src/components/*.astro`, `apps/landing/src/pages/**` or `apps/landing/src/i18n.ts`.
 - `import { env }`, `from 'astro:env'`, `import.meta.glob` or `from 'node:` in `apps/landing/src/data/tooling.ts`, or an `as const` dropped there.
-- `it.skip`, `it.only`, a removed `it.each(Object.entries(GENERATOR_COMMANDS))` or a loosened `COMMAND_PATTERN` (for example `.*`) in the `data/tooling.ts` block of `landing.spec.ts`. Also a `.filter(` that drops a skill before the `SKILLS` comparison.
+- `it.skip`, `it.only`, a removed `it.each(Object.entries(GENERATOR_COMMANDS))` or `it.each(Object.entries(START_COMMANDS))`, a loosened `COMMAND_PATTERN` (for example `.*`), or a required option exempted for anything other than its `x-prompt` in the `data/tooling.ts` block of `landing.spec.ts`. Also a `.filter(` that drops a skill before the `SKILLS` comparison.
 - One of `{workspaceRoot}/packages/nx/generators.json`, `{workspaceRoot}/packages/nx/src/generators/*/schema.json`, `{workspaceRoot}/packages/eslint-plugin/package.json` or `{workspaceRoot}/packages/nx/skills/*/SKILL.md` removed from the `test` inputs of `apps/landing/package.json`. Also `"implicitDependencies"` added there.
-- A key removed or renamed in `packages/nx/generators.json`, a property or enum value removed from a `src/generators/*/schema.json`, a `required` entry added, or a `packages/nx/skills/tactical-ddd-*` folder added, renamed or deleted, while `apps/landing/src/data/tooling.ts` is not in the diff. `landing.spec.ts` then fails with `--<option> of <key>`, `<key> requires --<option>` or the `SKILLS` set comparison.
+- A key removed or renamed in `packages/nx/generators.json`, a property or enum value removed from a `src/generators/*/schema.json`, a `required` entry without an `x-prompt` added, or a `packages/nx/skills/tactical-ddd-*` folder added, renamed or deleted, while `apps/landing/src/data/tooling.ts` is not in the diff. `landing.spec.ts` then fails with `--<option> of <key>`, `<key> requires --<option>` or the `SKILLS` set comparison.
 - `"@tactical-ddd/nx"` or `"@tactical-ddd/eslint-plugin"` added to the `dependencies` or `devDependencies` of `apps/landing/package.json`.
 
 ## Related
