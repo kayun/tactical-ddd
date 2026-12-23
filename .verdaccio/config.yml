@@ -8,6 +8,15 @@ uplinks:
     maxage: 60m
 
 packages:
+  # The e2e suite publishes every @tactical-ddd package itself. Never proxy the
+  # scope to npmjs: a real or staged version there (e.g. the 0.0.0-stage
+  # placeholder npm serves after a first publish) also satisfies ^0.0.0-e2e,
+  # sorts above it, and gets installed instead of the build under test.
+  '@tactical-ddd/*':
+    access: $all
+    publish: $all
+    unpublish: $all
+
   '**':
     # give all users (including non-authenticated users) full access
     # because it is a local registry
