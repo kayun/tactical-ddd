@@ -109,6 +109,11 @@
             },
             {
               "input": "./packages/nx",
+              "glob": "skills/**",
+              "output": "."
+            },
+            {
+              "input": "./packages/nx",
               "glob": "migrations.json",
               "output": "."
             }
