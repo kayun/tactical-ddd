@@ -1686,6 +1686,35 @@ describe('composition root', () => {
       expect(tree.exists('apps/api/project.json')).toBe(false);
     });
 
+    it('takes a TS-solution application without a projectType for an application (its tsconfig.app.json)', async () => {
+      updateJson(tree, 'package.json', (pkg) => ({
+        ...pkg,
+        workspaces: ['apps/*'],
+      }));
+      writeJson(tree, 'apps/api/package.json', {
+        name: 'api',
+        nx: { tags: ['scope:x'] },
+      });
+      writeJson(tree, 'apps/api/tsconfig.app.json', { compilerOptions: {} });
+
+      await compositionRootGenerator(tree, { project: 'api' });
+
+      expect(tree.exists('apps/api/src/composition-root.ts')).toBe(true);
+    });
+
+    it('still rejects a TS-solution library without a projectType (its tsconfig.lib.json)', async () => {
+      updateJson(tree, 'package.json', (pkg) => ({
+        ...pkg,
+        workspaces: ['libs/*'],
+      }));
+      writeJson(tree, 'libs/util/package.json', { name: 'util', nx: {} });
+      writeJson(tree, 'libs/util/tsconfig.lib.json', { compilerOptions: {} });
+
+      await expect(
+        compositionRootGenerator(tree, { project: 'util' }),
+      ).rejects.toThrow('is a library, not an application');
+    });
+
     it('writes the type:app constraint and the platform entries into the ESLint config', async () => {
       tree.write('eslint.config.mjs', 'export default [];\n');
 

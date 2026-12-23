@@ -299,6 +299,26 @@ describe('0-6-0-boundaries-by-tags', () => {
       expect(tree.exists('apps/api/project.json')).toBe(false);
     });
 
+    it('tags a TS-solution app with no projectType, read from its tsconfig.app.json', async () => {
+      updateJson(tree, 'package.json', (pkg) => ({
+        ...pkg,
+        workspaces: ['apps/*'],
+      }));
+      writeJson(tree, 'apps/api/package.json', {
+        name: 'api',
+        nx: { tags: ['scope:api'] },
+      });
+      writeJson(tree, 'apps/api/tsconfig.app.json', { compilerOptions: {} });
+      tree.write('apps/api/src/composition-root.ts', 'export {};\n');
+
+      await boundariesByTags(tree);
+
+      expect(
+        readJson<{ nx: { tags: string[] } }>(tree, 'apps/api/package.json').nx
+          .tags,
+      ).toContain('type:app');
+    });
+
     it('changes nothing on a second run', async () => {
       addApp('web', true);
       addApp('web-e2e', false);

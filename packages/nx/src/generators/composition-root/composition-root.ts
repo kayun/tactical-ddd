@@ -42,6 +42,7 @@ import {
   APPLICATION_TSCONFIGS,
   applyDecoratorCompilerOptions,
 } from '../../utils/decorator-compiler-options';
+import { projectTypeOf } from '../../utils/project-type';
 import {
   INVERSIFY_PACKAGE,
   inversifyRuntimeDependencies,
@@ -91,9 +92,12 @@ export async function compositionRootGenerator(
     );
   }
 
-  if (app.projectType !== 'application') {
+  // A TS-solution application configured in its `package.json` sets no
+  // `projectType`; its files decide (projectTypeOf).
+  const projectType = projectTypeOf(tree, app);
+  if (projectType !== 'application') {
     throw new Error(
-      `Project "${options.project}" is a ${app.projectType ?? 'library'}, not an application. Exactly one Container exists per application (TD-0017), so the composition root is generated into an application project.`,
+      `Project "${options.project}" is a ${projectType}, not an application. Exactly one Container exists per application (TD-0017), so the composition root is generated into an application project.`,
     );
   }
 

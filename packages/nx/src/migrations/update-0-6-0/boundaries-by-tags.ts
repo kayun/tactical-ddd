@@ -25,6 +25,7 @@ import {
 } from '../../utils/eslint-module-boundaries';
 import { info, warning } from '../../utils/logger';
 import { addProjectTags } from '../../utils/project-tags';
+import { projectTypeOf } from '../../utils/project-type';
 
 const TD_0018 = '[TD-0018]';
 
@@ -83,7 +84,7 @@ function tagCompositionRootApps(tree: Tree): {
   const notTagged: string[] = [];
 
   for (const [name, project] of getProjects(tree)) {
-    if (project.projectType !== 'application') {
+    if (projectTypeOf(tree, project) !== 'application') {
       continue;
     }
     if (!tree.exists(compositionRootPath(project))) {
@@ -309,7 +310,7 @@ function platformOf(
 ): { platform?: LibraryPlatform; reason: string } | undefined {
   const tags = project.tags ?? [];
 
-  if (project.projectType === 'application') {
+  if (projectTypeOf(tree, project) === 'application') {
     if (!tree.exists(compositionRootPath(project))) {
       return undefined;
     }
