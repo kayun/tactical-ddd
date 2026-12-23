@@ -1,0 +1,82 @@
+---
+title: Agent Tooling
+description: How 0.6.0 moves the architecture rules out of prose — element generators write the wiring, lint rules and the workspace check report mistakes, and guides and skills give an AI agent the context and the loop to follow.
+---
+
+The records say what the architecture is; a person or an AI agent writing code can still misread them. In 0.6.0, a rule that is easy to get wrong is backed by a tool: a generator writes the code the rule asks for, or a check reports where the code departs from it. The records stay the source of every rule, and the tools cite them by id ([TD-0007](../../adr/td-0007-generators-own-scaffolding/)).
+
+## 1. Rules out of prose
+
+Each tool covers one kind of rule:
+
+- **Element generators** write the files of one element and the wiring around it.
+- **Lint rules** decide what one file shows on its own.
+- **The workspace check** decides what needs the whole project graph.
+- **Guides and skills** tell an agent where a file goes and which commands to run, so it reaches for the tools above instead of writing the wiring by hand.
+
+## 2. Generators write the wiring
+
+`use-case`, `port`, `adapter`, `resolver`, `interceptor` and `event` each write one element together with what connects it to the rest of the context. Depending on the element, that is:
+
+- the binding in the library's `ContainerModule`;
+- the `$` token next to the type;
+- the export from the library barrel, where the element is public;
+- the declaration of the packages it imports in the library's `package.json`;
+- the spec next to the class it writes.
+
+A binding is appended to the module through the TypeScript AST, never by rewriting the file (ADR-0014). The context's libraries and the shared kernel are found by their tags, not by their paths (ADR-0015, ADR-0019). An existing file is never overwritten. Writing an element by hand stays valid; the generator is the shortest way to get the wiring right. The options of each generator are in [`@tactical-ddd/nx`](../../packages/nx/).
+
+## 3. Lint decides one file
+
+A rule that one file can decide is a lint rule of [`@tactical-ddd/eslint-plugin`](../../packages/eslint-plugin/) ([TD-0028](../../adr/td-0028-a-signal-one-file-decides-is-a-lint-rule/)). Each library's own ESLint config holds the keys of its layer, and the generators and the `0-6-0-lint-rules` migration write them as `'error'`. Every message names the record it applies, so the reader knows why the file is wrong and where to move the code. The rules of each layer are listed on the plugin page.
+
+## 4. The check decides the graph
+
+What no single file can show — a tag that does not match the library's path, a context with no row in the context map, a library config without its lint keys, agent files that drifted from the plugin — is reported by the workspace check ([TD-0029](../../adr/td-0029-the-workspace-check-reports-what-one-file-cannot-decide/)):
+
+```bash
+npx nx g @tactical-ddd/nx:check
+npx nx g @tactical-ddd/nx:check --format=json --quiet
+```
+
+The second form prints one JSON document for scripts and agents. The workspace's CI runs the check as a step of its own. A finding names the command that fixes it. A finding the workspace does not follow goes into the check's `skip` list in `nx.json`, with a line in the workspace's `docs/adr/`. See [`check`](../../packages/nx/#11-check--workspace-check) for the options.
+
+## 5. Guides
+
+`agents-context-sync` writes the root guide (`AGENTS.md`, `CLAUDE.md` or the guide the workspace names) with the context map and the file-role table ([TD-0019](../../adr/td-0019-libraries-are-organised-by-bounded-context/), [TD-0023](../../adr/td-0023-a-files-role-is-in-its-name/)). In 0.6.0 it also writes one library guide at the root of every library whose tags give it a layer, rendered for that layer from its tags and the boundary table (ADR-0031). A library guide is named like the root guide when that is `AGENTS.md` or `CLAUDE.md`, and `AGENTS.md` otherwise (ADR-0032). It is written only while the root guide carries the `tactical-ddd:guide` markers (ADR-0033). Applications and testing libraries get no library guide.
+
+## 6. Skills
+
+The plugin ships seven agent skills, one task each:
+
+- `tactical-ddd-new-context`
+- `tactical-ddd-add-domain-object`
+- `tactical-ddd-add-port-and-adapter`
+- `tactical-ddd-add-remote-call`
+- `tactical-ddd-connect-contexts`
+- `tactical-ddd-place`
+- `tactical-ddd-fix-lint-finding`
+
+They are copied by `agents-context-sync --skillsDirectory=<dir>`, which records the directory in `nx.json` so later runs and migrations reuse it. `init` asks for the directory and passes the answer on; an empty answer means no skill (ADR-0034). Only the `tactical-ddd-*` folders belong to the plugin: they are stamped with the version and rewritten on every run, and any other folder in the directory is left alone.
+
+```bash
+npx nx g @tactical-ddd/nx:agents-context-sync --skillsDirectory=.claude/skills
+```
+
+## 7. The loop
+
+Every skill ends in the same loop: plan the change, make it, then let the tools judge it.
+
+```bash
+npx nx g @tactical-ddd/nx:<generator> <name> --domain=<context> --dry-run
+npx nx g @tactical-ddd/nx:<generator> <name> --domain=<context>
+npx nx lint <project>
+npx nx test <project>
+npx nx g @tactical-ddd/nx:check
+```
+
+The dry run lists the files the generator would write. Lint and test run for every project the change touched, and the check runs once for the workspace. A report is fixed where its message says, never by an inline `eslint-disable` or by deleting a tag.
+
+## 8. Records
+
+The full text of the records is in the [ADR reference](../../adr/): [TD-0007](../../adr/td-0007-generators-own-scaffolding/) (generators own scaffolding and the agent files), [TD-0028](../../adr/td-0028-a-signal-one-file-decides-is-a-lint-rule/) (what one file decides is a lint rule) and [TD-0029](../../adr/td-0029-the-workspace-check-reports-what-one-file-cannot-decide/) (what one file cannot decide is reported by the check).

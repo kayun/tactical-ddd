@@ -164,6 +164,11 @@ export default defineConfig({
               translations: { ru: 'Шина событий' },
               slug: 'concepts/event-bus',
             },
+            {
+              label: 'Agent Tooling',
+              translations: { ru: 'Инструменты для агентов' },
+              slug: 'concepts/agent-tooling',
+            },
           ],
         },
         {

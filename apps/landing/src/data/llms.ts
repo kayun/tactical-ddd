@@ -22,6 +22,7 @@ const SECTIONS: { title: string; slugs: string[] }[] = [
       'concepts/context-map',
       'concepts/platform-layers',
       'concepts/event-bus',
+      'concepts/agent-tooling',
     ],
   },
   {

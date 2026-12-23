@@ -1,6 +1,6 @@
 ---
 title: Upgrading to 0.6.0
-description: Run the 0.6.0 migrations of @tactical-ddd/nx, fix what the new boundary rules report, and move command outcomes to outcome().
+description: Run the 0.6.0 migrations of @tactical-ddd/nx, fix what the new boundary and @tactical-ddd/* lint rules report, run the workspace check, and move command outcomes to outcome().
 ---
 
 import { Steps } from '@astrojs/starlight/components';
@@ -29,10 +29,11 @@ import { Steps } from '@astrojs/starlight/components';
 
 </Steps>
 
-Two migrations run:
+Among the migrations that run:
 
 - **`0-6-0-boundaries-by-tags`** edits the root `@nx/enforce-module-boundaries` rule and the projects' tags. It removes `type:core` and `type:infrastructure` from the `type:features` list and `type:infrastructure` from the `type:core` list (TD-0018); adds `type:app` to every application that owns `src/composition-root.ts` in its source root; adds the `type:ports` and `platform:*` rows and appends `type:ports` to the `type:core`, `type:infrastructure`, `type:testing` and `type:app` lists (TD-0024, TD-0021); tags `platform:<p>` on platform libraries and classifiable applications; adds the `node:*` block to web and native projects and to every `core`, `contracts` and `ports` library; and brings the layering blocks of older `core` libraries up to date. It only adds tags to the rows you edited, and moves no code. A workspace without a boundary rule is skipped.
-- **`0-6-0-sync-agents-context`** refreshes the decision records under `docs/adr/td/` and the generated part of `AGENTS.md` / `CLAUDE.md`. An unedited guide from an earlier release is replaced; a guide with your own sections after the generated text keeps them; a guide whose generated text you edited is left alone with a hint naming the section.
+- **`0-6-0-sync-agents-context`** refreshes the decision records under `docs/adr/td/` and the generated part of `AGENTS.md` / `CLAUDE.md`. An unedited guide from an earlier release is replaced; a guide with your own sections after the generated text keeps them; a guide whose generated text you edited is left alone with a hint naming the section. It also writes the library guides, and the agent skills when a skills directory is recorded (section 4).
+- **`0-6-0-lint-rules`** adds the `@tactical-ddd/*` lint rules to every library and application as errors (section 4).
 
 ## 2. Build outcomes with `outcome()`
 
@@ -62,7 +63,36 @@ The declarations stay as they are (`Outcome<PinAttempt.Rejected, { attemptsRemai
 
 Ports that a platform adapter or the application implements now live in the context's `ports` library, not in `contracts` (TD-0024). The migration moves none: create the library with `nx g @tactical-ddd/nx:domain <context> --directory=libs/<context> --layers=ports` and move each port to `src/lib/<x>.port.ts` with its `$` token.
 
-## 4. Optional: adopt what new workspaces get
+## 4. Lint rules and the workspace check
+
+`0-6-0-lint-rules` applies [TD-0028](../adr/td-0028-a-signal-one-file-decides-is-a-lint-rule/) to the workspace:
+
+- every library tagged `type:contracts`, `type:ports`, `type:core`, `type:ui`, `type:features`, `type:infrastructure` or `type:utils`, and every `type:app` project, gets its layer's `@tactical-ddd/*` keys as `'error'` in its own ESLint config;
+- the root ESLint config registers the plugin under the `@tactical-ddd` namespace, and the root `package.json` declares `@tactical-ddd/eslint-plugin` in `devDependencies` when it is missing;
+- a key that is already present, at any severity, is kept as written and logged, and so is a project without an ESLint config of its own. A second run changes nothing.
+
+The rules of each layer and what they report are on the [`@tactical-ddd/eslint-plugin`](../packages/eslint-plugin/) page. A report is fixed where its message says. A rule the workspace does not follow is [switched off](../packages/eslint-plugin/#switching-a-rule-off) in the config block of the library concerned, with a line in the workspace's `docs/adr/` naming the rule and the reason (TD-0028). An inline `eslint-disable` that names a `@tactical-ddd/` rule is itself reported.
+
+```js
+// libs/orders/contracts/eslint.config.mjs — with its line in docs/adr/
+rules: { '@tactical-ddd/contracts-types-only': 'off' }
+```
+
+After migrating, run the workspace check, and add it to CI as a step of its own ([TD-0029](../adr/td-0029-the-workspace-check-reports-what-one-file-cannot-decide/)):
+
+```bash
+npx nx g @tactical-ddd/nx:check
+```
+
+It reports what no single file can decide; each finding names the command that fixes it.
+
+`0-6-0-sync-agents-context` now also renders a guide at the root of every library tagged with a layer, under the `tactical-ddd:guide` markers (ADR-0033). It copies the `tactical-ddd-*` agent skills only when `nx.json` records a skills directory; without one it writes no skill. To get the skills, run once:
+
+```bash
+npx nx g @tactical-ddd/nx:agents-context-sync --skillsDirectory=.claude/skills
+```
+
+## 5. Optional: adopt what new workspaces get
 
 Generators never rewrite a file a workspace already has, so these arrive only by hand:
 
