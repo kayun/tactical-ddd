@@ -1,6 +1,7 @@
 /**
  * The 0.6.0 tooling names the landing shows: the lint plugin, one command
- * line per element generator and `check`, and the agent skills that ship
+ * line per element generator and `check`, the `agents-context-sync` runs,
+ * and the agent skills that ship
  * with `@tactical-ddd/nx`.
  *
  * Every name here is checked by `landing.spec.ts` against its source on disk:
@@ -26,6 +27,19 @@ export const GENERATOR_COMMANDS = {
 } as const;
 
 export type ToolingGenerator = keyof typeof GENERATOR_COMMANDS;
+
+/**
+ * The `agents-context-sync` runs the FAQ names: the plain run that writes the
+ * guides, the run that also copies the skills, and the check run.
+ */
+export const AGENT_COMMANDS = {
+  sync: 'nx g @tactical-ddd/nx:agents-context-sync',
+  skills:
+    'nx g @tactical-ddd/nx:agents-context-sync --skillsDirectory=.claude/skills',
+  check: 'nx g @tactical-ddd/nx:agents-context-sync --check=true',
+} as const;
+
+export const AGENT_GENERATOR = 'agents-context-sync';
 
 export const ELEMENT_GENERATORS = [
   'use-case',

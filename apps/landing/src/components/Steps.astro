@@ -25,6 +25,18 @@ const t = STRINGS[lang].steps;
       ))
     }
   </ol>
+  <h3>{t.then.title}</h3>
+  <p class="lead">{t.then.lead}</p>
+  <ul class="then">
+    {
+      t.then.items.map((item) => (
+        <li>
+          <code>{item.cmd}</code>
+          <span class="text">{item.text}</span>
+        </li>
+      ))
+    }
+  </ul>
 </section>
 
 <style>
@@ -49,6 +61,32 @@ const t = STRINGS[lang].steps;
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
     gap: 32px;
+  }
+  h3 {
+    margin: 56px 0 0;
+    font-size: 22px;
+    line-height: 1.25;
+  }
+  .then {
+    list-style: none;
+    margin: 28px 0 0;
+    padding: 0;
+    display: grid;
+    gap: 0;
+    border-top: 2px solid var(--td-ink);
+  }
+  .then li {
+    padding-block: 14px;
+    border-top: none;
+    border-bottom: 1px solid var(--td-line);
+  }
+  @media (min-width: 900px) {
+    .then li {
+      display: grid;
+      grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+      align-items: start;
+      gap: 24px;
+    }
   }
   li {
     display: flex;

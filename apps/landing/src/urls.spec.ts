@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import * as path from 'node:path';
 import { describe, expect, it } from 'vitest';
 
@@ -74,6 +74,31 @@ describe('DOCS_PAGES', () => {
     const slugs = Object.values(DOCS_PAGES);
     expect(new Set(slugs).size).toBe(slugs.length);
   });
+
+  it.each(Object.keys(DOCS_PAGES))(
+    'links %s from the page in both languages (ADR-0035)',
+    (key) => {
+      const ref = `DOCS_PAGES.${key}`;
+      const componentsDir = path.join(landingRoot, 'src/components');
+      const inComponent = readdirSync(componentsDir)
+        .filter((name) => name.endsWith('.astro'))
+        .some((name) =>
+          readFileSync(path.join(componentsDir, name), 'utf-8').includes(ref),
+        );
+      if (inComponent) return;
+
+      const source = readFileSync(
+        path.join(landingRoot, 'src/i18n.ts'),
+        'utf-8',
+      );
+      const en = source.search(/^ {2}en: \{$/m);
+      const ru = source.search(/^ {2}ru: \{$/m);
+      expect(en, 'the en block of STRINGS').toBeGreaterThanOrEqual(0);
+      expect(ru, 'the ru block of STRINGS').toBeGreaterThan(en);
+      expect(source.slice(en, ru), `en links ${key}`).toContain(ref);
+      expect(source.slice(ru), `ru links ${key}`).toContain(ref);
+    },
+  );
 
   it('reruns the landing tests when a docs page changes', () => {
     const pkg = JSON.parse(

@@ -1,5 +1,11 @@
 import { DOCS_SITE } from 'astro:env/server';
-import { LINT_PLUGIN } from './data/tooling';
+import {
+  AGENT_COMMANDS,
+  GENERATOR_COMMANDS,
+  LINT_PLUGIN,
+  SKILLS,
+  type ToolingGenerator,
+} from './data/tooling';
 import { DOCS_PAGES, docsHref, type DocsSlug, type Lang } from './urls';
 
 export { DOCS_PAGES, otherLang, type DocsSlug, type Lang } from './urls';
@@ -68,7 +74,13 @@ export interface Strings {
     more: string;
     items: Layer[];
   };
-  steps: { title: string; lead: string; step: string; items: Step[] };
+  steps: {
+    title: string;
+    lead: string;
+    step: string;
+    items: Step[];
+    then: { title: string; lead: string; items: Step[] };
+  };
   about: {
     title: string;
     lead: string;
@@ -100,6 +112,17 @@ const steps = (texts: [string, string, string, string]): Step[] => [
     text: texts[3],
   },
 ];
+
+/**
+ * One row per command of `GENERATOR_COMMANDS`, in its order. The record type
+ * makes every language give a text for every command; the command itself
+ * comes only from `data/tooling.ts` (ADR-0036).
+ */
+const thenSteps = (texts: Record<ToolingGenerator, string>): Step[] =>
+  (Object.keys(GENERATOR_COMMANDS) as ToolingGenerator[]).map((key) => ({
+    cmd: GENERATOR_COMMANDS[key],
+    text: texts[key],
+  }));
 
 /** Russian plural form for `count`: [one, few, many]. */
 function plural(count: number, forms: [string, string, string]): string {
@@ -219,6 +242,25 @@ export const STRINGS: Record<Lang, Strings> = {
         'Creates the context with the layers from --layers and the domain:payments tag.',
         'Builds the application container and loads the modules of the contexts.',
       ]),
+      then: {
+        title: 'Then, inside a context',
+        lead: 'Each command adds one element to an existing context, in the library its tags point to, and never overwrites a file. check only reads the workspace and runs as a CI step.',
+        items: thenSteps({
+          'use-case':
+            'Adds a use case and its spec to the core of orders and binds it in the core module. The facade stays the only public surface.',
+          port: 'Declares a port and its token where --placement says; ports creates the ports library when it is missing.',
+          adapter:
+            'Implements an existing port in the library its placement names and binds the adapter there.',
+          resolver:
+            'Adds a port and an HTTP resolver for one endpoint to core, bound in the core module.',
+          interceptor:
+            'Adds an HTTP interceptor. Without --domain it goes to shared/infrastructure, and the composition root binds it.',
+          event:
+            'Declares the fact in the contracts of orders and an event handler in the core of billing, started with that context.',
+          check:
+            'Reports what no single file shows: tags, the context map, lint keys, agent files. It fails a CI step when it finds something.',
+        }),
+      },
     },
     about: {
       title: 'What it is',
@@ -304,8 +346,13 @@ export const STRINGS: Record<Lang, Strings> = {
           a: 'The generators write TypeScript with strict mode on. The runtime packages are published as compiled JavaScript with type declarations.',
         },
         {
+          q: 'Does it help coding agents?',
+          a: `Yes. ${AGENT_COMMANDS.sync} writes a root guide with the context map and, since 0.6.0, a guide at the root of every library with a layer: what belongs there and what it may import. ${AGENT_COMMANDS.skills} also copies the skills ${SKILLS.join(', ')}. The generator, not a person, writes them: it stamps them with the plugin version, rewrites them on every run, leaves every other folder in that directory alone, and ${AGENT_COMMANDS.check} reports a stale one.`,
+          link: { label: 'Agent tooling', slug: DOCS_PAGES.agentTooling },
+        },
+        {
           q: 'How do I upgrade?',
-          a: 'nx migrate @tactical-ddd/nx. A migration edits the workspace the way the new version expects and only adds to your boundary rule.',
+          a: `nx migrate @tactical-ddd/nx. A migration edits the workspace the way the new version expects and only adds to your boundary rule. The 0.6.0 migrations also register ${LINT_PLUGIN} and turn its rules on per layer, then refresh the agent guides and, when a skills directory is recorded, the skills. Then run ${GENERATOR_COMMANDS.check} to see what is left.`,
           link: { label: 'Upgrading to 0.6.0', slug: DOCS_PAGES.upgrading060 },
         },
       ],
@@ -416,6 +463,25 @@ export const STRINGS: Record<Lang, Strings> = {
         'Создаёт контекст со слоями из --layers и тегом domain:payments.',
         'Собирает контейнер приложения и подключает модули контекстов.',
       ]),
+      then: {
+        title: 'Дальше — внутри контекста',
+        lead: 'Каждая команда добавляет в существующий контекст один элемент, в ту библиотеку, на которую указывают теги, и не переписывает файлы. check только читает workspace и запускается отдельным шагом CI.',
+        items: thenSteps({
+          'use-case':
+            'Добавляет use case и его спек в core контекста orders и регистрирует его в модуле core. Фасад остаётся единственной публичной поверхностью.',
+          port: 'Объявляет порт и его токен там, где указывает --placement; ports создаёт библиотеку ports, если её нет.',
+          adapter:
+            'Реализует существующий порт в библиотеке, которую называет его размещение, и регистрирует адаптер там же.',
+          resolver:
+            'Добавляет в core порт и HTTP-ресолвер для одного эндпоинта и регистрирует его в модуле core.',
+          interceptor:
+            'Добавляет HTTP-интерсептор. Без --domain он попадает в shared/infrastructure, и его регистрирует корень композиции.',
+          event:
+            'Объявляет факт в contracts контекста orders и обработчик события в core контекста billing, который запускается вместе с ним.',
+          check:
+            'Сообщает то, чего не видно в одном файле: теги, карту контекстов, ключи линтера, файлы для агентов. Если что-то нашёл, шаг CI падает.',
+        }),
+      },
     },
     about: {
       title: 'Что это такое',
@@ -501,8 +567,16 @@ export const STRINGS: Record<Lang, Strings> = {
           a: 'Генераторы пишут TypeScript в строгом режиме. Рантайм-пакеты публикуются как скомпилированный JavaScript с декларациями типов.',
         },
         {
+          q: 'Это помогает агентам для кода?',
+          a: `Да. ${AGENT_COMMANDS.sync} пишет корневой гайд с картой контекстов, а с 0.6.0 — ещё и гайд в корне каждой библиотеки со слоем: что в ней лежит и что ей можно импортировать. ${AGENT_COMMANDS.skills} также копирует скиллы ${SKILLS.join(', ')}. Их пишет генератор, а не человек: он ставит на них версию плагина, переписывает при каждом запуске, не трогает другие папки в этом каталоге, а ${AGENT_COMMANDS.check} сообщает об устаревших.`,
+          link: {
+            label: 'Инструменты для агентов',
+            slug: DOCS_PAGES.agentTooling,
+          },
+        },
+        {
           q: 'Как обновляться?',
-          a: 'nx migrate @tactical-ddd/nx. Миграция приводит workspace к тому, что ждёт новая версия, и в правило границ только добавляет.',
+          a: `nx migrate @tactical-ddd/nx. Миграция приводит workspace к тому, что ждёт новая версия, и в правило границ только добавляет. Миграции 0.6.0 также подключают ${LINT_PLUGIN} и включают его правила для каждого слоя, а затем обновляют гайды для агентов и, если каталог скиллов записан, сами скиллы. После этого запустите ${GENERATOR_COMMANDS.check}, чтобы увидеть, что осталось.`,
           link: { label: 'Переход на 0.6.0', slug: DOCS_PAGES.upgrading060 },
         },
       ],
