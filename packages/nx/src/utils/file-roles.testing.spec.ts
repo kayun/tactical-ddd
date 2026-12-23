@@ -55,5 +55,20 @@ describe('file roles (TD-0023)', () => {
         'libs/x/src/lib/x-helpers.ts',
       ]);
     });
+
+    it('leaves out the library guide at the library root and reports one inside src/ (TD-0023)', () => {
+      const tree = createTreeWithEmptyWorkspace();
+      tree.write('libs/x/AGENTS.md', '');
+      tree.write('libs/y/CLAUDE.md', '');
+      tree.write('libs/x/src/AGENTS.md', '');
+      tree.write('libs/y/src/CLAUDE.md', '');
+      tree.write('libs/x/src/lib/x-helpers.ts', '');
+
+      expect(filesWithoutRole(tree)).toEqual([
+        'libs/x/src/AGENTS.md',
+        'libs/x/src/lib/x-helpers.ts',
+        'libs/y/src/CLAUDE.md',
+      ]);
+    });
   });
 });

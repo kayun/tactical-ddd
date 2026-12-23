@@ -68,7 +68,9 @@ export function hasFileRole(path: string): boolean {
  * The files written (created or updated, not deleted) under `libs/**\/src`
  * since the tree was created whose name carries no TD-0023 role, sorted.
  * Project configuration and tooling files and `docs/**` are not source files
- * and are left out.
+ * and are left out. The library guide (`AGENTS.md` or `CLAUDE.md`) sits at the
+ * library's root, outside `src/`, so it is never reported; a guide written
+ * inside `src/` is (TD-0023).
  */
 export function filesWithoutRole(tree: Tree): string[] {
   return tree

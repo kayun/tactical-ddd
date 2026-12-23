@@ -17,7 +17,7 @@
     },
     "0-6-0-sync-agents-context": {
       "version": "0.6.0",
-      "description": "Refresh the files written for AI agents for 0.6.0: re-copy the architecture decision records shipped with this plugin (stamped with the version), re-render the generated section of the architecture guide between its tactical-ddd:guide markers while keeping the text around it, and refresh the pointer between them. A guide an earlier release wrote before the markers existed is brought under them: replaced when unedited, or its generated part replaced with the team's appended sections kept verbatim; a guide edited inside the generated text is left as it is, with a hint. Skipped in workspaces that have no agent context yet.",
+      "description": "Refresh the files written for AI agents for 0.6.0: re-copy the architecture decision records shipped with this plugin (stamped with the version), re-render the generated section of the architecture guide between its tactical-ddd:guide markers while keeping the text around it, and refresh the pointer between them. It also renders the guide at the root of every library tagged with a layer (AGENTS.md, or CLAUDE.md when that is the root guide) between its tactical-ddd:guide markers, creating the file when missing and keeping the text around the markers. A guide an earlier release wrote before the markers existed is brought under them: replaced when unedited, or its generated part replaced with the team's appended sections kept verbatim; a guide edited inside the generated text is left as it is, with a hint. Skipped in workspaces that have no agent context yet.",
       "factory": "./src/migrations/update-0-2-0/sync-agents-context"
     },
     "0-6-0-context-scoped-tokens": {
