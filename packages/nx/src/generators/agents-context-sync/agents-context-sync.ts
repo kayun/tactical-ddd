@@ -473,7 +473,9 @@ function existingRecords(tree: Tree, directory: string): string[] {
  * release renders, one line per problem, in a fixed order: the guide, its
  * decision pointer and the stamp of its generated section, then each shipped
  * record that is missing, unstamped, out of date or edited, then each copy no
- * longer shipped. A stamp that differs from the one this release writes is
+ * longer shipped, then each library guide whose section is missing, out of
+ * date or edited (only under a root guide with the markers, ADR-0033; text
+ * outside a library guide's markers is the team's and never drift). A stamp that differs from the one this release writes is
  * "out of date"; a matching stamp over different words is "edited" (TD-0007:
  * the next sync replaces the edit). Bodies are compared by their words only
  * ({@link wordsOf}), so a workspace formatter that reflows, re-wraps or
@@ -492,6 +494,7 @@ export function agentsContextDrift(
   const { expected, stale, version } = shippedRecords(tree, directory);
   const problems: string[] = [];
   const guide = resolveGuide(tree, options);
+  let rootSection = false;
 
   if (!guide) {
     problems.push(
@@ -506,6 +509,7 @@ export function agentsContextDrift(
     }
 
     if (section) {
+      rootSection = true;
       const expectedSection = guideSection(version, section.prefix);
       const wanted = expectedSection.split('\n', 1)[0];
 
@@ -539,6 +543,10 @@ export function agentsContextDrift(
 
   for (const path of stale) {
     problems.push(`no longer shipped: ${path}`);
+  }
+
+  if (guide && rootSection) {
+    problems.push(...libraryGuideDrift(tree, guide, version));
   }
 
   return problems;
@@ -640,9 +648,59 @@ function syncLibraryGuides(
     return [];
   }
 
+  const written: string[] = [];
+
+  for (const target of libraryGuideTargets(tree, guide, version, projects)) {
+    removeStaleLibraryGuide(tree, target.root, libraryGuideName(guide));
+
+    if (target.section === null) {
+      logger.warn(
+        `[tactical-ddd] skipped the guide of ${target.name}: a domain library needs exactly one domain:<name> tag.`,
+      );
+      continue;
+    }
+
+    const next = mergeLibraryGuide(
+      tree.read(target.path, 'utf-8'),
+      target.section,
+    );
+
+    if (next !== null) {
+      tree.write(target.path, next);
+      written.push(target.path);
+    }
+  }
+
+  return written;
+}
+
+/** A library whose guide this release writes, and what it writes there. */
+interface LibraryGuideTarget {
+  name: string;
+  root: string;
+  /** The library guide's path: its root plus {@link libraryGuideName}. */
+  path: string;
+  /** The stamped section, or `null` for a domain library sync skips. */
+  section: string | null;
+}
+
+/**
+ * The library guides of `projects` (every project when omitted), sorted by
+ * project name: one per project whose tags give a layer, except one whose
+ * guide would be the root guide itself. The writer and
+ * {@link agentsContextDrift} both read this one list, so they never disagree on
+ * which guides exist or what they hold; each calls it only under a root guide
+ * with the `tactical-ddd:guide` markers (ADR-0033). Reads the tree only.
+ */
+function libraryGuideTargets(
+  tree: Tree,
+  guide: string,
+  version: string,
+  projects?: readonly string[],
+): LibraryGuideTarget[] {
   const fileName = libraryGuideName(guide);
   const selected = projects ? new Set(projects) : null;
-  const written: string[] = [];
+  const targets: LibraryGuideTarget[] = [];
 
   const entries = [...getProjects(tree)]
     .filter(([name]) => selected === null || selected.has(name))
@@ -657,31 +715,61 @@ function syncLibraryGuides(
       continue;
     }
 
-    removeStaleLibraryGuide(tree, project.root, fileName);
-
     const domain =
       layer.scope === LibraryScope.Domain ? domainOf(tags) : undefined;
+    const section =
+      layer.scope === LibraryScope.Domain && domain === undefined
+        ? null
+        : librarySection(layer, {
+            version,
+            guidePath: posix.relative(project.root, guide),
+            ...(domain === undefined ? {} : { domain }),
+          });
 
-    if (layer.scope === LibraryScope.Domain && domain === undefined) {
-      logger.warn(
-        `[tactical-ddd] skipped the guide of ${name}: a domain library needs exactly one domain:<name> tag.`,
-      );
+    targets.push({ name, root: project.root, path, section });
+  }
+
+  return targets;
+}
+
+/**
+ * One problem line per library guide that differs from its target: the file is
+ * absent, holds no generated section, carries another stamp, or has other words
+ * between the markers. Text outside the markers is the team's and never drift.
+ */
+function libraryGuideDrift(
+  tree: Tree,
+  guide: string,
+  version: string,
+): string[] {
+  const problems: string[] = [];
+
+  for (const { path, section } of libraryGuideTargets(tree, guide, version)) {
+    if (section === null) {
       continue;
     }
-    const section = librarySection(layer, {
-      version,
-      guidePath: posix.relative(project.root, guide),
-      ...(domain === undefined ? {} : { domain }),
-    });
-    const next = mergeLibraryGuide(tree.read(path, 'utf-8'), section);
 
-    if (next !== null) {
-      tree.write(path, next);
-      written.push(path);
+    const content = tree.read(path, 'utf-8');
+
+    if (content === null) {
+      problems.push(`missing library guide: ${path}`);
+      continue;
+    }
+
+    const found = findGuideSection(content);
+
+    if (found === null) {
+      problems.push(`missing: generated section of ${path}`);
+    } else if (found.header !== section.split('\n', 1)[0]) {
+      problems.push(`out of date: generated section of ${path}`);
+    } else if (
+      wordsOf(content.slice(found.start, found.end)) !== wordsOf(section)
+    ) {
+      problems.push(`edited: generated section of ${path}`);
     }
   }
 
-  return written;
+  return problems;
 }
 
 /**

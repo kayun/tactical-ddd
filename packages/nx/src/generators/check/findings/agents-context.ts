@@ -24,8 +24,8 @@ const SECTION_PREFIX = 'generated section of ';
 /**
  * TD-0007 (TD-0028 appendix, `agents-context-drift`): the generated agent
  * context — the stamped record copies, the guide's generated section and its
- * decision pointer — differs from what this release of `@tactical-ddd/nx`
- * renders. One finding per problem line of `agentsContextDrift`, the same
+ * decision pointer, and every library guide's generated section — differs
+ * from what this release of `@tactical-ddd/nx` renders. One finding per problem line of `agentsContextDrift`, the same
  * definition of "stale" `nx g @tactical-ddd/nx:agents-context-sync --check`
  * fails on, with the `adrDirectory` and `guide` a previous run recorded in
  * `nx.json`. The workspace root project owns them.

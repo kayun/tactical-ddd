@@ -1222,5 +1222,167 @@ describe('agentsContextSyncGenerator', () => {
       expect(tree.exists(`${CONTRACTS}/AGENTS.md`)).toBe(false);
       expect(tree.exists(`${INFRASTRUCTURE}/AGENTS.md`)).toBe(false);
     });
+
+    describe('in check mode', () => {
+      const check = () => agentsContextSyncGenerator(tree, { check: true });
+
+      const read = (path: string) => tree.read(path, 'utf-8') ?? '';
+
+      const deleteCoreGuide = () => tree.delete(`${CORE}/AGENTS.md`);
+
+      const editContractsSection = () => {
+        const path = `${CONTRACTS}/AGENTS.md`;
+        tree.write(
+          path,
+          read(path).replace(
+            '<!-- tactical-ddd:guide:end -->',
+            'Our team rule: never call the api.\n<!-- tactical-ddd:guide:end -->',
+          ),
+        );
+      };
+
+      const restampInfrastructureSection = () => {
+        const path = `${INFRASTRUCTURE}/AGENTS.md`;
+        const [header, ...rest] = read(path).split('\n');
+        const restamped = header.replace(/ v\S+ /, ' v0.0.0-other ');
+        expect(restamped).not.toEqual(header);
+        tree.write(path, [restamped, ...rest].join('\n'));
+      };
+
+      beforeEach(async () => {
+        await withAgentContext();
+        await agentsContextSyncGenerator(tree);
+      });
+
+      it('passes after a sync', async () => {
+        await expect(check()).resolves.toBeUndefined();
+      });
+
+      it('fails on a deleted library guide', async () => {
+        deleteCoreGuide();
+
+        await expect(check()).rejects.toThrow(
+          `missing library guide: ${CORE}/AGENTS.md`,
+        );
+      });
+
+      it('fails on a library guide whose generated section was removed', async () => {
+        tree.write(`${CORE}/AGENTS.md`, '# Orders core\n');
+
+        await expect(check()).rejects.toThrow(
+          `missing: generated section of ${CORE}/AGENTS.md`,
+        );
+      });
+
+      it('fails on a word added inside the markers of a library guide', async () => {
+        editContractsSection();
+
+        await expect(check()).rejects.toThrow(
+          `edited: generated section of ${CONTRACTS}/AGENTS.md`,
+        );
+      });
+
+      it('fails on a library guide section stamped by another version', async () => {
+        restampInfrastructureSection();
+
+        await expect(check()).rejects.toThrow(
+          `out of date: generated section of ${INFRASTRUCTURE}/AGENTS.md`,
+        );
+      });
+
+      it('lists every drifted library guide at once', async () => {
+        deleteCoreGuide();
+        editContractsSection();
+        restampInfrastructureSection();
+
+        const error = await check().then(
+          () => null,
+          (thrown: unknown) => thrown,
+        );
+
+        if (!(error instanceof Error)) {
+          throw new Error('check did not fail');
+        }
+        const lines = error.message
+          .split('\n')
+          .filter((line) => line.startsWith('  - '));
+        expect(lines).toEqual([
+          `  - edited: generated section of ${CONTRACTS}/AGENTS.md`,
+          `  - missing library guide: ${CORE}/AGENTS.md`,
+          `  - out of date: generated section of ${INFRASTRUCTURE}/AGENTS.md`,
+        ]);
+      });
+
+      it('passes after team text is added around the markers', async () => {
+        const path = `${CORE}/AGENTS.md`;
+        tree.write(
+          path,
+          `# Orders core\n\nTeam notes above.\n\n${read(path)}\n## Our own rules\n\n- keep me\n`,
+        );
+
+        await expect(check()).resolves.toBeUndefined();
+      });
+
+      it('passes after a fresh sync repairs every drifted library guide', async () => {
+        deleteCoreGuide();
+        editContractsSection();
+        restampInfrastructureSection();
+
+        await agentsContextSyncGenerator(tree);
+
+        await expect(check()).resolves.toBeUndefined();
+      });
+
+      it.each([
+        ['no domain tag', [LibraryScope.Domain, LibraryType.Core]],
+        [
+          'two domain tags',
+          [
+            LibraryScope.Domain,
+            'domain:orders',
+            'domain:billing',
+            LibraryType.Core,
+          ],
+        ],
+      ])(
+        'passes on a domain library with %s, whose guide sync skips',
+        async (_, tags) => {
+          addProjectConfiguration(tree, 'orphan-core', {
+            root: 'libs/orphan/core',
+            tags,
+          });
+          const warn = jest
+            .spyOn(logger, 'warn')
+            .mockImplementation(() => undefined);
+
+          await agentsContextSyncGenerator(tree);
+
+          expect(tree.exists('libs/orphan/core/AGENTS.md')).toBe(false);
+          await expect(check()).resolves.toBeUndefined();
+          warn.mockRestore();
+        },
+      );
+
+      it('reports no library guide under a root guide without the markers', async () => {
+        for (const root of LIBRARIES) {
+          tree.delete(`${root}/AGENTS.md`);
+        }
+        const guide = read('AGENTS.md');
+        const start = guide.indexOf('<!-- tactical-ddd:guide:start');
+        const endMarker = '<!-- tactical-ddd:guide:end -->';
+        const end = guide.indexOf(endMarker);
+        expect(start).toBeGreaterThan(-1);
+        tree.write(
+          'AGENTS.md',
+          guide.slice(0, start) +
+            guide.slice(start, end).replace(/^<!--[^\n]*\n/, '') +
+            guide.slice(end + endMarker.length),
+        );
+
+        expect(read('AGENTS.md')).not.toContain('tactical-ddd:guide:start');
+
+        await expect(check()).resolves.toBeUndefined();
+      });
+    });
   });
 });

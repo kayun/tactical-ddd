@@ -1,13 +1,18 @@
-import { addProjectConfiguration, type Tree } from '@nx/devkit';
+import { addProjectConfiguration, getProjects, type Tree } from '@nx/devkit';
 
 import { agentsContextSyncGenerator } from '../../agents-context-sync/agents-context-sync';
 import {
   POINTER_END,
   POINTER_START,
 } from '../../agents-context-sync/legacy-guide';
-import { changesDuring, scaffoldedTree } from '../check.testing';
+import {
+  SCAFFOLDED_DOMAIN,
+  changesDuring,
+  scaffoldedTree,
+} from '../check.testing';
 import { buildCheckContext } from '../context';
 import type { Finding } from '../finding';
+import { LibraryType } from '../../../types';
 import { agentsContext } from './agents-context';
 
 // See init.spec.ts: prettier's ESM shim does not load under jest's VM, and the
@@ -89,6 +94,71 @@ describe('agents-context findings', () => {
         fix: FIX,
       },
     ]);
+  });
+
+  describe('library guides', () => {
+    /** The guide of the scaffolded domain's core library, from its root. */
+    const coreGuide = (): string => {
+      const core = [...getProjects(tree).values()].find(
+        ({ tags = [] }) =>
+          tags.includes(`domain:${SCAFFOLDED_DOMAIN}`) &&
+          tags.includes(LibraryType.Core),
+      );
+      expect(core).toBeDefined();
+
+      return `${core?.root ?? ''}/AGENTS.md`;
+    };
+
+    it('reports agents-context-drift for a word added inside the markers of a library guide', () => {
+      const path = coreGuide();
+      const guide = read(path);
+      expect(guide).toContain('<!-- tactical-ddd:guide:end -->');
+      tree.write(
+        path,
+        guide.replace(
+          '<!-- tactical-ddd:guide:end -->',
+          `${TEAM_RULE}\n<!-- tactical-ddd:guide:end -->`,
+        ),
+      );
+
+      findings = run();
+
+      expect(findings).toEqual([
+        {
+          id: 'agents-context-drift',
+          record: 'TD-0007',
+          project: '.',
+          file: path,
+          message: `TD-0007: edited: generated section of ${path} — generated agent context is re-rendered by ${FIX}, not edited`,
+          fix: FIX,
+        },
+      ]);
+    });
+
+    it('names a deleted library guide', () => {
+      const path = coreGuide();
+      expect(tree.exists(path)).toBe(true);
+      tree.delete(path);
+
+      findings = run();
+
+      expect(findings).toEqual([
+        expect.objectContaining({
+          id: 'agents-context-drift',
+          file: path,
+          message: expect.stringMatching(/^TD-0007: missing library guide: /),
+        }),
+      ]);
+    });
+
+    it('ignores team text outside the markers of a library guide', () => {
+      const path = coreGuide();
+      tree.write(path, `# Team notes\n\n${TEAM_RULE}\n\n${read(path)}`);
+
+      findings = run();
+
+      expect(findings).toEqual([]);
+    });
   });
 
   it('reports agents-context-drift for an edited stamped copy under docs/adr/td', () => {
