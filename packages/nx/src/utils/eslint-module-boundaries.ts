@@ -5,11 +5,14 @@ import type { Linter } from 'eslint';
 import { warning } from './logger';
 
 /**
- * The slice of `@nx/eslint`'s flat-config AST utilities this module relies on.
+ * The slice of `@nx/eslint`'s flat-config AST utilities this module and
+ * `eslint-lint-rules.ts` rely on.
  */
-type EslintConfigUtils = Pick<
+export type EslintConfigUtils = Pick<
   typeof import('@nx/eslint/internal'),
   | 'addOverrideToLintConfig'
+  | 'addPluginsToLintConfig'
+  | 'findEslintFile'
   | 'isEslintConfigSupported'
   | 'lintConfigHasOverride'
   | 'updateOverrideInLintConfig'
@@ -31,12 +34,23 @@ function loadEslintConfigUtils(): EslintConfigUtils {
   }
 }
 
+const loadedEslintConfigUtils = loadEslintConfigUtils();
+
+/**
+ * The `@nx/eslint` config utilities, loaded once by this module so the
+ * `@nx/eslint/internal` require and its Nx 22 fallback stay in one place
+ * (ADR-0012).
+ */
+export function eslintConfigUtils(): EslintConfigUtils {
+  return loadedEslintConfigUtils;
+}
+
 const {
   addOverrideToLintConfig,
   isEslintConfigSupported,
   lintConfigHasOverride,
   updateOverrideInLintConfig,
-} = loadEslintConfigUtils();
+} = loadedEslintConfigUtils;
 
 /** The module-boundaries rule whose `depConstraints` encode the dependency graph. */
 export const MODULE_BOUNDARIES_RULE = '@nx/enforce-module-boundaries';
