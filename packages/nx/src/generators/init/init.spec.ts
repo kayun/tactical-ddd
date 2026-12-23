@@ -18,6 +18,7 @@ import {
 } from './module-boundaries';
 import { LibraryScope } from '../../types';
 import { depConstraintsOf } from '../../utils/dep-constraints.testing';
+import { PLUGIN_NAMESPACE, PLUGIN_PACKAGE } from '../../utils/lint-rules';
 
 // Prettier v3 ships as ESM behind a CJS shim whose top-level `import()` throws
 // under jest's VM ("dynamic import callback was invoked without
@@ -1038,6 +1039,108 @@ describe('init generator', () => {
         expect(deps()).not.toHaveProperty('@lit/context');
         expect(deps()).not.toHaveProperty('@tactical-ddd/lit');
       });
+    });
+  });
+
+  describe('lint plugin (TD-0028)', () => {
+    const manifest = (): {
+      dependencies?: Record<string, string>;
+      devDependencies?: Record<string, string>;
+    } => readJson(tree, 'package.json');
+    const config = (): string => tree.read(ESLINT_CONFIG, 'utf-8') ?? '';
+    const declare = (
+      half: 'dependencies' | 'devDependencies',
+      range: string,
+    ): void => {
+      updateJson(tree, 'package.json', (json) => {
+        json[half] = { ...json[half], [PLUGIN_PACKAGE]: range };
+        return json;
+      });
+    };
+
+    it('imports the plugin into the root config and registers it under its namespace', async () => {
+      await initGenerator(tree, baseOptions);
+
+      expect(config()).toMatch(
+        /import\s+\w+\s+from\s+["']@tactical-ddd\/eslint-plugin["']/,
+      );
+      expect(compact(config())).toMatch(
+        new RegExp(`plugins:\\{["']?${PLUGIN_NAMESPACE}["']?:`),
+      );
+    });
+
+    it('keeps the boundary rule next to the registration', async () => {
+      await initGenerator(tree, baseOptions);
+
+      expect(config()).toContain('@nx/enforce-module-boundaries');
+      expect(config()).toContain('onlyDependOnLibsWithTags');
+    });
+
+    it('declares the plugin as a root devDependency only', async () => {
+      await initGenerator(tree, baseOptions);
+
+      expect(manifest().devDependencies?.[PLUGIN_PACKAGE]).toMatch(/^\^\d/);
+      expect(manifest().dependencies ?? {}).not.toHaveProperty(PLUGIN_PACKAGE);
+    });
+
+    it('keeps a range the workspace already declares in devDependencies', async () => {
+      declare('devDependencies', '~0.1.0');
+
+      await initGenerator(tree, baseOptions);
+
+      expect(manifest().devDependencies?.[PLUGIN_PACKAGE]).toBe('~0.1.0');
+    });
+
+    it('keeps a range the workspace already declares in dependencies', async () => {
+      declare('dependencies', '~0.1.0');
+
+      await initGenerator(tree, baseOptions);
+
+      expect(manifest().dependencies?.[PLUGIN_PACKAGE]).toBe('~0.1.0');
+      expect(manifest().devDependencies ?? {}).not.toHaveProperty(
+        PLUGIN_PACKAGE,
+      );
+    });
+
+    it('changes nothing on a second run', async () => {
+      await initGenerator(tree, baseOptions);
+      const packageJson = tree.read('package.json', 'utf-8');
+      const eslintConfig = config();
+
+      await initGenerator(tree, baseOptions);
+
+      expect(tree.read('package.json', 'utf-8')).toBe(packageJson);
+      expect(config()).toBe(eslintConfig);
+      expect(config().split(PLUGIN_PACKAGE)).toHaveLength(2);
+    });
+
+    it('neither declares nor registers the plugin when the linter is none', async () => {
+      await initGenerator(tree, { ...baseOptions, linter: 'none' });
+
+      expect(manifest().devDependencies ?? {}).not.toHaveProperty(
+        PLUGIN_PACKAGE,
+      );
+      expect(config()).not.toContain(PLUGIN_NAMESPACE);
+    });
+
+    it('warns and leaves the config untouched when the root config is not one it can edit', async () => {
+      const legacyConfig = `module.exports = { root: true };\n`;
+      tree.delete(ESLINT_CONFIG);
+      tree.write('.eslintrc.js', legacyConfig);
+      const warn = jest.spyOn(console, 'warn').mockReturnValue(undefined);
+
+      try {
+        await initGenerator(tree, baseOptions);
+
+        expect(warn).toHaveBeenCalledWith(
+          expect.stringContaining(`the ${PLUGIN_PACKAGE} plugin was not added`),
+        );
+        expect(tree.read('.eslintrc.js', 'utf-8')).toBe(legacyConfig);
+        expect(tree.exists(ESLINT_CONFIG)).toBe(false);
+        expect(manifest().devDependencies?.[PLUGIN_PACKAGE]).toMatch(/^\^\d/);
+      } finally {
+        warn.mockRestore();
+      }
     });
   });
 });

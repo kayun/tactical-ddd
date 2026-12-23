@@ -30,6 +30,9 @@ import {
 import sharedKernelGenerator from '../shared-kernel/shared-kernel';
 import agentsContextSyncGenerator from '../agents-context-sync/agents-context-sync';
 import { ensureContainerJestPreset } from '../../utils/jest-container-transform';
+import { eslintPluginDevDependencies } from '../../utils/eslint-plugin-runtime';
+import { registerTacticalPlugin } from '../../utils/eslint-lint-rules';
+import { warning } from '../../utils/logger';
 
 /**
  * Collection name this plugin publishes its generators under. Used as the key
@@ -85,6 +88,17 @@ export async function initGenerator(
   // `linter: none`.
   extendBoundaryRule(tree, BASELINE_DEP_CONSTRAINTS);
 
+  // Register the `@tactical-ddd` lint plugin in the root config (TD-0028),
+  // under the same condition that declares the package, so the config never
+  // imports a package the workspace does not list. Idempotent: a config that
+  // already registers the plugin is left untouched.
+  if (options.linter === 'eslint') {
+    const plugin = registerTacticalPlugin(tree);
+    if (plugin.status === 'no-config') {
+      warning(plugin.warning);
+    }
+  }
+
   // The workspace jest preset exists once the first jest library is generated
   // (the shared kernel above); it carries the `transformIgnorePatterns` that
   // lets every library on it compile the container (TD-0017). No-op without
@@ -114,7 +128,9 @@ export async function initGenerator(
  * All versions are pinned to `NX_VERSION` — the Nx version this plugin runs
  * against — so the added plugins stay in lockstep with the workspace's Nx core.
  *
- * Dependencies are scoped to the chosen options: the ESLint tooling is only
+ * Dependencies are scoped to the chosen options: the ESLint tooling —
+ * `@nx/eslint`, `@nx/eslint-plugin` and our own lint plugin (`PLUGIN_PACKAGE`)
+ * (TD-0028, at the range the workspace already declares, if any) — is only
  * required when `linter: 'eslint'`, and the test-runner plugin follows
  * `unitTestRunner`. A framework preset additionally pulls in its Nx generator
  * plugin (dev-time) plus the matching `@tactical-ddd/*` bindings as a production
@@ -148,6 +164,10 @@ function ensureGeneratorDependencies(
     // `@nx/eslint-plugin` provides the `@nx/enforce-module-boundaries` rule.
     devDependencies['@nx/eslint'] = NX_VERSION;
     devDependencies['@nx/eslint-plugin'] = NX_VERSION;
+    // The lint plugin (`PLUGIN_PACKAGE`) carries the architecture rules the root
+    // config registers (TD-0028); added only when the workspace declares it in
+    // neither half, so a pinned range is never bumped (ADR-0013).
+    Object.assign(devDependencies, eslintPluginDevDependencies(tree));
   }
 
   if (options.unitTestRunner === 'jest') {
