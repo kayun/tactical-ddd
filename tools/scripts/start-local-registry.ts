@@ -180,6 +180,29 @@ function assertNpmMajor(min: number): void {
 }
 
 /**
+ * The suite needs a Node that strips TypeScript types itself — 22.18 or later
+ * on the 22 line, 23.6 or later on 23, any release from 24 on. jest-config
+ * loads the libraries' `jest.config.cts` with Node there; an older Node makes
+ * it fall back to ts-node with `moduleResolution: node10`, which TypeScript 6
+ * (the one `--preset ts` installs on Nx 24) rejects with TS5107, and every
+ * `nx test` of a TS solution workspace fails deep into the run. Fail before
+ * building and publishing instead.
+ */
+function assertNodeStripsTypes(): void {
+  const [major, minor] = process.versions.node.split('.').map(Number);
+  const supported =
+    major >= 24 ||
+    (major === 23 && minor >= 6) ||
+    (major === 22 && minor >= 18);
+
+  if (!supported) {
+    throw new Error(
+      `The e2e suite needs Node >= 22.18 (or >= 23.6); found Node ${process.versions.node}. Install a newer Node 22 (e.g. nvm install 22) with npm 11.`,
+    );
+  }
+}
+
+/**
  * Removes the npm cache entries of the `@tactical-ddd` packages served by
  * `registry` — their packuments and tarballs. Every run publishes a new build
  * under the same version, so an entry left by an earlier run describes another
@@ -227,6 +250,7 @@ function configureNpm(registry: string): void {
 }
 
 export default async () => {
+  assertNodeStripsTypes();
   assertNpmMajor(11);
 
   // Templates of an earlier run hold an earlier build of the plugin.
