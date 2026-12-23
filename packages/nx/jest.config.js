@@ -13,6 +13,17 @@ module.exports = {
   displayName: '@tactical-ddd/nx',
   preset: '../../jest.preset.js',
   testEnvironment: 'node',
+  // Resolve `@tactical-ddd/*` packages to their TypeScript sources, so the
+  // specs that load `@tactical-ddd/eslint-plugin/rule-table` need no prior
+  // build of the plugin; the rest is the preset's list for `node`.
+  testEnvironmentOptions: {
+    customExportConditions: [
+      '@tactical-ddd/source',
+      'node',
+      'require',
+      'default',
+    ],
+  },
   transform: {
     '^.+\\.[tj]s$': ['@swc/jest', swcJestConfig],
   },

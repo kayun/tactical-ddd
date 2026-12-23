@@ -7,7 +7,11 @@
     "types": ["node"]
   },
   "include": ["src/**/*.ts"],
-  "references": [],
+  "references": [
+    {
+      "path": "../eslint-plugin/tsconfig.lib.json"
+    }
+  ],
   "exclude": [
     "jest.config.js",
     "jest.config.cjs",

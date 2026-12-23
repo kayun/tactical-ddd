@@ -7,7 +7,7 @@
   "targets": {
     "build": {
       "executor": "nx:run-commands",
-      "dependsOn": ["compile"],
+      "dependsOn": ["compile", "compile-cjs"],
       "outputs": ["{workspaceRoot}/dist/packages/eslint-plugin"],
       "options": {
         "command": "node tools/scripts/sync-publish-package-json.mjs packages/eslint-plugin dist/packages/eslint-plugin"
@@ -33,6 +33,25 @@
             "output": "."
           }
         ]
+      }
+    },
+    "compile-cjs": {
+      "executor": "nx:run-commands",
+      "cache": true,
+      "dependsOn": ["compile"],
+      "inputs": [
+        "{projectRoot}/src/rule-table.ts",
+        "{projectRoot}/.swcrc",
+        {
+          "externalDependencies": ["@swc/cli", "@swc/core"]
+        }
+      ],
+      "outputs": [
+        "{workspaceRoot}/dist/packages/eslint-plugin/src/rule-table.cjs",
+        "{workspaceRoot}/dist/packages/eslint-plugin/src/rule-table.cjs.map"
+      ],
+      "options": {
+        "command": "npx swc packages/eslint-plugin/src/rule-table.ts -o dist/packages/eslint-plugin/src/rule-table.cjs --config-file packages/eslint-plugin/.swcrc -C module.type=commonjs"
       }
     },
     "test": {

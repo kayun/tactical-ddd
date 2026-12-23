@@ -34,8 +34,10 @@
       "default": "./src/index.js"
     },
     "./rule-table": {
+      "@tactical-ddd/source": "./src/rule-table.ts",
       "types": "./src/rule-table.d.ts",
       "import": "./src/rule-table.js",
+      "require": "./src/rule-table.cjs",
       "default": "./src/rule-table.js"
     }
   },
