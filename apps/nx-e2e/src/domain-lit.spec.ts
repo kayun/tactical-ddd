@@ -6,7 +6,7 @@ import {
   cleanupProject,
   createTestProject,
   createWorkspaceReader,
-  WORKSPACE_TYPES,
+  SINGLE_WORKSPACE_TYPE,
   type WorkspaceReader,
 } from './test-utils';
 
@@ -24,9 +24,10 @@ jest.setTimeout(600_000);
  * `@lit/context` and the `@tactical-ddd/lit` bindings, and none of the React or
  * Vue ones. A successful lint and build of the generated libraries is what
  * proves the facade controller resolves `@tactical-ddd/lit` and its peers under
- * a real install. The suite runs against both project-linking strategies.
+ * a real install. The suite runs in a TS solution
+ * workspace only (`SINGLE_WORKSPACE_TYPE`).
  */
-describe.each(WORKSPACE_TYPES)(
+describe.each(SINGLE_WORKSPACE_TYPE)(
   '@tactical-ddd/nx lit preset (e2e) (%s)',
   (workspaceType) => {
     const PREFIX = '@lit-org';

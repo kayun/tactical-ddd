@@ -6,7 +6,7 @@ import {
   cleanupProject,
   createTestProject,
   E2E_NX_VERSION,
-  WORKSPACE_TYPES,
+  SINGLE_WORKSPACE_TYPE,
 } from './test-utils';
 
 // Booting a real Nx workspace, installing the plugin and `@nx/node` and running
@@ -22,10 +22,10 @@ jest.setTimeout(600_000);
  * writes (TD-0019). The check must then pass: exit 0, and `--format=json`
  * prints one JSON document with an empty `findings` array. Last, the domain's
  * contracts library is deleted: the check exits non-zero and names the
- * generator command that brings the layer back. The suite runs against both
- * project-linking strategies.
+ * generator command that brings the layer back. The suite runs in a TS solution
+ * workspace only (`SINGLE_WORKSPACE_TYPE`).
  */
-describe.each(WORKSPACE_TYPES)(
+describe.each(SINGLE_WORKSPACE_TYPE)(
   '@tactical-ddd/nx check generator (e2e) (%s)',
   (workspaceType) => {
     const PREFIX = '@e2e-check';

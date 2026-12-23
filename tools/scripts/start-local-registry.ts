@@ -17,6 +17,7 @@ import {
   rmSync,
   writeFileSync,
 } from 'fs';
+import { tmpdir } from 'os';
 import { join } from 'path';
 
 /**
@@ -107,6 +108,25 @@ function restorePackageManifests(snapshots: Map<string, string>): void {
  */
 const E2E_VERSION = '0.0.0-e2e';
 
+/**
+ * The template workspaces of the Nx major under test, which every spec copies
+ * (`E2E_TEMPLATES_DIR` in `apps/nx-e2e/src/test-utils.ts`, kept equal to this
+ * path). They carry the `@tactical-ddd/nx` of the run that built them, so each
+ * run starts and ends without them. Only this major's are touched: runs of
+ * other majors may be using theirs.
+ */
+export function clearWorkspaceTemplates(): void {
+  rmSync(
+    join(
+      tmpdir(),
+      'tactical-ddd-e2e',
+      '.templates',
+      `nx${process.env.E2E_NX_VERSION ?? '24'}`,
+    ),
+    { recursive: true, force: true },
+  );
+}
+
 const NPMRC_PATH = join(workspaceRoot, '.npmrc');
 
 /**
@@ -159,8 +179,58 @@ function assertNpmMajor(min: number): void {
   }
 }
 
+/**
+ * Removes the npm cache entries of the `@tactical-ddd` packages served by
+ * `registry` — their packuments and tarballs. Every run publishes a new build
+ * under the same version, so an entry left by an earlier run describes another
+ * build; under `--prefer-offline` npm would install it without asking the
+ * registry. The cached entries of every other package stay.
+ */
+function purgeCachedScope(registry: string): void {
+  const prefix = `make-fetch-happen:request-cache:${registry.replace(/\/$/, '')}/@tactical-ddd`;
+  const keys = execSync('npm cache ls', {
+    stdio: ['ignore', 'pipe', 'ignore'],
+  })
+    .toString()
+    .split('\n')
+    .map((key) => key.trim())
+    .filter((key) => key.startsWith(prefix));
+
+  for (const key of keys) {
+    execSync(`npm cache clean "${key}"`, { stdio: 'ignore' });
+  }
+}
+
+/**
+ * npm settings for every install the suite runs — the specs' own and the ones
+ * the generators start — set as `npm_config_*` variables, which the jest
+ * workers inherit like the `npm_config_registry` that `startLocalRegistry`
+ * sets: no audit and no funding message, and `prefer-offline`, so a package
+ * whose packument is cached is resolved without asking the registry.
+ *
+ * `prefer-offline` is left out when `npm_config_prefer_online` is set: the
+ * Docker image sets it because its containers share one npm cache while each
+ * publishes its own build under the same version, and under `prefer-offline`
+ * one container would install another's build. Set it too for two local runs
+ * at once, or to resolve every third-party package afresh.
+ */
+function configureNpm(registry: string): void {
+  process.env.npm_config_audit = 'false';
+  process.env.npm_config_fund = 'false';
+
+  if (process.env.npm_config_prefer_online) {
+    console.log('npm: prefer-online (npm_config_prefer_online is set)');
+    return;
+  }
+  purgeCachedScope(registry);
+  process.env.npm_config_prefer_offline = 'true';
+}
+
 export default async () => {
   assertNpmMajor(11);
+
+  // Templates of an earlier run hold an earlier build of the plugin.
+  clearWorkspaceTemplates();
 
   // Reclaim the port from an orphaned registry (e.g. an IDE-killed run) so we
   // don't hang waiting to bind it.
@@ -168,25 +238,20 @@ export default async () => {
 
   // local registry target to run
   const localRegistryTarget = '@tactical-ddd/source:local-registry';
-  // storage folder for the local registry
-  const registryDir = join(workspaceRoot, 'tmp/local-registry');
+  // Storage of the local registry. It is kept between runs: verdaccio's copies
+  // of the npmjs packages it proxied spare the next run the downloads (the
+  // uplink `maxage` in .verdaccio/config.yml bounds how old they get). Only the
+  // scope this run publishes is removed, since a version cannot be published
+  // over itself.
+  const storage = join(workspaceRoot, 'tmp/local-registry/storage');
+  rmSync(join(storage, '@tactical-ddd'), { recursive: true, force: true });
 
-  global.stopLocalRegistry = await (async () => {
-    const destroy = await startLocalRegistry({
-      localRegistryTarget,
-      storage: `${registryDir}/storage`,
-      verbose: false,
-      clearStorage: true,
-    });
-
-    return () => {
-      destroy();
-      rmSync(registryDir, {
-        recursive: true,
-        force: true,
-      });
-    };
-  })();
+  global.stopLocalRegistry = await startLocalRegistry({
+    localRegistryTarget,
+    storage,
+    verbose: false,
+    clearStorage: false,
+  });
 
   // The e2e version bump must not be persisted to the source manifests, so we
   // snapshot them and restore them once publishing is done. The package is
@@ -215,4 +280,6 @@ export default async () => {
     restorePackageManifests(manifestSnapshots);
     restoreNpmrc(originalNpmrc);
   }
+
+  configureNpm(localRegistry);
 };

@@ -17,9 +17,14 @@ module.exports = {
   },
   moduleFileExtensions: ['ts', 'js', 'html'],
   coverageDirectory: 'test-output/jest/coverage',
-  // One worker runs the suites in band: they share one local registry and the
-  // e2e workspaces under the OS temp dir.
-  maxWorkers: 1,
+  // Two spec files run at a time. Each has a workspace directory of its own,
+  // copied from a template workspace that the first spec of its type builds
+  // under a lock while the other waits (apps/nx-e2e/src/test-utils.ts); the
+  // local registry only serves packages once the globalSetup has published.
+  // Each worker runs Nx, jest and tsc in its workspace: on a 16 GB machine run
+  // the Nx majors one after another with two workers, not three suites in
+  // parallel containers as well.
+  maxWorkers: 2,
   globalSetup: '../../tools/scripts/start-local-registry.ts',
   globalTeardown: '../../tools/scripts/stop-local-registry.ts',
 };

@@ -6,7 +6,7 @@ import {
   cleanupProject,
   createTestProject,
   createWorkspaceReader,
-  WORKSPACE_TYPES,
+  SINGLE_WORKSPACE_TYPE,
   type WorkspaceReader,
 } from './test-utils';
 
@@ -14,10 +14,11 @@ import {
 // is slow, so give the whole suite a generous time budget.
 jest.setTimeout(600_000);
 
-// The generator must behave identically whether the workspace links projects
-// through package-manager workspaces (TS solution) or tsconfig paths, so run
-// the whole suite against both.
-describe.each(WORKSPACE_TYPES)(
+// What this suite checks — nx.json defaults, root manifest, root ESLint
+// config — does not depend on how the workspace links projects, so it runs in
+// one workspace type (`SINGLE_WORKSPACE_TYPE`). The specs that run `init`
+// before their own generator still run it in both.
+describe.each(SINGLE_WORKSPACE_TYPE)(
   '@tactical-ddd/nx init generator (e2e) (%s)',
   (workspaceType) => {
     const PREFIX = '@e2e-org';

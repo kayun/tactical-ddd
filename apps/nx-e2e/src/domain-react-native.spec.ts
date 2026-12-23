@@ -6,7 +6,7 @@ import {
   cleanupProject,
   createTestProject,
   createWorkspaceReader,
-  WORKSPACE_TYPES,
+  SINGLE_WORKSPACE_TYPE,
   type WorkspaceReader,
 } from './test-utils';
 
@@ -25,9 +25,10 @@ jest.setTimeout(600_000);
  * (React Native does not render to the DOM) and none of the `@tactical-ddd/react`
  * web bindings. Both generators load `@nx/react-native` lazily via
  * `ensurePackage`, so a successful run here also proves the plugin carries no
- * hard dependency on it. The suite runs against both project-linking strategies.
+ * hard dependency on it. The suite runs in a TS solution
+ * workspace only (`SINGLE_WORKSPACE_TYPE`).
  */
-describe.each(WORKSPACE_TYPES)(
+describe.each(SINGLE_WORKSPACE_TYPE)(
   '@tactical-ddd/nx react-native preset (e2e) (%s)',
   (workspaceType) => {
     const PREFIX = '@rn-org';

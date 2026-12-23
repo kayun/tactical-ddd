@@ -1,10 +1,12 @@
 import { execSync } from 'child_process';
 import { join, dirname } from 'path';
 import {
+  cpSync,
   existsSync,
   mkdirSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -33,6 +35,20 @@ export const E2E_NX_VERSION = process.env.E2E_NX_VERSION ?? '24';
 export const WORKSPACE_TYPES = ['ts-solution', 'tsconfig-paths'] as const;
 
 export type WorkspaceType = (typeof WORKSPACE_TYPES)[number];
+
+/**
+ * The one workspace type of a spec whose checks the linking strategy does not
+ * change: the plugin install, `init`'s root files, the framework presets and
+ * the workspace check. The specs where it does — `domain`, `domain-platforms`,
+ * `shared-kernel`, `composition-root`, `element-generators`, `lint-rules` and
+ * `init-existing-react` — keep {@link WORKSPACE_TYPES}, so every generator still
+ * runs in both shapes.
+ *
+ * `ts-solution` is the stricter of the two: a library reaches another only
+ * through a dependency declared in its `package.json` and the workspace link,
+ * so a missing declaration fails here and would pass under tsconfig paths.
+ */
+export const SINGLE_WORKSPACE_TYPE: readonly WorkspaceType[] = ['ts-solution'];
 
 // `@nx/*` packages pinned to {@link E2E_NX_VERSION}. Installing the plugin pulls
 // the newest version satisfying its `^22 || ^23 || ^24` range (i.e. 24) and its peers
@@ -86,50 +102,49 @@ function createWorkspaceEnv(): NodeJS.ProcessEnv {
   return env;
 }
 
+/** Directory under the OS temp dir that holds every e2e workspace. */
+const E2E_ROOT = join(tmpdir(), 'tactical-ddd-e2e');
+
 /**
- * Creates an isolated Nx workspace under
- * `tmp/<projectName>-<workspaceType>-nx<major>` and installs the
- * locally-published `@tactical-ddd/nx` plugin into it.
+ * Directory holding this run's template workspaces for {@link E2E_NX_VERSION}.
+ * The jest `globalSetup` (`tools/scripts/start-local-registry.ts`) removes the
+ * same directory after it publishes, so a template never outlives the build of
+ * `@tactical-ddd/nx` it was installed from. It is per Nx major, so runs of
+ * different majors in parallel never remove each other's templates.
+ */
+export const E2E_TEMPLATES_DIR = join(
+  E2E_ROOT,
+  '.templates',
+  `nx${E2E_NX_VERSION}`,
+);
+
+/**
+ * Name every e2e workspace is scaffolded under — and so its npm scope
+ * (`@test-project/...`). The workspaces are copies of one template per
+ * workspace type, so they share it; each copy still lives in a directory of its
+ * own.
+ */
+const TEMPLATE_WORKSPACE_NAME = 'test-project';
+
+/**
+ * Builds a workspace exactly as a spec used to get it — `create-nx-workspace`,
+ * the `@tactical-ddd/nx@e2e` install and the `@nx/*` pin — in `parentDir`.
  *
- * The plugin is served from the verdaccio registry started in the jest
- * `globalSetup` (`tools/scripts/start-local-registry.ts`) and published under
- * the `@e2e` dist-tag, so the install resolves the latest built source. The
- * workspace is created with — and pinned to — the {@link E2E_NX_VERSION} major.
- *
- * @param projectName Base workspace name — combined with {@link workspaceType}
- *   and the Nx major into the temp sub-directory. Use a distinct name per spec
- *   file so suites running in band don't collide.
- * @param workspaceType Which project-linking strategy to scaffold (see
- *   {@link WORKSPACE_TYPES}).
  * @returns Absolute path to the created workspace.
  */
-export function createTestProject(
-  projectName: string,
+function scaffoldWorkspace(
+  parentDir: string,
   workspaceType: WorkspaceType,
 ): string {
-  // Suffix the workspace with the linking strategy and Nx major so the runs
-  // never share a directory (and the variant under test is obvious in logs).
-  const workspaceName = `${projectName}-${workspaceType}-nx${E2E_NX_VERSION}`;
-
-  // Scaffold outside the repository's working tree: the repo `.gitignore`
-  // ignores `tmp/`, and `create-nx-workspace`'s `git add` aborts on ignored
-  // paths when it runs inside the parent git repo. The OS temp dir is neutral.
-  const projectDirectory = join(tmpdir(), 'tactical-ddd-e2e', workspaceName);
-
-  // Ensure the target directory is empty before scaffolding.
-  rmSync(projectDirectory, { recursive: true, force: true });
-  mkdirSync(dirname(projectDirectory), { recursive: true });
+  const projectDirectory = join(parentDir, TEMPLATE_WORKSPACE_NAME);
 
   execSync(
-    `npx create-nx-workspace@${E2E_NX_VERSION} ${workspaceName} --preset apps ${workspaceFlags(workspaceType)} --nxCloud=skip --no-interactive`,
+    `npx create-nx-workspace@${E2E_NX_VERSION} ${TEMPLATE_WORKSPACE_NAME} --preset apps ${workspaceFlags(workspaceType)} --nxCloud=skip --no-interactive`,
     {
-      cwd: dirname(projectDirectory),
+      cwd: parentDir,
       stdio: 'inherit',
       env: createWorkspaceEnv(),
     },
-  );
-  console.log(
-    `Created ${workspaceType} test project in "${projectDirectory}" (Nx ${E2E_NX_VERSION})`,
   );
 
   // Install the plugin built from the latest source into the test repo.
@@ -149,6 +164,200 @@ export function createTestProject(
     stdio: 'inherit',
     env: process.env,
   });
+
+  return projectDirectory;
+}
+
+/** Blocks the calling worker for `ms` milliseconds without spinning. */
+function sleepSync(ms: number): void {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+/** Whether a process with this id is still running. */
+function isProcessAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    // EPERM: the process exists but belongs to someone else.
+    return (error as NodeJS.ErrnoException).code === 'EPERM';
+  }
+}
+
+/**
+ * Takes the lock directory of a template for this process. `mkdirSync` without
+ * `recursive` is atomic: exactly one of the workers racing for it succeeds. A
+ * lock left by a process that is gone (a killed run) is removed and taken.
+ *
+ * @returns Whether this process now holds the lock.
+ */
+function tryLock(lockDir: string): boolean {
+  try {
+    mkdirSync(lockDir);
+    writeFileSync(join(lockDir, 'pid'), String(process.pid));
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') {
+      throw error;
+    }
+  }
+
+  let owner: number;
+  try {
+    owner = Number(readFileSync(join(lockDir, 'pid'), 'utf-8'));
+  } catch {
+    // The owner has made the directory and not yet written its pid.
+    return false;
+  }
+  if (!isProcessAlive(owner)) {
+    rmSync(lockDir, { recursive: true, force: true });
+  }
+  return false;
+}
+
+/**
+ * Builds the template workspace of one type into `templateDir`: in a directory
+ * of its own first, renamed into place only when complete, so a failed build
+ * leaves no half-made template behind.
+ *
+ * Before the rename the Nx daemon is stopped and the Nx workspace data removed:
+ * both are tied to the template's absolute path, and each copy computes its own.
+ */
+function buildTemplate(
+  templateDir: string,
+  workspaceType: WorkspaceType,
+): void {
+  const buildDir = `${templateDir}.build-${process.pid}`;
+  rmSync(buildDir, { recursive: true, force: true });
+  mkdirSync(buildDir, { recursive: true });
+
+  try {
+    const built = scaffoldWorkspace(buildDir, workspaceType);
+
+    try {
+      execSync('npx nx daemon --stop', { cwd: built, stdio: 'ignore' });
+    } catch {
+      // No daemon was started.
+    }
+    rmSync(join(built, '.nx'), { recursive: true, force: true });
+
+    renameSync(buildDir, templateDir);
+    console.log(
+      `Built ${workspaceType} template workspace in "${templateDir}" (Nx ${E2E_NX_VERSION})`,
+    );
+  } finally {
+    rmSync(buildDir, { recursive: true, force: true });
+  }
+}
+
+/**
+ * The template workspace of one type for this run, built on first use.
+ *
+ * The jest workers run spec files in parallel, so several may ask for the same
+ * template at once: the one that takes the template's lock builds it, the
+ * others wait for it instead of building it again. A failed build releases the
+ * lock and throws; a waiting worker then takes the lock and tries the build
+ * itself.
+ *
+ * @returns Absolute path to the template workspace.
+ */
+function workspaceTemplate(workspaceType: WorkspaceType): string {
+  const templateDir = join(E2E_TEMPLATES_DIR, workspaceType);
+  const templateWorkspace = join(templateDir, TEMPLATE_WORKSPACE_NAME);
+  const lockDir = `${templateDir}.lock`;
+
+  mkdirSync(E2E_TEMPLATES_DIR, { recursive: true });
+
+  while (!existsSync(templateWorkspace)) {
+    if (!tryLock(lockDir)) {
+      sleepSync(2_000);
+      continue;
+    }
+    try {
+      // The previous holder may have finished the template meanwhile.
+      if (!existsSync(templateWorkspace)) {
+        buildTemplate(templateDir, workspaceType);
+      }
+    } finally {
+      rmSync(lockDir, { recursive: true, force: true });
+    }
+  }
+
+  return templateWorkspace;
+}
+
+/**
+ * Copies a directory tree, symlinks kept as they are. A copy-on-write clone
+ * where the file system offers one — APFS `clonefile` on macOS, a reflink on
+ * Linux (falling back to a plain copy there) — so a workspace with its
+ * `node_modules` is copied in seconds and takes no extra space until written.
+ * Anything else, or a failed clone, gets Node's recursive copy.
+ */
+function cloneDirectory(source: string, destination: string): void {
+  const command =
+    process.platform === 'darwin'
+      ? `cp -cR "${source}" "${destination}"`
+      : process.platform === 'linux'
+        ? `cp -a --reflink=auto "${source}" "${destination}"`
+        : undefined;
+
+  if (command) {
+    try {
+      execSync(command, { stdio: 'pipe' });
+      return;
+    } catch {
+      rmSync(destination, { recursive: true, force: true });
+    }
+  }
+
+  cpSync(source, destination, { recursive: true, verbatimSymlinks: true });
+}
+
+/**
+ * Creates an isolated Nx workspace under
+ * `<tmp>/tactical-ddd-e2e/<projectName>-<workspaceType>-nx<major>` with the
+ * locally-published `@tactical-ddd/nx` plugin installed.
+ *
+ * The workspace is a copy of this run's template of the same type (see
+ * {@link workspaceTemplate}): `create-nx-workspace` and the installs run once
+ * per workspace type and Nx major, not once per spec file. Each spec still gets
+ * a directory of its own, so no spec sees another's changes.
+ *
+ * The plugin is served from the verdaccio registry started in the jest
+ * `globalSetup` (`tools/scripts/start-local-registry.ts`) and published under
+ * the `@e2e` dist-tag, so the install resolves the latest built source. The
+ * workspace is created with — and pinned to — the {@link E2E_NX_VERSION} major.
+ *
+ * @param projectName Base workspace name — combined with {@link workspaceType}
+ *   and the Nx major into the temp sub-directory. Use a distinct name per spec
+ *   file so suites never share a directory.
+ * @param workspaceType Which project-linking strategy to scaffold (see
+ *   {@link WORKSPACE_TYPES}).
+ * @returns Absolute path to the created workspace.
+ */
+export function createTestProject(
+  projectName: string,
+  workspaceType: WorkspaceType,
+): string {
+  // Suffix the workspace with the linking strategy and Nx major so the runs
+  // never share a directory (and the variant under test is obvious in logs).
+  const workspaceName = `${projectName}-${workspaceType}-nx${E2E_NX_VERSION}`;
+
+  // Scaffold outside the repository's working tree: the repo `.gitignore`
+  // ignores `tmp/`, and `create-nx-workspace`'s `git add` aborts on ignored
+  // paths when it runs inside the parent git repo. The OS temp dir is neutral.
+  const projectDirectory = join(E2E_ROOT, workspaceName);
+
+  const template = workspaceTemplate(workspaceType);
+
+  // Ensure the target directory is empty before copying.
+  rmSync(projectDirectory, { recursive: true, force: true });
+  mkdirSync(dirname(projectDirectory), { recursive: true });
+  cloneDirectory(template, projectDirectory);
+
+  console.log(
+    `Created ${workspaceType} test project in "${projectDirectory}" (Nx ${E2E_NX_VERSION})`,
+  );
 
   return projectDirectory;
 }

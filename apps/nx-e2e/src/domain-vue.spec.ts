@@ -6,7 +6,7 @@ import {
   cleanupProject,
   createTestProject,
   createWorkspaceReader,
-  WORKSPACE_TYPES,
+  SINGLE_WORKSPACE_TYPE,
   type WorkspaceReader,
 } from './test-utils';
 
@@ -26,10 +26,10 @@ jest.setTimeout(600_000);
  * `@nx/vue` gates its own tooling (`@vitejs/plugin-vue`, `vue-tsc`,
  * `@vue/test-utils`) behind that flag; a successful run here is what proves that
  * tooling lands. `@nx/vue` is loaded lazily via `ensurePackage`, so this also
- * proves the plugin carries no hard dependency on it. The suite runs against
- * both project-linking strategies.
+ * proves the plugin carries no hard dependency on it. The suite runs in a TS solution
+ * workspace only (`SINGLE_WORKSPACE_TYPE`).
  */
-describe.each(WORKSPACE_TYPES)(
+describe.each(SINGLE_WORKSPACE_TYPE)(
   '@tactical-ddd/nx vue preset (e2e) (%s)',
   (workspaceType) => {
     const PREFIX = '@vue-org';
