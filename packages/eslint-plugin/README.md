@@ -16,7 +16,9 @@ import tacticalDdd from '@tactical-ddd/eslint-plugin';
 export default [{ plugins: { '@tactical-ddd': tacticalDdd } }];
 ```
 
-The `@tactical-ddd/nx` generators will write the `@tactical-ddd/*` rule keys into the config block of each library they create, for that library's layer; the plugin ships no shared config.
+The `@tactical-ddd/nx` generators that create a library or the application (`shared-kernel`, `domain`, `composition-root`) write that layer's `@tactical-ddd/*` keys as `'error'` into the project's own config block, register the plugin in the root config and declare it in the root `devDependencies` when missing; `init` registers it in the root config of a new workspace. The keys of each layer come from `RULE_TABLE`, exported as `@tactical-ddd/eslint-plugin/rule-table` ([ADR-0025](https://github.com/kayun/tactical-ddd/blob/main/docs/adr/0025-the-rule-table-lives-in-the-eslint-plugin-and-nx-imports-it.md)). The plugin ships no shared config.
+
+In an existing workspace, `nx migrate` runs the `0-6-0-lint-rules` migration of `@tactical-ddd/nx`: every library tagged `type:contracts`, `type:ports`, `type:core`, `type:ui`, `type:features`, `type:infrastructure` or `type:utils` and every `type:app` project gets its layer's keys as `'error'` in its own ESLint config, the root config registers the plugin and the root `package.json` declares it in `devDependencies` when missing. A key already present at any severity is kept as written, by a generator and by the migration alike ([TD-0028](https://github.com/kayun/tactical-ddd/blob/main/packages/nx/adr/TD-0028-a-signal-one-file-decides-is-a-lint-rule.md)); to depart from a rule, see the **Opting out** paragraph of its section.
 
 ## Rules
 
@@ -484,6 +486,11 @@ import { OrdersRepository } from '@org/orders-core'; // reported: TD-0006
 // libs/orders/core/src/lib/application/export-orders.ts
 /* eslint-disable no-restricted-imports -- needs the file system */ // reported: TD-0021
 import { writeFile } from 'node:fs/promises';
+```
+
+```ts
+// libs/orders/features/src/lib/orders-page.tsx
+import { OrdersFacade } from '@org/orders-contracts'; // allowed
 ```
 
 **Opting out:** set `'@tactical-ddd/no-boundary-rule-disable': 'off'` in the config block of the library or application concerned and record why in the workspace's `docs/adr/`. Never use an inline `eslint-disable` (TD-0028).
