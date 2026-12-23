@@ -1,3 +1,6 @@
+import { readdirSync } from 'fs';
+import { resolve } from 'path';
+
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import {
   Tree,
@@ -134,6 +137,95 @@ describe('init generator', () => {
       expect(tree.exists('docs/adr/td/README.md')).toBe(true);
       expect(tree.children('docs/adr/td').length).toBeGreaterThan(1);
       expect(tree.exists('docs/context-map.md')).toBe(true);
+    });
+  });
+
+  describe('agent skills', () => {
+    const SKILLS = '.claude/skills';
+    const shippedSkills = (): string[] =>
+      readdirSync(resolve(__dirname, '../../../skills'))
+        .filter((name) => name.startsWith('tactical-ddd-'))
+        .sort();
+    const recordedSkillsDirectory = (): unknown =>
+      readNxJson(tree)?.generators?.['@tactical-ddd/nx']?.[
+        'agents-context-sync'
+      ]?.skillsDirectory;
+    const filesUnder = (dir: string): string[] =>
+      tree
+        .children(dir)
+        .flatMap((child) => {
+          const path = `${dir}/${child}`;
+          return tree.isFile(path) ? [path] : filesUnder(path);
+        })
+        .sort();
+    const snapshot = (): Record<string, string | null> =>
+      Object.fromEntries(
+        ['nx.json', ...filesUnder(SKILLS)].map((path) => [
+          path,
+          tree.read(path, 'utf-8'),
+        ]),
+      );
+
+    it.each([undefined, '', '   '])(
+      'writes no skill and records none when skillsDirectory is %p',
+      async (skillsDirectory) => {
+        await initGenerator(tree, { ...baseOptions, skillsDirectory });
+
+        expect(
+          tree
+            .listChanges()
+            .filter((change) => change.path.includes('tactical-ddd-')),
+        ).toEqual([]);
+        expect(recordedSkillsDirectory()).toBeUndefined();
+      },
+    );
+
+    it('copies every shipped skill and records the directory as the sync default', async () => {
+      await initGenerator(tree, { ...baseOptions, skillsDirectory: SKILLS });
+
+      const skills = shippedSkills();
+      expect(skills.length).toBeGreaterThan(0);
+      for (const skill of skills) {
+        expect(tree.read(`${SKILLS}/${skill}/SKILL.md`, 'utf-8')).toContain(
+          '<!-- tactical-ddd:skill v',
+        );
+      }
+      expect(recordedSkillsDirectory()).toBe(SKILLS);
+    });
+
+    it('a second init run is a no-op', async () => {
+      const options = { ...baseOptions, skillsDirectory: SKILLS };
+      await initGenerator(tree, options);
+      const first = snapshot();
+
+      await initGenerator(tree, options);
+
+      expect(snapshot()).toEqual(first);
+    });
+
+    it('a later init without the option keeps the recorded directory and refreshes its skills', async () => {
+      await initGenerator(tree, { ...baseOptions, skillsDirectory: SKILLS });
+      const path = `${SKILLS}/tactical-ddd-place/SKILL.md`;
+      const stamped = tree.read(path, 'utf-8') ?? '';
+      const aged = stamped.replace(
+        /tactical-ddd:skill v\S+/,
+        'tactical-ddd:skill v0.0.1-ancient',
+      );
+      expect(aged).not.toBe(stamped);
+      tree.write(path, aged);
+
+      await initGenerator(tree, baseOptions);
+
+      expect(recordedSkillsDirectory()).toBe(SKILLS);
+      expect(tree.read(path, 'utf-8')).toBe(stamped);
+    });
+
+    it('rejects a skillsDirectory outside the workspace', async () => {
+      await expect(
+        initGenerator(tree, { ...baseOptions, skillsDirectory: '../outside' }),
+      ).rejects.toThrow(
+        /skillsDirectory must be a folder inside the workspace/,
+      );
     });
   });
 

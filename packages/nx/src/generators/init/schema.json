@@ -15,6 +15,11 @@
       "description": "Organization prefix for the generated libraries, e.g. '@my-org'",
       "x-prompt": "Which organization prefix should be used (e.g. @my-org)?"
     },
+    "skillsDirectory": {
+      "type": "string",
+      "description": "Where the plugin's agent skills are copied to, relative to the workspace root (e.g. .claude/skills). Passed to agents-context-sync, which records it in nx.json as its default so later syncs and migrations keep the skills current. Nothing is written when omitted or left empty.",
+      "x-prompt": "Which directory should the tactical-ddd agent skills be copied into (e.g. .claude/skills)? Leave empty to skip."
+    },
     "linter": {
       "type": "string",
       "enum": ["eslint", "none"],

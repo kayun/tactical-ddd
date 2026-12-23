@@ -28,7 +28,9 @@ import {
   tacticalDddVersion,
 } from '../../utils/bindings-runtime';
 import sharedKernelGenerator from '../shared-kernel/shared-kernel';
-import agentsContextSyncGenerator from '../agents-context-sync/agents-context-sync';
+import agentsContextSyncGenerator, {
+  readRecordedChoices,
+} from '../agents-context-sync/agents-context-sync';
 import { ensureContainerJestPreset } from '../../utils/jest-container-transform';
 import { eslintPluginDevDependencies } from '../../utils/eslint-plugin-runtime';
 import { registerTacticalPlugin } from '../../utils/eslint-lint-rules';
@@ -107,8 +109,18 @@ export async function initGenerator(
 
   // Everything written for AI agents — the architecture guide, the decision
   // records behind it, and the pointer between them — is owned by one generator,
-  // so a workspace can refresh it later without re-running `init`.
-  await agentsContextSyncGenerator(tree, { prefix: options.prefix });
+  // so a workspace can refresh it later without re-running `init`. The agent
+  // skills are copied only when `skillsDirectory` is given (a blank answer
+  // counts as omitted); the sync records it in `nx.json` as its own default.
+  // Nx applies `nx.json` defaults to CLI invocations only, never to this
+  // programmatic call, so a later `init` without the option falls back to the
+  // recorded directory itself and refreshes the skills with the records.
+  await agentsContextSyncGenerator(tree, {
+    prefix: options.prefix,
+    skillsDirectory:
+      options.skillsDirectory?.trim() ||
+      readRecordedChoices(tree).skillsDirectory,
+  });
 
   await formatFiles(tree);
 
