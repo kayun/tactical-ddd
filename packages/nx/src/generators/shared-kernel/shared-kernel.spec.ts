@@ -8,7 +8,11 @@ import {
   writeJson,
 } from '@nx/devkit';
 
-import { lintConfigHasOverride } from '@nx/eslint/internal';
+import {
+  lintConfigHasOverride,
+  updateOverrideInLintConfig,
+} from '@nx/eslint/internal';
+import { libraryGenerator as jsLibraryGenerator } from '@nx/js';
 import { ensureTypescript } from '@nx/js/internal';
 
 import { sharedKernelGenerator } from './shared-kernel';
@@ -18,6 +22,13 @@ import { PLATFORM_DEP_CONSTRAINTS } from '../init/module-boundaries';
 import type { DepConstraint } from '../../utils/eslint-module-boundaries';
 import { filesWithoutRole, hasFileRole } from '../../utils/file-roles.testing';
 import { appTestRunner } from '../../utils/app-test-runner';
+import { hasTacticalPlugin } from '../../utils/eslint-lint-rules';
+import {
+  PLUGIN_NAMESPACE,
+  PLUGIN_PACKAGE,
+  ruleKeysFor,
+  type LintLayer,
+} from '../../utils/lint-rules';
 
 // Prettier v3 ships as ESM behind a CJS shim whose top-level `import()` throws
 // under jest's VM ("dynamic import callback was invoked without
@@ -30,6 +41,18 @@ jest.mock('prettier', () => ({
   getFileInfo: async () => ({ ignored: false, inferredParser: 'typescript' }),
   format: async (content: string) => content,
 }));
+
+// `@nx/js` runs for real, behind a passthrough so a test can wrap its calls —
+// the only way to get a library, or a workspace root, without an ESLint config
+// when the run asked for one. The factory names no outer binding:
+// `shared-kernel.ts` imports `@nx/js` eagerly.
+jest.mock('@nx/js', () => {
+  const actual = jest.requireActual<typeof import('@nx/js')>('@nx/js');
+  return {
+    ...actual,
+    libraryGenerator: jest.fn(actual.libraryGenerator),
+  };
+});
 
 describe('shared-kernel generator', () => {
   let tree: Tree;
@@ -2356,6 +2379,195 @@ describe('shared-kernel generator', () => {
           exists: false,
         });
       }
+    });
+  });
+
+  describe('lint rule keys (TD-0028)', () => {
+    const CONTRACTS = 'libs/shared/contracts';
+
+    /** The `@tactical-ddd/*` rules of each block of `root`'s config that has any. */
+    const tacticalBlocks = (root: string): Array<Record<string, unknown>> => {
+      const blocks: Array<Record<string, unknown>> = [];
+      lintConfigHasOverride(tree, root, (override) => {
+        const rules = Object.entries(override.rules ?? {}).filter(([key]) =>
+          key.startsWith(`${PLUGIN_NAMESPACE}/`),
+        );
+        if (rules.length > 0) {
+          blocks.push(Object.fromEntries(rules));
+        }
+        return false;
+      });
+      return blocks;
+    };
+
+    /** One block holding exactly the keys of `layer`, each `'error'`. */
+    const layerBlock = (layer: LintLayer): Array<Record<string, unknown>> => [
+      Object.fromEntries(ruleKeysFor(layer).map((key) => [key, 'error'])),
+    ];
+
+    const devDependencies = (): Record<string, string> =>
+      readJson<{ devDependencies?: Record<string, string> }>(
+        tree,
+        'package.json',
+      ).devDependencies ?? {};
+
+    /** Every changed file of the tree, path to content. */
+    const snapshot = (): Map<string, string> =>
+      new Map(
+        tree
+          .listChanges()
+          .filter((change) => change.type !== 'DELETE')
+          .map((change) => [
+            change.path,
+            tree.read(change.path, 'utf-8') ?? '',
+          ]),
+      );
+
+    it.each<[string, LintLayer]>([
+      [CONTRACTS, 'contracts'],
+      ['libs/shared/utils', 'utils'],
+      ['libs/shared/infrastructure', 'infrastructure'],
+      ['libs/shared/infrastructure-web', 'infrastructure'],
+      ['libs/shared/ui-web', 'ui'],
+    ])("gives %s one block of the %s keys as 'error'", async (root, layer) => {
+      await sharedKernelGenerator(tree, { ...baseOptions, platforms: ['web'] });
+
+      expect(tacticalBlocks(root)).toEqual(layerBlock(layer));
+    });
+
+    it('declares the plugin and registers it in the root config', async () => {
+      await sharedKernelGenerator(tree, baseOptions);
+
+      expect(devDependencies()[PLUGIN_PACKAGE]).toEqual(expect.any(String));
+      expect(hasTacticalPlugin(tree)).toBe(true);
+    });
+
+    it('keeps a range the workspace already declares', async () => {
+      updateJson(tree, 'package.json', (pkg) => ({
+        ...pkg,
+        devDependencies: { ...pkg.devDependencies, [PLUGIN_PACKAGE]: '1.2.3' },
+      }));
+
+      await sharedKernelGenerator(tree, baseOptions);
+
+      expect(devDependencies()[PLUGIN_PACKAGE]).toBe('1.2.3');
+    });
+
+    it("keeps a key set to 'off' when a rerun adds a platform", async () => {
+      const [off] = ruleKeysFor('contracts');
+      await sharedKernelGenerator(tree, baseOptions);
+      updateOverrideInLintConfig(
+        tree,
+        CONTRACTS,
+        (override) => off in (override.rules ?? {}),
+        (override) => ({
+          ...override,
+          rules: { ...override.rules, [off]: 'off' },
+        }),
+      );
+
+      await sharedKernelGenerator(tree, {
+        ...baseOptions,
+        platforms: ['node'],
+      });
+
+      expect(tacticalBlocks(CONTRACTS)).toEqual([
+        { ...layerBlock('contracts')[0], [off]: 'off' },
+      ]);
+      expect(tacticalBlocks('libs/shared/infrastructure-node')).toEqual(
+        layerBlock('infrastructure'),
+      );
+    });
+
+    it('changes nothing on a second run', async () => {
+      const options = { ...baseOptions, platforms: ['web'] };
+      await sharedKernelGenerator(tree, options);
+      const first = snapshot();
+
+      await sharedKernelGenerator(tree, options);
+
+      expect(snapshot()).toEqual(first);
+    });
+
+    describe('reports what it could not do', () => {
+      const actual = jest.requireActual<typeof import('@nx/js')>('@nx/js');
+      let warn: jest.SpyInstance;
+
+      beforeEach(() => {
+        warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+      });
+
+      afterEach(() => {
+        warn.mockRestore();
+        jest
+          .mocked(jsLibraryGenerator)
+          .mockImplementation(actual.libraryGenerator);
+      });
+
+      const warnings = (fragment: string): string[] =>
+        warn.mock.calls
+          .map((call) => String(call[0]))
+          .filter((message) => message.includes(fragment));
+
+      it('still writes the library keys and warns once when the workspace root has no config', async () => {
+        // Each library gets its own config; the root one `@nx/js` writes
+        // beside it is removed again.
+        jest
+          .mocked(jsLibraryGenerator)
+          .mockImplementation(async (host, schema) => {
+            const task = await actual.libraryGenerator(host, schema);
+            for (const file of ESLINT_CONFIG_FILES) {
+              if (host.exists(file)) {
+                host.delete(file);
+              }
+            }
+            return task;
+          });
+
+        await sharedKernelGenerator(tree, baseOptions);
+
+        expect(tacticalBlocks(CONTRACTS)).toEqual(layerBlock('contracts'));
+        expect(hasTacticalPlugin(tree)).toBe(false);
+        expect(
+          warnings(
+            `No supported ESLint config in the workspace root — the ${PLUGIN_PACKAGE} plugin was not added`,
+          ),
+        ).toHaveLength(1);
+      });
+
+      it('warns once, naming the keys, for a linted library without a config', async () => {
+        // The first `@nx/js` call of a run is the contracts library.
+        jest
+          .mocked(jsLibraryGenerator)
+          .mockImplementationOnce((host, schema) =>
+            actual.libraryGenerator(host, { ...schema, linter: 'none' }),
+          );
+
+        await sharedKernelGenerator(tree, baseOptions);
+
+        expect(warnings(`No supported ESLint config in ${CONTRACTS}`)).toEqual([
+          expect.stringContaining(
+            `No supported ESLint config in ${CONTRACTS} — ${ruleKeysFor('contracts').join(', ')} was not added. Add it by hand.`,
+          ),
+        ]);
+        expect(tacticalBlocks('libs/shared/utils')).toEqual(
+          layerBlock('utils'),
+        );
+      });
+
+      it('does not warn about the keys under linter none', async () => {
+        await sharedKernelGenerator(tree, { ...baseOptions, linter: 'none' });
+
+        expect(warnings('No supported ESLint config in')).toEqual([]);
+      });
+    });
+
+    it('writes no key, declares and registers nothing under linter none', async () => {
+      await sharedKernelGenerator(tree, { ...baseOptions, linter: 'none' });
+
+      expect(devDependencies()).not.toHaveProperty([PLUGIN_PACKAGE]);
+      expect(hasTacticalPlugin(tree)).toBe(false);
+      expect(tacticalBlocks(CONTRACTS)).toEqual([]);
     });
   });
 });

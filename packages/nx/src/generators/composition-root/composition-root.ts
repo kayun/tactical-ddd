@@ -24,6 +24,11 @@ import { compositionRootPath } from '../../utils/composition-root-path';
 import { LibraryPlatform, LibraryScope, LibraryType } from '../../types';
 import { classifyAppPlatform } from '../../utils/classify-app-platform';
 import { applyNodeBuiltinsBlock } from '../../utils/eslint-module-boundaries';
+import {
+  addLayerRuleKeys,
+  registerTacticalPlugin,
+} from '../../utils/eslint-lint-rules';
+import { eslintPluginDevDependencies } from '../../utils/eslint-plugin-runtime';
 import { info, warning } from '../../utils/logger';
 import { addProjectTags } from '../../utils/project-tags';
 import {
@@ -251,6 +256,31 @@ export async function compositionRootGenerator(
     info(
       `${options.project} has no ESLint config: the TD-0021 node:* block was not added.`,
     );
+  }
+
+  // TD-0028: the application's own config holds the composition-root keys,
+  // and the plugin they name is declared and registered at the root. Every
+  // run, since this generator never creates the app; a key the app already
+  // names, at any severity, is left as written.
+  const lintEdit = addLayerRuleKeys(tree, app.root, 'application');
+  if (lintEdit.status === 'no-config') {
+    info(
+      `${options.project} has no ESLint config: the TD-0028 keys were not added.`,
+    );
+  } else {
+    if (lintEdit.skipped.length > 0) {
+      info(
+        `${app.root}: kept ${lintEdit.skipped.join(', ')} as written (TD-0028).`,
+      );
+    }
+    const registered = registerTacticalPlugin(tree);
+    if (registered.status === 'no-config') {
+      warning(registered.warning);
+    }
+    const lintPlugin = eslintPluginDevDependencies(tree, declared);
+    if (Object.keys(lintPlugin).length > 0) {
+      tasks.push(addDependenciesToPackageJson(tree, {}, lintPlugin));
+    }
   }
 
   // The `type:app` entry and the platform entries (TD-0018, TD-0021). Only

@@ -22,6 +22,13 @@ import {
 } from '../../utils/eslint-module-boundaries';
 import { info, warning } from '../../utils/logger';
 import {
+  addLayerRuleKeys,
+  registerTacticalPlugin,
+  type LintConfigEdit,
+} from '../../utils/eslint-lint-rules';
+import { eslintPluginDevDependencies } from '../../utils/eslint-plugin-runtime';
+import type { LintLayer } from '../../utils/lint-rules';
+import {
   LibraryPlatform,
   libraryPlatformFromOption,
   LibraryScope,
@@ -174,6 +181,13 @@ export async function domainGenerator(
   // libraries register via `addPlugin` get installed.
   const tasks: GeneratorCallback[] = [];
 
+  // TD-0028: what each library this run creates got of its layer's
+  // `@tactical-ddd/*` keys. Libraries that already existed are left alone.
+  const lintEdits: LintConfigEdit[] = [];
+  const addLintKeys = (root: string, layer: LintLayer): void => {
+    lintEdits.push(addLintKeysOrReport(tree, root, layer, options.linter));
+  };
+
   // `core` and the framework `features` scaffolding import the context's
   // `<Name>Facade` from `contracts`, so a run that writes either brings the
   // contracts library along when the context has none, as `infrastructure`
@@ -239,6 +253,7 @@ export async function domainGenerator(
     // TD-0021: `contracts` is imported on every platform and carries no
     // platform tag, so it never reaches for a Node.js built-in.
     applyNodeBuiltinsBlockOrWarn(tree, contractsRoot, options.linter);
+    addLintKeys(contractsRoot, 'contracts');
   }
 
   // The context's ports library (TD-0024), built like `contracts`: asked for
@@ -278,6 +293,7 @@ export async function domainGenerator(
     // TD-0021: `ports` is imported on every platform, so it never reaches for
     // a Node.js built-in.
     applyNodeBuiltinsBlockOrWarn(tree, portsRoot, options.linter);
+    addLintKeys(portsRoot, 'ports');
 
     createdPorts = true;
   }
@@ -376,6 +392,7 @@ export async function domainGenerator(
     // `no-restricted-imports` themselves and get `node:*` joined to their own
     // patterns (TD-0004 stays, the built-ins are added).
     applyNodeBuiltinsBlockOrWarn(tree, coreRoot, options.linter);
+    addLintKeys(coreRoot, 'core');
   }
 
   if (
@@ -399,6 +416,7 @@ export async function domainGenerator(
     if (applyPlatformLintRules(tree, options, uiRoot, platform)) {
       wrotePlatformProject = true;
     }
+    addLintKeys(uiRoot, 'ui');
   }
 
   if (
@@ -425,6 +443,7 @@ export async function domainGenerator(
     if (applyPlatformLintRules(tree, options, featuresRoot, platform)) {
       wrotePlatformProject = true;
     }
+    addLintKeys(featuresRoot, 'features');
 
     const installTransform = scaffoldFeatures(tree, options, {
       root: featuresRoot,
@@ -520,6 +539,7 @@ export async function domainGenerator(
     if (applyPlatformLintRules(tree, options, infrastructureRoot, platform)) {
       wrotePlatformProject = true;
     }
+    addLintKeys(infrastructureRoot, 'infrastructure');
 
     // Checked after the contracts step, so a contracts library this run
     // created counts.
@@ -625,6 +645,14 @@ export async function domainGenerator(
         addDependenciesToPackageJson(tree, {}, lintPlugins, undefined, true),
       );
     }
+  }
+
+  // TD-0028: a config that holds the keys needs the plugin declared at the
+  // root and registered in the root config. Only adds: a declared range is
+  // kept (ADR-0013), a registered plugin is left as written.
+  const lintPluginTask = ensureLintPlugin(tree, lintEdits);
+  if (lintPluginTask) {
+    tasks.push(lintPluginTask);
   }
 
   // Silo this domain: per-domain constraints are what actually prevent
@@ -830,6 +858,52 @@ function applyPlatformLintRules(
   }
 
   return true;
+}
+
+/**
+ * Adds the `@tactical-ddd/*` keys of `layer` to the library at `root` (TD-0028)
+ * and reports what it could not do: a missing config, when the run asked for
+ * ESLint, and the keys left as the workspace wrote them.
+ */
+function addLintKeysOrReport(
+  tree: Tree,
+  root: string,
+  layer: LintLayer,
+  linter: 'eslint' | 'none',
+): LintConfigEdit {
+  const edit = addLayerRuleKeys(tree, root, layer);
+  if (edit.status === 'no-config') {
+    if (linter === 'eslint') {
+      warning(edit.warning);
+    }
+  } else if (edit.skipped.length > 0) {
+    info(`${root}: kept ${edit.skipped.join(', ')} as written (TD-0028).`);
+  }
+  return edit;
+}
+
+/**
+ * When some config of `edits` holds the keys, declares the lint plugin in the
+ * root `devDependencies` (unless the workspace already does) and registers it
+ * in the root ESLint config (TD-0028). Returns the install task, if any.
+ */
+function ensureLintPlugin(
+  tree: Tree,
+  edits: readonly LintConfigEdit[],
+): GeneratorCallback | undefined {
+  if (edits.every((edit) => edit.status === 'no-config')) {
+    return undefined;
+  }
+
+  const registered = registerTacticalPlugin(tree);
+  if (registered.status === 'no-config') {
+    warning(registered.warning);
+  }
+
+  const plugin = eslintPluginDevDependencies(tree);
+  return Object.keys(plugin).length > 0
+    ? addDependenciesToPackageJson(tree, {}, plugin)
+    : undefined;
 }
 
 /** The ESLint plugin set `@nx/react` declares for a React library. */

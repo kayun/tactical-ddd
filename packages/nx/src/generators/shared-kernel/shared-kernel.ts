@@ -33,6 +33,13 @@ import { applyContainerJestTransform } from '../../utils/jest-container-transfor
 import { applyPassWithNoTests } from '../../utils/pass-with-no-tests';
 import { moduleSpecRunnerImport } from '../../utils/module-spec';
 import { applyNodeBuiltinsBlockOrWarn } from '../../utils/eslint-module-boundaries';
+import {
+  addLayerRuleKeys,
+  registerTacticalPlugin,
+  type LintConfigEdit,
+} from '../../utils/eslint-lint-rules';
+import { eslintPluginDevDependencies } from '../../utils/eslint-plugin-runtime';
+import type { LintLayer } from '../../utils/lint-rules';
 import { addDomLibToTsConfig } from '../../utils/dom-lib';
 import {
   PLATFORM_DEP_CONSTRAINTS,
@@ -146,6 +153,9 @@ export async function sharedKernelGenerator(
   // wrapper defaults it to `false`, which makes the delegated generators emit
   // deprecated executor targets instead of inferred tasks (Project Crystal).
   const tasks: GeneratorCallback[] = [];
+  // TD-0028: what each library this run creates got of its layer's
+  // `@tactical-ddd/*` keys. Libraries that already existed are left alone.
+  const lintEdits: LintConfigEdit[] = [];
 
   if (!libraryExists(tree, contractsRoot)) {
     info(`Creating contracts library at ${contractsRoot}...`);
@@ -189,6 +199,9 @@ export async function sharedKernelGenerator(
     // TD-0021: `shared/contracts` is imported on every platform and carries no
     // platform tag, so it never reaches for a Node.js built-in.
     applyNodeBuiltinsBlockOrWarn(tree, contractsRoot, options.linter);
+    lintEdits.push(
+      addLintKeysOrReport(tree, contractsRoot, 'contracts', options.linter),
+    );
   } else {
     info(`Contracts library already exists at ${contractsRoot}`);
 
@@ -241,6 +254,9 @@ export async function sharedKernelGenerator(
       utilsRoot,
       { prefix: options.prefix ?? '' },
       { overwriteStrategy: OverwriteStrategy.Overwrite },
+    );
+    lintEdits.push(
+      addLintKeysOrReport(tree, utilsRoot, 'utils', options.linter),
     );
   } else {
     info(`Utils library already exists at ${utilsRoot}`);
@@ -338,6 +354,14 @@ export async function sharedKernelGenerator(
     if (installTransform) {
       tasks.push(installTransform);
     }
+    lintEdits.push(
+      addLintKeysOrReport(
+        tree,
+        infrastructureRoot,
+        'infrastructure',
+        options.linter,
+      ),
+    );
   } else {
     info(`Infrastructure library already exists at ${infrastructureRoot}`);
 
@@ -364,6 +388,7 @@ export async function sharedKernelGenerator(
         contractsRoot,
         platform,
         tasks,
+        lintEdits,
       )
     ) {
       wrotePlatformProject = true;
@@ -371,7 +396,7 @@ export async function sharedKernelGenerator(
 
     if (
       platform !== 'node' &&
-      (await generateUiPlatform(tree, options, platform, tasks))
+      (await generateUiPlatform(tree, options, platform, tasks, lintEdits))
     ) {
       wrotePlatformProject = true;
     }
@@ -393,6 +418,14 @@ export async function sharedKernelGenerator(
   };
   if (Object.keys(runtime).length > 0) {
     tasks.push(addDependenciesToPackageJson(tree, runtime, {}));
+  }
+
+  // TD-0028: a config that holds the keys needs the plugin declared at the
+  // root and registered in the root config. Only adds: a declared range is
+  // kept (ADR-0013), a registered plugin is left as written.
+  const lintPluginTask = ensureLintPlugin(tree, lintEdits);
+  if (lintPluginTask) {
+    tasks.push(lintPluginTask);
   }
 
   await formatFiles(tree);
@@ -426,6 +459,7 @@ async function generateInfrastructurePlatform(
   contractsRoot: string,
   platform: PlatformOption,
   tasks: GeneratorCallback[],
+  lintEdits: LintConfigEdit[],
 ): Promise<boolean> {
   const root = `${options.directory}/infrastructure-${platform}`;
   const base = `infrastructure-${platform}`;
@@ -495,6 +529,9 @@ async function generateInfrastructurePlatform(
   }
 
   applyPlatformLintRules(tree, options, root, platform);
+  lintEdits.push(
+    addLintKeysOrReport(tree, root, 'infrastructure', options.linter),
+  );
 
   if (!libraryExists(tree, contractsRoot)) {
     warning(
@@ -516,6 +553,7 @@ async function generateUiPlatform(
   options: SharedKernelGeneratorSchema,
   platform: Exclude<PlatformOption, 'node'>,
   tasks: GeneratorCallback[],
+  lintEdits: LintConfigEdit[],
 ): Promise<boolean> {
   const root = `${options.directory}/ui-${platform}`;
   const base = `ui-${platform}`;
@@ -560,6 +598,7 @@ async function generateUiPlatform(
   }
 
   applyPlatformLintRules(tree, options, root, platform);
+  lintEdits.push(addLintKeysOrReport(tree, root, 'ui', options.linter));
 
   return true;
 }
@@ -578,6 +617,52 @@ function applyPlatformLintRules(
   if (platform !== 'node') {
     applyNodeBuiltinsBlockOrWarn(tree, root, options.linter);
   }
+}
+
+/**
+ * Adds the `@tactical-ddd/*` keys of `layer` to the library at `root` (TD-0028)
+ * and reports what it could not do: a missing config, when the run asked for
+ * ESLint, and the keys left as the workspace wrote them.
+ */
+function addLintKeysOrReport(
+  tree: Tree,
+  root: string,
+  layer: LintLayer,
+  linter: SharedKernelGeneratorSchema['linter'],
+): LintConfigEdit {
+  const edit = addLayerRuleKeys(tree, root, layer);
+  if (edit.status === 'no-config') {
+    if (linter === 'eslint') {
+      warning(edit.warning);
+    }
+  } else if (edit.skipped.length > 0) {
+    info(`${root}: kept ${edit.skipped.join(', ')} as written (TD-0028).`);
+  }
+  return edit;
+}
+
+/**
+ * When some config of `edits` holds the keys, declares the lint plugin in the
+ * root `devDependencies` (unless the workspace already does) and registers it
+ * in the root ESLint config (TD-0028). Returns the install task, if any.
+ */
+function ensureLintPlugin(
+  tree: Tree,
+  edits: readonly LintConfigEdit[],
+): GeneratorCallback | undefined {
+  if (edits.every((edit) => edit.status === 'no-config')) {
+    return undefined;
+  }
+
+  const registered = registerTacticalPlugin(tree);
+  if (registered.status === 'no-config') {
+    warning(registered.warning);
+  }
+
+  const plugin = eslintPluginDevDependencies(tree);
+  return Object.keys(plugin).length > 0
+    ? addDependenciesToPackageJson(tree, {}, plugin)
+    : undefined;
 }
 
 export default sharedKernelGenerator;

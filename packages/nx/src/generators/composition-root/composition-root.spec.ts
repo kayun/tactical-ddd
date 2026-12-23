@@ -24,6 +24,13 @@ import { depConstraintsOf } from '../../utils/dep-constraints.testing';
 import { domainGenerator } from '../domain/domain';
 import { sharedKernelGenerator } from '../shared-kernel/shared-kernel';
 import { DomainGeneratorSchema } from '../domain/schema';
+import { lintConfigHasOverride } from '@nx/eslint/internal';
+import { hasTacticalPlugin } from '../../utils/eslint-lint-rules';
+import {
+  PLUGIN_NAMESPACE,
+  PLUGIN_PACKAGE,
+  ruleKeysFor,
+} from '../../utils/lint-rules';
 import * as publicApi from '../../index';
 
 // See domain.spec.ts: prettier's ESM shim does not load under jest's VM, and the
@@ -1883,7 +1890,7 @@ export default [...baseConfig];
       expect(appConfig().match(NODE_GROUP)).toHaveLength(1);
     });
 
-    it('leaves the config of a Node app unchanged', async () => {
+    it('adds no node:* block to the config of a Node app', async () => {
       updateJson(tree, 'apps/web/project.json', (project) => ({
         ...project,
         targets: { serve: { executor: '@nx/js:node', options: {} } },
@@ -1891,13 +1898,13 @@ export default [...baseConfig];
 
       await compositionRootGenerator(tree, { project: APP });
 
-      expect(appConfig()).toBe(APP_CONFIG_TEXT);
+      expect(appConfig().match(NODE_GROUP)).toBeNull();
     });
 
-    it('leaves the config of an unclassified app unchanged', async () => {
+    it('adds no node:* block to the config of an unclassified app', async () => {
       await compositionRootGenerator(tree, { project: APP });
 
-      expect(appConfig()).toBe(APP_CONFIG_TEXT);
+      expect(appConfig().match(NODE_GROUP)).toBeNull();
     });
 
     it('creates no config for a web app without one, and says so', async () => {
@@ -1924,6 +1931,160 @@ export default [...baseConfig];
 
       expect(appConfig()).toBe(config);
       expect(appConfig().match(NODE_GROUP)).toHaveLength(1);
+    });
+  });
+
+  describe('lint rule keys (TD-0028)', () => {
+    const originalFlatConfig = process.env.ESLINT_USE_FLAT_CONFIG;
+    const APP_CONFIG = 'apps/web/eslint.config.mjs';
+    const APP_CONFIG_TEXT = `import baseConfig from '../../eslint.config.mjs';
+
+export default [...baseConfig];
+`;
+
+    /** The `@tactical-ddd/*` rules of each block of the app's config that has any. */
+    const tacticalBlocks = (): Array<Record<string, unknown>> => {
+      const blocks: Array<Record<string, unknown>> = [];
+      lintConfigHasOverride(tree, 'apps/web', (override) => {
+        const rules = Object.entries(override.rules ?? {}).filter(([key]) =>
+          key.startsWith(`${PLUGIN_NAMESPACE}/`),
+        );
+        if (rules.length > 0) {
+          blocks.push(Object.fromEntries(rules));
+        }
+        return false;
+      });
+      return blocks;
+    };
+
+    const applicationKeys = (): Record<string, unknown> =>
+      Object.fromEntries(
+        ruleKeysFor('application').map((key) => [key, 'error']),
+      );
+
+    const devDependencies = (): Record<string, string> =>
+      readJson<{ devDependencies?: Record<string, string> }>(
+        tree,
+        'package.json',
+      ).devDependencies ?? {};
+
+    const logged = (): string =>
+      log.mock.calls.map((call) => String(call[0])).join('\n');
+
+    const ROOT_NO_CONFIG_WARNING = `No supported ESLint config in the workspace root — the ${PLUGIN_PACKAGE} plugin was not added`;
+
+    beforeEach(() => {
+      process.env.ESLINT_USE_FLAT_CONFIG = 'true';
+      tree.write('eslint.config.mjs', 'export default [];\n');
+      tree.write(APP_CONFIG, APP_CONFIG_TEXT);
+    });
+
+    afterEach(() => {
+      if (originalFlatConfig === undefined) {
+        delete process.env.ESLINT_USE_FLAT_CONFIG;
+      } else {
+        process.env.ESLINT_USE_FLAT_CONFIG = originalFlatConfig;
+      }
+    });
+
+    it("gives the app config one block of the application keys as 'error'", async () => {
+      await compositionRootGenerator(tree, { project: APP });
+
+      expect(tacticalBlocks()).toEqual([applicationKeys()]);
+    });
+
+    it('declares the plugin in the root devDependencies', async () => {
+      await compositionRootGenerator(tree, { project: APP });
+
+      expect(devDependencies()[PLUGIN_PACKAGE]).toEqual(expect.any(String));
+    });
+
+    it('keeps a range the workspace already declares', async () => {
+      updateJson(tree, 'package.json', (pkg) => ({
+        ...pkg,
+        devDependencies: { ...pkg.devDependencies, [PLUGIN_PACKAGE]: '1.2.3' },
+      }));
+
+      await compositionRootGenerator(tree, { project: APP });
+
+      expect(devDependencies()[PLUGIN_PACKAGE]).toBe('1.2.3');
+    });
+
+    it("keeps a key the app set to 'off' and says so", async () => {
+      const [off] = ruleKeysFor('application');
+      tree.write(
+        APP_CONFIG,
+        `import baseConfig from '../../eslint.config.mjs';
+
+export default [
+  ...baseConfig,
+  { files: ['**/*.ts'], rules: { '${off}': 'off' } },
+];
+`,
+      );
+
+      await compositionRootGenerator(tree, { project: APP });
+
+      const blocks = tacticalBlocks();
+      expect(blocks).toContainEqual({ [off]: 'off' });
+      expect(
+        blocks.flatMap((rules) => Object.keys(rules)).filter((k) => k === off),
+      ).toHaveLength(1);
+      expect(Object.assign({}, ...blocks)).toEqual({
+        ...applicationKeys(),
+        [off]: 'off',
+      });
+      expect(logged()).toContain(`kept ${off} as written (TD-0028)`);
+    });
+
+    it('registers the plugin in a root config without it', async () => {
+      expect(hasTacticalPlugin(tree)).toBe(false);
+
+      await compositionRootGenerator(tree, { project: APP });
+
+      expect(hasTacticalPlugin(tree)).toBe(true);
+      expect(tree.read('eslint.config.mjs', 'utf-8')).toMatch(
+        new RegExp(`["']${PLUGIN_PACKAGE}["']`),
+      );
+    });
+
+    it('adds no key and registers nothing for an app without a config, and says so', async () => {
+      tree.delete(APP_CONFIG);
+
+      await compositionRootGenerator(tree, { project: APP });
+
+      expect(
+        tree.children('apps/web').filter((f) => f.startsWith('eslint.config')),
+      ).toEqual([]);
+      expect(hasTacticalPlugin(tree)).toBe(false);
+      expect(devDependencies()).not.toHaveProperty([PLUGIN_PACKAGE]);
+      expect(logged()).toContain(
+        'web has no ESLint config: the TD-0028 keys were not added.',
+      );
+    });
+
+    it('still writes the app keys and warns once when the workspace root has no config', async () => {
+      tree.delete('eslint.config.mjs');
+
+      await compositionRootGenerator(tree, { project: APP });
+
+      expect(tacticalBlocks()).toEqual([applicationKeys()]);
+      expect(hasTacticalPlugin(tree)).toBe(false);
+      expect(
+        warn.mock.calls
+          .map((call) => String(call[0]))
+          .filter((message) => message.includes(ROOT_NO_CONFIG_WARNING)),
+      ).toHaveLength(1);
+    });
+
+    it('changes no config and no manifest on a second run', async () => {
+      const files = ['eslint.config.mjs', APP_CONFIG, 'package.json'];
+      await compositionRootGenerator(tree, { project: APP });
+      const first = files.map((file) => tree.read(file, 'utf-8'));
+
+      await compositionRootGenerator(tree, { project: APP });
+
+      expect(files.map((file) => tree.read(file, 'utf-8'))).toEqual(first);
     });
   });
 

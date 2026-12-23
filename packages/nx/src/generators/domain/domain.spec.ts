@@ -10,7 +10,10 @@ import {
 } from '@nx/devkit';
 import { join } from 'path';
 
-import { lintConfigHasOverride } from '@nx/eslint/internal';
+import {
+  lintConfigHasOverride,
+  updateOverrideInLintConfig,
+} from '@nx/eslint/internal';
 import { libraryGenerator as jsLibraryGenerator } from '@nx/js';
 import { ensureTypescript } from '@nx/js/internal';
 
@@ -25,6 +28,13 @@ import {
 import type { DepConstraint } from '../../utils/eslint-module-boundaries';
 import { filesWithoutRole, hasFileRole } from '../../utils/file-roles.testing';
 import { appTestRunner } from '../../utils/app-test-runner';
+import { hasTacticalPlugin } from '../../utils/eslint-lint-rules';
+import {
+  PLUGIN_NAMESPACE,
+  PLUGIN_PACKAGE,
+  ruleKeysFor,
+  type LintLayer,
+} from '../../utils/lint-rules';
 
 /** The options the stubbed framework library generators read. */
 interface StubLibraryOptions {
@@ -1953,6 +1963,222 @@ describe('domain generator', () => {
       ).toBe(false);
       expect(tree.read('libs/orders/features/src/index.ts', 'utf-8')).toBe('');
       expect(filesWithoutRole(tree)).toEqual([]);
+    });
+  });
+
+  describe('lint rule keys (TD-0028)', () => {
+    /** The `@tactical-ddd/*` rules of each block of `root`'s config that has any. */
+    const tacticalBlocks = (root: string): Array<Record<string, unknown>> => {
+      const blocks: Array<Record<string, unknown>> = [];
+      lintConfigHasOverride(tree, root, (override) => {
+        const rules = Object.entries(override.rules ?? {}).filter(([key]) =>
+          key.startsWith(`${PLUGIN_NAMESPACE}/`),
+        );
+        if (rules.length > 0) {
+          blocks.push(Object.fromEntries(rules));
+        }
+        return false;
+      });
+      return blocks;
+    };
+
+    /** One block holding exactly the keys of `layer`, each `'error'`. */
+    const layerBlock = (layer: LintLayer): Array<Record<string, unknown>> => [
+      Object.fromEntries(ruleKeysFor(layer).map((key) => [key, 'error'])),
+    ];
+
+    const devDependencies = (): Record<string, string> =>
+      readJson<{ devDependencies?: Record<string, string> }>(
+        tree,
+        'package.json',
+      ).devDependencies ?? {};
+
+    it.each<
+      [string, Partial<DomainGeneratorSchema>, Array<[string, LintLayer]>]
+    >([
+      [
+        'the default layers',
+        {},
+        [
+          ['libs/orders/contracts', 'contracts'],
+          ['libs/orders/core', 'core'],
+        ],
+      ],
+      [
+        'the ports layer',
+        { layers: ['ports'] },
+        [['libs/orders/ports', 'ports']],
+      ],
+      [
+        'a react ui/features run',
+        { preset: 'react', layers: ['ui', 'features'] },
+        [
+          ['libs/orders/ui', 'ui'],
+          ['libs/orders/features', 'features'],
+        ],
+      ],
+      [
+        'a node infrastructure run',
+        { platform: 'node', layers: ['infrastructure'] },
+        [
+          ['libs/orders/ports', 'ports'],
+          ['libs/orders/infrastructure-node', 'infrastructure'],
+        ],
+      ],
+    ])(
+      "gives each library of %s one block of its layer's keys as 'error'",
+      async (_, overrides, libraries) => {
+        await domainGenerator(tree, { ...baseOptions, ...overrides });
+
+        for (const [root, layer] of libraries) {
+          expect(tacticalBlocks(root)).toEqual(layerBlock(layer));
+        }
+      },
+    );
+
+    it('declares the plugin in the root devDependencies', async () => {
+      await domainGenerator(tree, baseOptions);
+
+      expect(devDependencies()[PLUGIN_PACKAGE]).toEqual(expect.any(String));
+    });
+
+    it('keeps a range the workspace already declares', async () => {
+      updateJson(tree, 'package.json', (pkg) => ({
+        ...pkg,
+        devDependencies: { ...pkg.devDependencies, [PLUGIN_PACKAGE]: '1.2.3' },
+      }));
+
+      await domainGenerator(tree, baseOptions);
+
+      expect(devDependencies()[PLUGIN_PACKAGE]).toBe('1.2.3');
+    });
+
+    it('registers the plugin in a root config without it', async () => {
+      expect(hasTacticalPlugin(tree)).toBe(false);
+
+      await domainGenerator(tree, baseOptions);
+
+      expect(hasTacticalPlugin(tree)).toBe(true);
+      expect(tree.read(ESLINT_CONFIG, 'utf-8')).toMatch(
+        new RegExp(`["']${PLUGIN_PACKAGE}["']`),
+      );
+    });
+
+    it('declares and registers nothing under linter none', async () => {
+      await domainGenerator(tree, { ...baseOptions, linter: 'none' });
+
+      expect(devDependencies()).not.toHaveProperty([PLUGIN_PACKAGE]);
+      expect(hasTacticalPlugin(tree)).toBe(false);
+      expect(tree.read(ESLINT_CONFIG, 'utf-8')).not.toContain(PLUGIN_PACKAGE);
+    });
+
+    it("keeps a key the workspace set to 'off' and adds the new library's keys once", async () => {
+      const contractsRoot = 'libs/orders/contracts';
+      const [off] = ruleKeysFor('contracts');
+      await domainGenerator(tree, { ...baseOptions, layers: ['contracts'] });
+      updateOverrideInLintConfig(
+        tree,
+        contractsRoot,
+        (override) => off in (override.rules ?? {}),
+        (override) => ({
+          ...override,
+          rules: { ...override.rules, [off]: 'off' },
+        }),
+      );
+
+      await domainGenerator(tree, baseOptions);
+
+      expect(tacticalBlocks(contractsRoot)).toEqual([
+        { ...layerBlock('contracts')[0], [off]: 'off' },
+      ]);
+      expect(tacticalBlocks('libs/orders/core')).toEqual(layerBlock('core'));
+    });
+
+    describe('reports what it could not do', () => {
+      const uiOptions: DomainGeneratorSchema = {
+        ...baseOptions,
+        preset: 'react',
+        linter: 'eslint',
+        layers: ['ui'],
+      };
+
+      // Without a root config `@nx/eslint` falls back to the legacy format;
+      // the stubbed libraries are flat, as in a workspace on ESLint 9.
+      const originalFlatConfig = process.env.ESLINT_USE_FLAT_CONFIG;
+      let warn: jest.SpyInstance;
+
+      beforeEach(() => {
+        process.env.ESLINT_USE_FLAT_CONFIG = 'true';
+        warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+      });
+
+      afterEach(() => {
+        warn.mockRestore();
+        if (originalFlatConfig === undefined) {
+          delete process.env.ESLINT_USE_FLAT_CONFIG;
+        } else {
+          process.env.ESLINT_USE_FLAT_CONFIG = originalFlatConfig;
+        }
+      });
+
+      const warnings = (fragment: string): string[] =>
+        warn.mock.calls
+          .map((call) => String(call[0]))
+          .filter((message) => message.includes(fragment));
+
+      it('still writes the library keys and warns once when the workspace root has no config', async () => {
+        tree.delete(ESLINT_CONFIG);
+
+        await domainGenerator(tree, uiOptions);
+
+        expect(tacticalBlocks('libs/orders/ui')).toEqual(layerBlock('ui'));
+        expect(hasTacticalPlugin(tree)).toBe(false);
+        expect(
+          warnings(
+            `No supported ESLint config in the workspace root — the ${PLUGIN_PACKAGE} plugin was not added`,
+          ),
+        ).toHaveLength(1);
+      });
+
+      it('warns once, naming the keys, for a linted library without a config', async () => {
+        mockReactLibraryGenerator.mockImplementationOnce(async (t, opts) => {
+          writeStubLibrary(t, { ...opts, linter: 'none' });
+          return () => undefined;
+        });
+
+        await domainGenerator(tree, uiOptions);
+
+        expect(
+          warnings('No supported ESLint config in libs/orders/ui'),
+        ).toEqual([
+          expect.stringContaining(
+            `No supported ESLint config in libs/orders/ui — ${ruleKeysFor('ui').join(', ')} was not added. Add it by hand.`,
+          ),
+        ]);
+        expect(hasTacticalPlugin(tree)).toBe(false);
+        expect(devDependencies()).not.toHaveProperty([PLUGIN_PACKAGE]);
+      });
+
+      it('does not warn about the keys under linter none', async () => {
+        await domainGenerator(tree, { ...uiOptions, linter: 'none' });
+
+        expect(warnings('No supported ESLint config in')).toEqual([]);
+      });
+    });
+
+    it('changes no config and no manifest on a second run', async () => {
+      const files = [
+        ESLINT_CONFIG,
+        'package.json',
+        `libs/orders/contracts/${ESLINT_CONFIG}`,
+        `libs/orders/core/${ESLINT_CONFIG}`,
+      ];
+      await domainGenerator(tree, baseOptions);
+      const first = files.map((file) => tree.read(file, 'utf-8'));
+
+      await domainGenerator(tree, baseOptions);
+
+      expect(files.map((file) => tree.read(file, 'utf-8'))).toEqual(first);
     });
   });
 
