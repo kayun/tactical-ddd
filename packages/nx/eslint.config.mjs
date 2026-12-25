@@ -16,6 +16,9 @@ export default [
             // libraries it creates — making it a dependency of the plugin would
             // ship the runtime kernel to everyone who installs the generators.
             '{projectRoot}/src/generators/**/files/**',
+            // Test helpers, left out of the build: what they import (`nx`, for
+            // the project graph mock) is no dependency of the published plugin.
+            '{projectRoot}/src/**/*.testing.ts',
           ],
           // `@swc/helpers` is a runtime dependency injected by the SWC build
           // (`externalHelpers: true` emits `require("@swc/helpers/...")`), so it

@@ -28,6 +28,9 @@ module.exports = {
     '^.+\\.[tj]s$': ['@swc/jest', swcJestConfig],
   },
   moduleFileExtensions: ['ts', 'js', 'html'],
+  // An empty project graph instead of this repository's own, which Nx rebuilds
+  // on every call in CI, where its daemon is off.
+  setupFiles: ['<rootDir>/src/utils/project-graph.testing.ts'],
   coverageDirectory: 'test-output/jest/coverage',
   // These specs run the real Nx generators (delegating to `@nx/js:library` etc.),
   // which comfortably exceed Jest's 5s default on a cold CI runner.
